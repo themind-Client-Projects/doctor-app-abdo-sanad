@@ -38,8 +38,14 @@ type Ctx = { params: Promise<{ id: string }> };
 /** Which sections a role is allowed to open at all. */
 const SECTIONS_FOR: Record<string, readonly ("prescriptions" | "labs" | "radiology" | "referrals")[]> = {
   PHARMACY: ["prescriptions", "referrals"],
-  LAB: ["labs", "referrals"],
-  RADIOLOGY: ["radiology", "referrals"],
+  // #5 — the lab sees «طلبات ونتائج التحاليل», the radiology centre «طلبات
+  // وتقارير الأشعة». The results are `labs` / `radiology`; the REQUESTS are the
+  // doctor's LAB / RADIOLOGY documents sent to them, which live in
+  // `prescriptions` (one table, five kinds — #17) and are filtered below to
+  // that kind and that recipient. Before, a lab saw results but never the
+  // doctor's request that produced them.
+  LAB: ["prescriptions", "labs", "referrals"],
+  RADIOLOGY: ["prescriptions", "radiology", "referrals"],
   // The treating clinician sees the whole file — «عدا الطبيب كل ما ذُكر».
   DOCTOR: ["prescriptions", "labs", "radiology", "referrals"],
   NURSE: ["prescriptions", "labs", "radiology", "referrals"],
@@ -97,6 +103,9 @@ export const GET = withAuth<Ctx>(
               // جدول الوصفات وملف المريض لدى الطبيب» — lab, radiology, referral
               // and «أخرى» included.
               ...(identity.role === "PHARMACY" && !platform ? { kind: "PHARMACY" } : {}),
+              // A lab or radiology centre: only requests of its kind, sent to it.
+              ...(identity.role === "LAB" && !platform ? { kind: "LAB", recipientId: me } : {}),
+              ...(identity.role === "RADIOLOGY" && !platform ? { kind: "RADIOLOGY", recipientId: me } : {}),
               // Another doctor's unsent draft is nobody's record yet.
               OR: [{ status: { not: "draft" } }, { doctorId: identity.doctorProfileId ?? "__none__" }],
             },

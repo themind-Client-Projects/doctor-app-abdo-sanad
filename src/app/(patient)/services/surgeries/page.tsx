@@ -22,9 +22,12 @@ export default function SurgeriesPage() {
   const openBooking = () => ensureSignedIn(() => setIsBookingOpen(true));
 
   const steps = [
-    { num: 1, title: 'اختار المنطقة', desc: 'يمكنك اختيار الفرع الأقرب إليك' },
+    // #51 — the patient gives their area; the call centre picks the nearest
+    // contracted hospital. «اختار الفرع / قارن الأسعار» described a choice the
+    // patient no longer makes.
+    { num: 1, title: 'اختار المنطقة', desc: 'المحافظة والمنطقة التي تسكن فيها' },
     { num: 2, title: 'اضف العملية', desc: 'عمليات متنوعة في مختلف التخصصات' },
-    { num: 3, title: 'اختار الفرع', desc: 'قارن الأسعار والموقع وساعات العمل' },
+    { num: 3, title: 'نختار لك الأقرب', desc: 'مركز الاتصال يحجز في أقرب مستشفى متعاقد ويتواصل معك' },
     { num: 4, title: 'قراءة تحضيرات الخدمات', desc: 'اتبع التعليمات قبل موعدك' },
     { num: 5, title: 'اختر التاريخ', desc: 'حدد موعدا لزيارة الفرع' },
   ];

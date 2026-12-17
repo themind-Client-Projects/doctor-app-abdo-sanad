@@ -46,7 +46,7 @@ export default function TaxiServicePage() {
   const [destGovernorateId, setDestGovernorateId] = useState('');
   const [destLandmark, setDestLandmark] = useState('');
   const { data: governorates } = useDashboardData<{ id: string; name: string }[]>({
-    url: '/api/governorates',
+    url: '/api/public/governorates',
     staleTime: 10 * 60_000,
   });
   const destGovernorateName = governorates?.find((g) => g.id === destGovernorateId)?.name ?? '';

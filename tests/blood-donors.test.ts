@@ -42,7 +42,12 @@ beforeAll(async () => {
   }
   const o = await prisma.user.findFirst({ where: { role: "OPERATIONS", isActive: true, deletedAt: null } });
   if (o) ops = await signAccessToken({ sub: o.id, role: "OPERATIONS", partnerId: null, doctorProfileId: null });
-  const c = await prisma.medicalComplex.findFirst({ where: { deletedAt: null }, select: { id: true, imageUrl: true } });
+  // A complex the patient app actually lists — not merely the first row, which
+  // may be one whose owner is not active.
+  const { GET } = await import("@/app/api/public/partners/route");
+  const listed = (await (await GET(req("/api/public/partners?complexesOnly=true&limit=50", null), {} as never)).json())
+    .data as { complex: { id: string; imageUrl: string | null } | null }[];
+  const c = listed.find((r) => r.complex)?.complex ?? null;
   complexId = c?.id ?? null;
   originalImage = c?.imageUrl ?? null;
   govId = (await prisma.governorate.findFirst({ select: { id: true } }))?.id ?? null;

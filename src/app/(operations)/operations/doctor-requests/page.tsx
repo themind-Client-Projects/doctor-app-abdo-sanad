@@ -61,9 +61,12 @@ export default function DoctorRequestsPage() {
   );
 
   const { mutate: route, isPending } = useMutation(
-    async (id: string, body: { recipientId: string } | { handled: true }) =>
+    async (id: string, body: { recipientId: string } | { handled: true } | { createOrder: true }) =>
       apiFetch(`/api/prescriptions/${id}/route-to`, { method: "POST", body: JSON.stringify(body) }),
-    { successMessage: "تم التوجيه", onSuccess: refresh }
+    {
+      successMessage: "تم — الطلبات الميدانية تظهر الآن في متابعة الطلبات للإسناد",
+      onSuccess: refresh,
+    }
   );
 
   const columns: Column<Row>[] = useMemo(
@@ -129,6 +132,21 @@ export default function DoctorRequestsPage() {
         emptyMessage="لا طلبات بانتظار التوجيه"
         actions={(r) => {
           const type = RECIPIENT_TYPE[r.kind];
+          // #31 — a field service the doctor asked for becomes an order the
+          // call centre then assigns to the nearest nurse or driver.
+          const service = r.kind === "OTHER" ? (r.details as { service?: string } | null)?.service : undefined;
+          if (service) {
+            return (
+              <button
+                type="button"
+                disabled={isPending}
+                onClick={() => void route(r.id, { createOrder: true })}
+                className="whitespace-nowrap rounded-lg bg-primary px-2.5 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+              >
+                تحويل إلى طلب خدمة
+              </button>
+            );
+          }
           if (!type) {
             return (
               <button

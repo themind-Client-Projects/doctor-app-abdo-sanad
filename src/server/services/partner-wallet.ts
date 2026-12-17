@@ -23,9 +23,9 @@ const D = Prisma.Decimal;
 
 export class PartnerWalletError extends Error {
   constructor(
-    readonly code: "NO_WALLET" | "INSUFFICIENT_BALANCE" | "NOT_FOUND" | "ALREADY_SETTLED",
+    readonly code: "NO_WALLET" | "INSUFFICIENT_BALANCE" | "NOT_FOUND" | "ALREADY_SETTLED" | "DEBTS_OPEN",
     message: string,
-    readonly detail?: { balance: string; required: string }
+    readonly detail?: { balance: string; required?: string; owed?: string }
   ) {
     super(message);
     this.name = "PartnerWalletError";
@@ -54,6 +54,22 @@ export async function recordPartnerTransfer(params: {
     if (!wallet) throw new PartnerWalletError("NO_WALLET", "لا توجد محفظة لهذا الشريك");
 
     if (params.type === "DEBIT") {
+      // Cash the partner still holds for the app (#38/#39) comes first: paying
+      // out a balance while they owe more than it let the money leave twice —
+      // the payout, and the cash never handed back. Net the debt against the
+      // balance («تسديد من الرصيد») first, then pay out what remains.
+      const open = await tx.debt.aggregate({
+        where: { partnerId: params.partnerId, status: { notIn: ["paid", "cancelled"] } },
+        _sum: { amount: true },
+      });
+      const owed = open._sum.amount ?? new D(0);
+      if (owed.gt(0) && amount.gt(wallet.balance.minus(owed))) {
+        throw new PartnerWalletError(
+          "DEBTS_OPEN",
+          `على الشريك مبالغ مستحقة للتطبيق بقيمة ${owed.toString()} د.ع — سدّدها من رصيده أولاً ثم حوّل الباقي`,
+          { balance: wallet.balance.toString(), owed: owed.toString() }
+        );
+      }
       const { count } = await tx.wallet.updateMany({
         where: { id: wallet.id, balance: { gte: amount } },
         data: { balance: { decrement: amount } },
@@ -189,26 +205,51 @@ export async function settleDebt(params: {
       const wallet = await tx.wallet.findUnique({ where: { partnerId: params.partnerId } });
       if (!wallet) throw new PartnerWalletError("NO_WALLET", "لا توجد محفظة لهذا الشريك");
 
-      const { count } = await tx.wallet.updateMany({
-        where: { id: wallet.id, balance: { gte: debt.amount } },
-        data: { balance: { decrement: debt.amount } },
-      });
-      if (count === 0) {
+      // As much as the balance covers. A nurse holding 50,000 cash with a
+      // 35,000 share used to be stuck: the debt could only be settled whole,
+      // so the balance could not be set against it. Now the 35,000 goes to the
+      // debt and 15,000 stays owed — what they actually hand back.
+      const paid = D.min(wallet.balance, debt.amount);
+      if (paid.lte(0)) {
         throw new PartnerWalletError(
           "INSUFFICIENT_BALANCE",
           "رصيد الشريك لا يكفي لتسديد الدين منه",
           { balance: wallet.balance.toString(), required: debt.amount.toString() }
         );
       }
+      const { count } = await tx.wallet.updateMany({
+        where: { id: wallet.id, balance: { gte: paid } },
+        data: { balance: { decrement: paid } },
+      });
+      if (count === 0) throw new PartnerWalletError("INSUFFICIENT_BALANCE", "تغيّر رصيد الشريك للتو — أعد المحاولة");
 
       await tx.transaction.create({
         data: {
           walletId: wallet.id,
-          amount: debt.amount,
+          amount: paid,
           type: "DEBIT",
           description: `تسديد دين — ${debt.reason ?? ""}`.trim(),
         },
       });
+
+      if (paid.lt(debt.amount)) {
+        // Part-paid: the debt now holds what is still owed, and stays open.
+        const n = await tx.debt.updateMany({
+          where: { id: debt.id, status: { notIn: ["paid", "cancelled"] }, amount: debt.amount },
+          data: { amount: debt.amount.minus(paid) },
+        });
+        if (n.count === 0) throw new PartnerWalletError("ALREADY_SETTLED", "تغيّر الدين للتو — أعد المحاولة");
+        await tx.activityLog.create({
+          data: {
+            userId: params.adminId,
+            action: "تسديد جزئي لدين من رصيد الشريك",
+            entityType: "debt",
+            entityId: debt.id,
+            details: { paid: paid.toString(), remaining: debt.amount.minus(paid).toString() },
+          },
+        });
+        return tx.debt.findUniqueOrThrow({ where: { id: debt.id } });
+      }
     }
 
     // Only a debt still open can be closed — the status is in the predicate,

@@ -9,6 +9,7 @@ import {
   OrderError,
   TIMELINE_STEPS,
   advanceOrder,
+  CASH_DUE_DAYS,
 } from "@/server/services/orders";
 import { settleOrder } from "@/server/services/commission";
 import { orderSender, type IncomingSender } from "@/server/services/incoming-work";
@@ -55,7 +56,7 @@ export const TRIP_TYPE_LABELS = {
  * collection (the user's call, 2026-12-17; the owner named no period). After
  * that the debt reads «متأخر» on the admin's wallets screen.
  */
-export const CASH_DUE_DAYS = 7;
+export { CASH_DUE_DAYS } from "@/server/services/orders";
 
 export class FieldWorkError extends Error {
   constructor(

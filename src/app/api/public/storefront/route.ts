@@ -78,7 +78,8 @@ export const GET = withPublic(async (req) => {
     // Offers are `Campaign` rows that are live right now — the model already
     // carries the discount, the window and the targeted services.
     prisma.campaign.findMany({
-      where: { isActive: true, startDate: { lte: now }, endDate: { gte: now }, ...inChannel },
+      // #52 — a provider's offer waits for the admin's approval.
+      where: { isActive: true, status: "APPROVED", startDate: { lte: now }, endDate: { gte: now }, ...inChannel },
       orderBy: { endDate: "asc" },
       take: 20,
       select: {

@@ -3,10 +3,14 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { keysetArgs, ok, okList, toPage } from "@/lib/api-response";
-import { jsonValue, parseBody, parseQuery } from "@/lib/validation";
+import { jsonValue, parseBody, parseQuery, safeUrl } from "@/lib/validation";
+
+/** #52 — an offer waits for the admin when a provider submits it. */
+export const CAMPAIGN_STATUSES = ["APPROVED", "PENDING", "REJECTED"] as const;
 
 const listQuerySchema = z.object({
   cursor: z.string().optional(),
+  status: z.enum(CAMPAIGN_STATUSES).optional(),
   limit: z.coerce.number().int().min(1).max(100).default(20),
 });
 
@@ -37,6 +41,9 @@ const createCampaignSchema = z
     /** Which storefront runs it. NULL/omitted means every channel. */
     channel: z.enum(["DIRECT", "SANAD", "COMPLEX"]).nullable().optional(),
     isActive: z.boolean().default(true),
+    /** The provider running it; omitted is a platform-wide offer. */
+    partnerId: z.string().trim().min(1).nullable().optional(),
+    imageUrl: safeUrl.nullable().optional(),
   })
   .strict();
 
@@ -44,11 +51,12 @@ const createCampaignSchema = z
 // list grows with every marketing push.
 export const GET = withAuth({ roles: ROLES.ADMIN }, async (req) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
-  const { cursor, limit } = parseQuery(req.nextUrl.searchParams, listQuerySchema);
+  const { cursor, limit, status } = parseQuery(req.nextUrl.searchParams, listQuerySchema);
   const keyset = keysetArgs(cursor, limit);
 
   const rows = await prisma.campaign.findMany({
-    where: keyset.where ?? {},
+    where: { ...(keyset.where ?? {}), ...(status ? { status } : {}) },
+    include: { partner: { select: { id: true, name: true, type: true } } },
     orderBy: keyset.orderBy,
     take: keyset.take,
   });
@@ -74,6 +82,10 @@ export const POST = withAuth({ roles: ROLES.ADMIN }, async (req) => {
       targetServices: input.targetServices,
       channel: input.channel ?? null,
       isActive: input.isActive,
+      partnerId: input.partnerId ?? null,
+      imageUrl: input.imageUrl ?? null,
+      // The admin's own offer needs no approval.
+      status: "APPROVED",
     },
   });
 

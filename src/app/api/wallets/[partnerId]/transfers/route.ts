@@ -87,7 +87,10 @@ export const POST = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params }
           ? {
               details: [
                 { field: "balance", code: "insufficient", message: error.detail.balance },
-                { field: "required", code: "insufficient", message: error.detail.required },
+                ...(error.detail.required
+                  ? [{ field: "required", code: "insufficient", message: error.detail.required }]
+                  : []),
+                ...(error.detail.owed ? [{ field: "owed", code: "debts_open", message: error.detail.owed }] : []),
               ],
             }
           : {}),

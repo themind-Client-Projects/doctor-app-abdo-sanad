@@ -55,7 +55,13 @@ export function DoctorBookingDrawer({
   // will call to confirm, which is what happens today anyway.
   const { isEnabled } = useFeatureFlags();
   const eBooking = isEnabled('booking.electronic_booking');
-  const eDeduction = isEnabled('booking.electronic_deduction');
+  // Owner's answer #43: «الدفع نقداً عند زيارة العيادة (إلا في المكالمات
+  // الأونلاين فيكون الدفع مسبقاً)». So the wallet deduction is for an online
+  // call alone. An in-person visit always books the appointment — the fee the
+  // patient accepts, the held slot (#46), the voucher (#42) — and is paid in
+  // cash at the clinic. With the flag on, an in-person booking used to become
+  // an order with the time in a note: no appointment, no slot, no voucher.
+  const eDeduction = isEnabled('booking.electronic_deduction') && serviceType === 'ONLINE_CONSULT';
   const [useWallet, setUseWallet] = useState(true);
 
   // The patient's REAL balance, from GET /api/v1/me/wallet via `useMe()`.
@@ -68,7 +74,7 @@ export function DoctorBookingDrawer({
   // `balance` is null for a visitor and while the request is in flight, which
   // the render below distinguishes from a real zero — telling someone they
   // have 0 د.ع when we simply do not know yet is the same kind of lie.
-  const { balance } = useMe();
+  const { balance, isSignedIn: isSignedInForFee } = useMe();
 
   const timeSectionRef = useRef<HTMLDivElement>(null);
   const timersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
@@ -125,6 +131,22 @@ export function DoctorBookingDrawer({
     params: { channel, service: serviceType },
     enabled: open && Boolean(doctor),
   });
+
+  // The fee to accept (#43), quoted by the server exactly as the booking will
+  // record it — this storefront, the doctor's own price, the standing
+  // discount, an offer, the patient's membership. The listing's `price` left
+  // all but the first out, so the patient agreed to one figure and was booked
+  // at another.
+  const { data: feeQuote } = useDashboardData<{ price: number | null }>({
+    url: doctor && isSignedInForFee ? '/api/v1/me/quote' : '',
+    params: {
+      doctorId: doctor?.id ?? '',
+      type: serviceType === 'ONLINE_CONSULT' ? 'ONLINE' : 'IN_PERSON',
+      source: channel,
+    },
+    enabled: open && Boolean(doctor) && isSignedInForFee,
+  });
+  const fee: number | null = feeQuote ? feeQuote.price : doctor?.price ? Number(doctor.price) : null;
 
   /** The doctor's row for a weekday, or null if they do not work that day. */
   const scheduleFor = useCallback(
@@ -300,6 +322,10 @@ export function DoctorBookingDrawer({
           time: selectedTime,
           // #43 — the box the patient ticked; the server refuses without it.
           acceptFee: feeAccepted,
+          // The storefront and the exact fee accepted: the server prices in the
+          // same storefront and refuses if the fee moved in the meantime.
+          source: channel,
+          ...(feeQuote && feeQuote.price !== null ? { acceptedPrice: feeQuote.price } : {}),
         }),
       });
       return {
@@ -473,19 +499,19 @@ export function DoctorBookingDrawer({
                       <span className="text-gray-500">الوقت</span>
                       <span className="font-bold text-primary bg-primary/10 px-2 py-0.5 rounded-md">{selectedTime}</span>
                     </div>
-                    {doctor?.price && (
+                    {fee ? (
                       <div className="pt-3 mt-3 border-t border-gray-100 flex justify-between items-center">
                         <span className="text-gray-600 font-bold">المبلغ المطلوب</span>
-                        <span className="text-lg font-black text-primary">{formatCurrency(doctor.price)}</span>
+                        <span className="text-lg font-black text-primary">{formatCurrency(fee)}</span>
                       </div>
-                    )}
+                    ) : null}
                   </div>
                 </div>
 
                 {/* #43 — «يوافق على سعر الكشفية الظاهر له في التطبيق كإقرار
                     بالعلم، ويكون الدفع نقداً عند زيارة العيادة». Not needed on
                     the wallet path: paying is the agreement. */}
-                {doctor?.price && !eDeduction ? (
+                {fee && !eDeduction ? (
                   <label className="flex items-start gap-3 rounded-2xl border border-gray-100 bg-white p-4 text-sm">
                     <input
                       type="checkbox"
@@ -494,7 +520,7 @@ export function DoctorBookingDrawer({
                       onChange={(e) => setFeeAccepted(e.target.checked)}
                     />
                     <span className="text-gray-700">
-                      أوافق على سعر الكشفية: <strong className="text-primary">{formatCurrency(doctor.price)}</strong>
+                      أوافق على سعر الكشفية: <strong className="text-primary">{formatCurrency(fee)}</strong>
                       {serviceType === 'IN_PERSON_CONSULT' ? (
                         <span className="mt-0.5 block text-xs text-gray-500">والدفع نقداً عند زيارة العيادة</span>
                       ) : null}
@@ -694,12 +720,12 @@ export function DoctorBookingDrawer({
                         <span>{doctor.clinic} {doctor.clinic && doctor.location ? '—' : ''} {doctor.location}</span>
                       </div>
                     )}
-                    {doctor.price && (
+                    {fee ? (
                       <div className="pt-2 border-t border-primary/10 flex justify-between items-center">
                         <span className="text-xs text-gray-500">رسوم الكشف</span>
-                        <span className="font-extrabold text-primary">{formatCurrency(doctor.price)}</span>
+                        <span className="font-extrabold text-primary">{formatCurrency(fee)}</span>
                       </div>
-                    )}
+                    ) : null}
                   </div>
                 )}
               </>
@@ -739,7 +765,7 @@ export function DoctorBookingDrawer({
                 ) : (
                   <Button
                     className="w-full rounded-xl py-5 font-bold text-base shadow-lg shadow-primary/20 transition-colors hover:shadow-primary/30 active:scale-[0.98]"
-                    disabled={confirming || (Boolean(doctor?.price) && !eDeduction && !feeAccepted)}
+                    disabled={confirming || (Boolean(fee) && !eDeduction && !feeAccepted)}
                     onClick={() => void confirmBooking()}
                   >
                     {/* The label must describe what the button actually does.

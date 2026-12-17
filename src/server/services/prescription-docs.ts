@@ -133,10 +133,25 @@ export const doctorDetailsSchema = z
   .strict();
 
 /** «عنوان الطلب + حقل نص حر» — #21: علاج طبيعي، تضميد، سحب دم… */
+/**
+ * #31 — «طلب توجيه خدمة إلى التطبيق»: the doctor asks for a service out in the
+ * field, and the call centre routes it to the nearest field worker. These are
+ * the owner's three examples: «ممرض منزلي، سحب دم، أو نقل بسيارة وريد».
+ */
+export const FIELD_SERVICE_REQUESTS = ["NURSING", "HOME_BLOOD_DRAW", "TAXI"] as const;
+export type FieldServiceRequest = (typeof FIELD_SERVICE_REQUESTS)[number];
+export const FIELD_SERVICE_REQUEST_LABELS: Record<FieldServiceRequest, string> = {
+  NURSING: "ممرض منزلي",
+  HOME_BLOOD_DRAW: "سحب دم منزلي",
+  TAXI: "نقل بسيارة وريد",
+};
+
 export const otherDetailsSchema = z
   .object({
     title: text(160),
     instructions: text(2000),
+    /** Set when the request is a field service for the call centre (#31). */
+    service: z.enum(FIELD_SERVICE_REQUESTS).optional(),
   })
   .strict();
 
@@ -235,8 +250,10 @@ export function summaryOf(body: DocumentBody): string {
       return first(body.details.exams.map((e) => RADIOLOGY_EXAM_LABELS[e.exam] ?? e.exam));
     case "DOCTOR":
       return body.details.specialty || body.details.targetName || "إحالة";
-    case "OTHER":
-      return body.details.title || "طلب";
+    case "OTHER": {
+      const service = body.details.service ? FIELD_SERVICE_REQUEST_LABELS[body.details.service] : null;
+      return [service, body.details.title].filter(Boolean).join(" — ") || "طلب";
+    }
   }
 }
 

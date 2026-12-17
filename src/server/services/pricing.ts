@@ -51,6 +51,10 @@ export type Quote = {
   membershipDiscount: Decimal;
   /** The rate that produced it, for display: "خصم العضوية 10%". */
   membershipPercent: Decimal;
+  /** The offer (العروض) that discounted this price, if one did. */
+  appliedCampaign: { id: string; name: string } | null;
+  /** That offer's own contribution. */
+  campaignDiscount: Decimal;
   /** Set when the contract floor raised the price above the discounted one. */
   minimumApplied: boolean;
 };
@@ -62,6 +66,9 @@ export type Quote = {
  *   1. base price by order source — Sanad and complex orders may be priced
  *      differently from a direct booking
  *   2. the service's own standing discount (`PriceConfig.discountPercent`)
+ *   2b. a live, approved offer (العروض) for this service — the provider's own,
+ *      or a platform-wide one. The offer card promised this price, and the
+ *      checkout used to ignore it: a patient who chose «خصم 20%» paid in full.
  *   3. the patient's membership rate ("نسبة الخصم الأساسية"), but ONLY at a
  *      provider taking part in the programme
  *   4. a coupon, if supplied and valid
@@ -76,8 +83,10 @@ export async function quoteService(params: {
   /** Needed to enforce the contract floor and per-user coupon limits. */
   partnerId?: string | null;
   userId?: string | null;
+  /** The order being re-priced, whose own coupon redemption is not a prior use. */
+  orderId?: string | null;
 }): Promise<Quote> {
-  const { serviceType, source = "DIRECT", couponCode, partnerId, userId } = params;
+  const { serviceType, source = "DIRECT", couponCode, partnerId, userId, orderId } = params;
 
   const config = await prisma.priceConfig.findUnique({ where: { serviceType } });
   if (!config || !config.isActive) {
@@ -109,6 +118,12 @@ export async function quoteService(params: {
     );
   }
 
+  // 2b. the offer — the best live, approved campaign for this service, in
+  // this storefront, run by this provider or by the platform.
+  const campaign = await bestCampaign({ serviceType, source, partnerId: partnerId ?? null, base });
+  const campaignContribution = campaign?.amount ?? new D(0);
+  discount = discount.plus(campaignContribution);
+
   // 3. membership — "نسبة الخصم الأساسية"
   //
   // Gated on the provider taking part: "الخصومات والمزايا متاحة فقط لدى مقدمي
@@ -138,7 +153,7 @@ export async function quoteService(params: {
   let appliedCoupon: Quote["appliedCoupon"] = null;
   let couponContribution = new D(0);
   if (couponCode) {
-    const coupon = await validateCoupon(couponCode, userId ?? null);
+    const coupon = await validateCoupon(couponCode, userId ?? null, orderId ?? null);
     const couponDiscount =
       coupon.discountType === "PERCENTAGE"
         ? base.times(coupon.discountValue).dividedBy(100).toDecimalPlaces(MONEY_DP, D.ROUND_DOWN)
@@ -179,8 +194,63 @@ export async function quoteService(params: {
     couponDiscount: couponContribution,
     membershipDiscount: membershipContribution,
     membershipPercent,
+    appliedCampaign: campaign ? { id: campaign.id, name: campaign.name } : null,
+    campaignDiscount: campaignContribution,
     minimumApplied,
   };
+}
+
+/**
+ * The offer that discounts this price, if any (#52).
+ *
+ * Live means active, approved, inside its window, in this storefront (or every
+ * storefront) and naming this service. A provider's offer applies only at that
+ * provider; a platform-wide one (no `partnerId`) applies everywhere. When more
+ * than one fits, the patient gets the largest — offers do not stack, since no
+ * one advertised the stacked price.
+ */
+async function bestCampaign(params: {
+  serviceType: ServiceType;
+  source: OrderSource;
+  partnerId: string | null;
+  base: Decimal;
+}): Promise<{ id: string; name: string; amount: Decimal } | null> {
+  const { serviceType, source, partnerId, base } = params;
+  const now = new Date();
+  const rows = await prisma.campaign.findMany({
+    where: {
+      isActive: true,
+      status: "APPROVED",
+      startDate: { lte: now },
+      endDate: { gte: now },
+      AND: [
+        { OR: [{ channel: source }, { channel: null }] },
+        { OR: [{ partnerId: null }, ...(partnerId ? [{ partnerId }] : [])] },
+        // No services named means every service — the admin screen's own rule
+        // («لا تختر شيئاً لشمول كل الخدمات»).
+        {
+          OR: [
+            { targetServices: { array_contains: [serviceType] } },
+            { targetServices: { equals: [] } },
+          ],
+        },
+      ],
+    },
+    select: { id: true, name: true, discountType: true, discountValue: true },
+  });
+
+  let best: { id: string; name: string; amount: Decimal } | null = null;
+  for (const c of rows) {
+    const raw =
+      c.discountType === "PERCENTAGE"
+        ? base.times(c.discountValue).dividedBy(100).toDecimalPlaces(MONEY_DP, D.ROUND_DOWN)
+        : c.discountValue;
+    const amount = D.min(raw, base);
+    if (amount.greaterThan(0) && (!best || amount.greaterThan(best.amount))) {
+      best = { id: c.id, name: c.name, amount };
+    }
+  }
+  return best;
 }
 
 /**
@@ -267,10 +337,17 @@ export async function contractMinimum(
  *
  * @throws {PricingError}
  */
-export async function validateCoupon(code: string, userId: string | null) {
+export async function validateCoupon(code: string, userId: string | null, forOrderId: string | null = null) {
   const coupon = await prisma.coupon.findUnique({
     where: { code: code.trim().toUpperCase() },
   });
+  // The order's own existing redemption of this coupon (a re-price) counts
+  // neither as the patient's prior use nor against the cap: it is released and
+  // taken again in the same transaction.
+  const own =
+    forOrderId && coupon
+      ? await prisma.couponRedemption.findFirst({ where: { couponId: coupon.id, orderId: forOrderId }, select: { id: true } })
+      : null;
 
   if (!coupon || !coupon.isActive) {
     throw new PricingError("COUPON_INVALID", "كوبون غير صالح");
@@ -279,14 +356,14 @@ export async function validateCoupon(code: string, userId: string | null) {
     throw new PricingError("COUPON_EXPIRED", "انتهت صلاحية الكوبون");
   }
   // maxUses 0 means unlimited.
-  if (coupon.maxUses > 0 && coupon.usedCount >= coupon.maxUses) {
+  if (!own && coupon.maxUses > 0 && coupon.usedCount >= coupon.maxUses) {
     throw new PricingError("COUPON_EXHAUSTED", "تم استنفاد هذا الكوبون");
   }
   if (userId) {
     const already = await prisma.couponRedemption.findUnique({
       where: { couponId_userId: { couponId: coupon.id, userId } },
     });
-    if (already) {
+    if (already && !own) {
       throw new PricingError("COUPON_ALREADY_USED", "لقد استخدمت هذا الكوبون مسبقاً");
     }
   }

@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { parseBody } from "@/lib/validation";
-import { canTransition } from "@/server/services/orders";
+import { canTransition, releaseCouponOnCancel } from "@/server/services/orders";
 import { refundOrderToWallet } from "@/server/services/patient-wallet";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -73,12 +73,15 @@ export const POST = withAuth<Ctx>(
       );
     }
 
-    const [order] = await prisma.$transaction([
-      prisma.order.update({
-        where: { id },
+    // Conditional on the status just checked, so a completion landing in
+    // between is not overwritten into a cancelled, refunded order.
+    const order = await prisma.$transaction(async (tx) => {
+      const n = await tx.order.updateMany({
+        where: { id, status: existing.status },
         data: { status: "CANCELLED", operationsEmployeeId: identity.userId },
-      }),
-      prisma.activityLog.create({
+      });
+      if (n.count === 0) return null;
+      await tx.activityLog.create({
         data: {
           userId: identity.userId,
           action: `إلغاء الطلب ${existing.orderNumber}`,
@@ -86,12 +89,17 @@ export const POST = withAuth<Ctx>(
           entityId: id,
           details: { reason, previousStatus: existing.status },
         },
-      }),
-    ]);
+      });
+      return tx.order.findUniqueOrThrow({ where: { id } });
+    });
+    if (!order) {
+      return fail(ErrorCode.INVALID_STATE_TRANSITION, 409, "تغيّرت حالة الطلب للتو — حدّث الصفحة", { requestId });
+    }
 
     // After the cancellation, not inside it: the refund is its own transaction
     // against the wallet, and a failure there must leave the order cancelled
     // rather than roll the cancellation back and strand the provider.
+    await releaseCouponOnCancel(id);
     const refund = await refundOrderToWallet({
       orderId: id,
       description: reason ? `استرجاع رسوم طلب ملغي — ${reason}` : undefined,

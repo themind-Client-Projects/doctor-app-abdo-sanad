@@ -191,7 +191,7 @@ export async function resolveCommissionRule(
 }
 
 /** Turn a CommissionRule's five columns into the parties that actually apply. */
-function ruleToShares(
+export function ruleToShares(
   rule: {
     partnerShare: Decimal;
     complexShare: Decimal;
@@ -233,16 +233,18 @@ function ruleToShares(
     if (!order.assignedDriverId) unassigned.push("السائق");
     shares.push({ party: "DRIVER", partnerId: order.assignedDriverId, percentage: rule.driverShare });
   }
-  // The complex member who sent the patient here. Same rule as every other
-  // optional party: a percentage reserved for someone who is not on the order
-  // cannot be paid, so it is refused rather than silently lost.
+  // The complex member who sent the patient here (#28). Unlike a nurse cut,
+  // this share is owed only when there WAS a referral: a patient who came
+  // directly owes no referral fee, and refusing the whole settlement made
+  // every unreferred order under such a rule unpayable. On an unreferred order
+  // the percentage stays with the provider — they pay a referral fee only for
+  // the patients they were sent.
   if (rule.referralShare.greaterThan(0)) {
-    if (!order.referringPartnerId) unassigned.push("المُحيل");
-    shares.push({
-      party: "REFERRER",
-      partnerId: order.referringPartnerId,
-      percentage: rule.referralShare,
-    });
+    if (order.referringPartnerId) {
+      shares.push({ party: "REFERRER", partnerId: order.referringPartnerId, percentage: rule.referralShare });
+    } else {
+      shares[0] = { ...shares[0], percentage: shares[0].percentage.plus(rule.referralShare) };
+    }
   }
 
   if (unassigned.length > 0) {

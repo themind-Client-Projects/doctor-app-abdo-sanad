@@ -147,10 +147,15 @@ export async function purchaseMembership(params: {
   }
 
   return prisma.$transaction(async (tx) => {
+    // One purchase per patient at a time. Re-reading inside the transaction
+    // was not enough at READ COMMITTED: two taps both saw "no membership",
+    // both debited, and two ACTIVE memberships were created — or, on renewal,
+    // both read the same end date, so the patient paid twice and gained one
+    // period. The lock serialises them; the second then sees the first.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`membership:${params.userId}`}))`;
     const now = new Date();
 
-    // Re-read inside the transaction. Checked outside, two taps a moment apart
-    // both see "no membership" and both buy one.
+    // Re-read inside the transaction, after the lock.
     const existing = await tx.membership.findFirst({
       where: { userId: params.userId, status: "ACTIVE", expiresAt: { gt: now } },
       orderBy: { expiresAt: "desc" },
@@ -208,7 +213,9 @@ export async function purchaseMembership(params: {
 
       await tx.membership.update({
         where: { id: existing.id },
-        data: { expiresAt },
+        // What the membership has cost in all — the cap on any refund — grows
+        // with each paid renewal; it stayed at the first period's price.
+        data: { expiresAt, ...(wallet ? { pricePaid: { increment: plan.price } } : {}) },
       });
 
       // Allowances add up rather than reset: a patient who renews mid-period
@@ -333,6 +340,15 @@ export async function terminateMembership(params: {
     }
 
     const now = new Date();
+    // Claimed under its ACTIVE condition: an admin's double submit found the
+    // same ACTIVE row twice and refunded twice.
+    const claim = await tx.membership.updateMany({
+      where: { id: membership.id, status: "ACTIVE" },
+      data: { status: "CANCELLED" },
+    });
+    if (claim.count === 0) {
+      throw new MembershipError("PLAN_NOT_FOUND", "العضوية غير موجودة أو منتهية مسبقاً");
+    }
     const updated = await tx.membership.update({
       where: { id: membership.id },
       // `expiresAt` moves to now as well as the status: the date is what every

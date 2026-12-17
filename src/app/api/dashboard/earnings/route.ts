@@ -64,15 +64,28 @@ export const GET = withAuth({ roles: ROLES.STAFF }, async (req, _ctx, identity) 
   const dayStart = startOfBaghdadDay();
   const monthStart = startOfBaghdadMonth();
 
+  // Earnings are settlement shares — credits tied to an order — net of their
+  // reversals, the debits tied to an order. Every CREDIT was summed, so an
+  // admin top-up counted as earnings and a reversed then re-settled order
+  // counted twice («الشهر» 70,000 against a 35,000 balance). Payouts and debt
+  // settlements carry no order and are not earnings either way.
+  const earned = async (from: Date) => {
+    const [credit, debit] = await Promise.all([
+      prisma.transaction.aggregate({
+        where: { walletId: wallet.id, type: "CREDIT", orderId: { not: null }, createdAt: { gte: from } },
+        _sum: { amount: true },
+      }),
+      prisma.transaction.aggregate({
+        where: { walletId: wallet.id, type: "DEBIT", orderId: { not: null }, createdAt: { gte: from } },
+        _sum: { amount: true },
+      }),
+    ]);
+    return { _sum: { amount: Number(credit._sum.amount ?? 0) - Number(debit._sum.amount ?? 0) } };
+  };
+
   const [today, month, unsettled] = await Promise.all([
-    prisma.transaction.aggregate({
-      where: { walletId: wallet.id, type: "CREDIT", createdAt: { gte: dayStart } },
-      _sum: { amount: true },
-    }),
-    prisma.transaction.aggregate({
-      where: { walletId: wallet.id, type: "CREDIT", createdAt: { gte: monthStart } },
-      _sum: { amount: true },
-    }),
+    earned(dayStart),
+    earned(monthStart),
     // Delivered, priced, and not yet settled — the honest meaning of "owed".
     prisma.order.aggregate({
       where: unsettledOrderWhere(orderScopeFor(identity)),

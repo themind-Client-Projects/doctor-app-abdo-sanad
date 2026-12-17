@@ -13,7 +13,14 @@ export const POST = withAuth<Ctx>({ roles: ROLES.OPERATIONS }, async (req, { par
   const { id } = await params;
 
   try {
-    const result = await completeOrder({ orderId: id, actorId: identity.userId });
+    // #38 — an unpaid order was paid in cash to the provider; operations
+    // confirms that before the order can complete.
+    const body = (await req.json().catch(() => ({}))) as { cashReceived?: unknown };
+    const result = await completeOrder({
+      orderId: id,
+      actorId: identity.userId,
+      cashReceived: body?.cashReceived === true,
+    });
 
     // Settlement is reported, never silently swallowed: the service really was
     // delivered, so the order stays completed even if (say) the partner's
@@ -31,11 +38,11 @@ export const POST = withAuth<Ctx>({ roles: ROLES.OPERATIONS }, async (req, { par
   } catch (error) {
     if (error instanceof OrderError) {
       const status =
-        error.code === "NOT_FOUND" ? 404 : error.code === "NOT_PRICED" ? 422 : 409;
+        error.code === "NOT_FOUND" ? 404 : error.code === "NOT_PRICED" || error.code === "CASH_UNCONFIRMED" ? 422 : 409;
       const code =
         error.code === "NOT_FOUND"
           ? ErrorCode.NOT_FOUND
-          : error.code === "NOT_PRICED"
+          : error.code === "NOT_PRICED" || error.code === "CASH_UNCONFIRMED"
             ? ErrorCode.BUSINESS_RULE_VIOLATION
             : ErrorCode.INVALID_STATE_TRANSITION;
       return fail(code, status, error.message, { requestId });

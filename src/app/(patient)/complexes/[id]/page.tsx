@@ -205,10 +205,16 @@ export default function ComplexPage({ params }: { params: Promise<{ id: string }
                     <div className="min-w-0">
                       <h3 className="line-clamp-1 text-sm font-bold text-gray-900">{doctor.name}</h3>
                       <p className="mt-0.5 line-clamp-1 text-[11px] text-gray-500">{doctor.specialty}</p>
-                      <div className="mt-1 flex items-center gap-1">
-                        <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
-                        <span className="text-[10px] font-bold text-gray-700">{doctor.rating}</span>
-                      </div>
+                      {/* As on the doctor's own page: an unrated provider is
+                          «جديد», not a zero-star one. */}
+                      {doctor.rating > 0 ? (
+                        <div className="mt-1 flex items-center gap-1">
+                          <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
+                          <span className="text-[10px] font-bold text-gray-700">{doctor.rating.toFixed(1)}</span>
+                        </div>
+                      ) : (
+                        <p className="mt-1 text-[10px] font-bold text-gray-400">لا توجد تقييمات بعد</p>
+                      )}
                     </div>
                   </div>
                   <button
@@ -298,10 +304,14 @@ function MemberSection({
             >
               <div className="min-w-0 flex-1">
                 <h3 className="mb-1 line-clamp-1 text-xs font-bold text-gray-900">{m.name}</h3>
-                <div className="flex items-center gap-1">
-                  <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
-                  <span className="text-[10px] font-bold text-gray-600">{m.rating}</span>
-                </div>
+                {m.rating > 0 ? (
+                  <div className="flex items-center gap-1">
+                    <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
+                    <span className="text-[10px] font-bold text-gray-600">{m.rating.toFixed(1)}</span>
+                  </div>
+                ) : (
+                  <p className="text-[10px] font-bold text-gray-400">لا توجد تقييمات بعد</p>
+                )}
               </div>
             </div>
           ))}

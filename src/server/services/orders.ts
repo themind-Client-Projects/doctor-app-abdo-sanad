@@ -2,6 +2,7 @@ import { Prisma, type OrderStatus } from "@prisma/client";
 import { prisma, TX_OPTIONS } from "@/lib/prisma";
 import { quoteService, redeemCoupon } from "./pricing";
 import { settleOrder } from "./commission";
+import { PROVIDER_SLOTS_IN_PRECEDENCE } from "@/lib/order-slots";
 
 /**
  * Order lifecycle — "متابعة التنفيذ" (req L384-407).
@@ -95,6 +96,7 @@ export class OrderError extends Error {
       | "OUT_OF_ORDER"
       | "NO_PROVIDER"
       | "NOT_PRICED"
+      | "CASH_UNCONFIRMED"
       | "ALREADY_SETTLED",
     message: string
   ) {
@@ -207,9 +209,12 @@ export async function priceOrder(params: {
       assignedNurseId: true,
       assignedDriverId: true,
       orderSettlement: { select: { id: true, status: true } },
+      paymentStatus: true,
+      totalAmount: true,
     },
   });
   if (!order) throw new OrderError("NOT_FOUND", "الطلب غير موجود");
+
 
   // Re-pricing a settled order left OrderSettlement.totalAmount and
   // Order.totalAmount permanently disagreeing — the ledger that moved the
@@ -222,6 +227,14 @@ export async function priceOrder(params: {
       "INVALID_TRANSITION",
       "لا يمكن تسعير الطلب بعد بدء التنفيذ"
     );
+  }
+
+  // Money already taken fixes the price. Re-pricing a wallet-paid order moved
+  // `totalAmount` away from what was debited: the settlement then split a
+  // figure nobody paid, and a cancel refunded the new figure — more, or less,
+  // than the patient gave. Cancel (which refunds) and book again instead.
+  if (order.paymentStatus === "PAID" && order.totalAmount !== null) {
+    throw new OrderError("INVALID_TRANSITION", "لا يمكن إعادة تسعير طلب مدفوع — ألغِه ليُسترجع المبلغ ثم أنشئ طلباً جديداً");
   }
 
   // Same precedence as `settleOrder` — the two must agree on who the provider
@@ -249,6 +262,10 @@ export async function priceOrder(params: {
     couponCode: params.couponCode ?? null,
     partnerId: providerId,
     userId: order.patientId,
+    // Its own earlier redemption of the same coupon is replaced below, not a
+    // second use: without this, re-pricing with the order's own coupon always
+    // failed «لقد استخدمت هذا الكوبون مسبقاً».
+    orderId: order.id,
   });
 
   // One transaction: the order's price and the coupon's consumption must not
@@ -299,6 +316,25 @@ export async function priceOrder(params: {
   return { order: updated, quote };
 }
 
+/**
+ * Give back the coupon a cancelled order used. The redemption stayed: the
+ * patient's one use of the coupon, and a place under its cap, were spent on a
+ * service that never happened. Idempotent — a second call finds nothing.
+ */
+export async function releaseCouponOnCancel(orderId: string) {
+  await prisma.$transaction(async (tx) => {
+    const rows = await tx.couponRedemption.findMany({ where: { orderId } });
+    for (const r of rows) {
+      const n = await tx.couponRedemption.deleteMany({ where: { id: r.id } });
+      if (n.count === 0) continue;
+      await tx.coupon.updateMany({
+        where: { id: r.couponId, usedCount: { gt: 0 } },
+        data: { usedCount: { decrement: 1 } },
+      });
+    }
+  }, TX_OPTIONS);
+}
+
 /** Pricing is only meaningful before execution starts. */
 const REPRICEABLE_STATUSES = new Set<OrderStatus>([
   "NEW",
@@ -308,14 +344,31 @@ const REPRICEABLE_STATUSES = new Set<OrderStatus>([
 ]);
 
 /**
+ * How long a provider has to hand over cash collected from a patient (#38).
+ * After that the debt reads «متأخر» on the admin's wallets screen.
+ */
+export const CASH_DUE_DAYS = 7;
+
+/**
  * Complete an order and settle it.
  *
  * This is the only path to COMPLETED, and therefore the only trigger for
  * revenue distribution.
+ *
+ * An order not paid in the app was paid in CASH to the provider who did the
+ * work. Completing one from operations used to leave it UNPAID, which
+ * settlement refuses — and the provider could no longer confirm the cash
+ * either, the order being completed — so it could never be paid out and the
+ * cash in the provider's hand was never recorded as owed. Operations now
+ * confirms the collection (`cashReceived`), and completion records it exactly
+ * as the provider's own «مكتمل» does (#38): the order PAID, the whole amount a
+ * Debt on that provider, due in CASH_DUE_DAYS.
  */
 export async function completeOrder(params: {
   orderId: string;
   actorId?: string;
+  /** Operations' confirmation that the provider collected the cash. */
+  cashReceived?: boolean;
   /** Settlement is best-effort: a completed service must not be un-completed
    *  because a contract is missing. The failure is reported, not swallowed. */
   settle?: boolean;
@@ -326,13 +379,25 @@ export async function completeOrder(params: {
       id: true,
       status: true,
       totalAmount: true,
+      paymentStatus: true,
+      orderNumber: true,
       assignedDoctorId: true,
       assignedLabId: true,
       assignedPharmacyId: true,
       assignedRadiologyId: true,
+      assignedNurseId: true,
+      assignedDriverId: true,
     },
   });
   if (!order) throw new OrderError("NOT_FOUND", "الطلب غير موجود");
+  const cash = order.paymentStatus !== "PAID";
+  // The provider who did the work holds the cash — the same precedence
+  // settlement uses to decide who the provider is.
+  const collector = PROVIDER_SLOTS_IN_PRECEDENCE.map((slot) => order[slot]).find(Boolean) ?? null;
+  if (cash && params.cashReceived !== true) {
+    throw new OrderError("CASH_UNCONFIRMED", "أكّد أن المنفّذ استلم المبلغ النقدي من المريض");
+  }
+  if (cash && !collector) throw new OrderError("NO_PROVIDER", "لا يوجد منفّذ معيّن ليُسجَّل عليه المبلغ النقدي");
 
   // An order worked only by a nurse or a driver follows their five-stage
   // ladder (#37), which never records «تم التواصل» or the lab's result steps.
@@ -352,6 +417,41 @@ export async function completeOrder(params: {
     actorId: params.actorId,
     ...(fieldOnly ? { mayPassOver: FIELD_PASS_OVER } : {}),
   });
+
+  if (cash) {
+    const now = new Date();
+    await prisma.$transaction(async (tx) => {
+      // Guarded: only an order still unpaid becomes paid, once.
+      const n = await tx.order.updateMany({
+        where: { id: order.id, status: "COMPLETED", paymentStatus: { not: "PAID" } },
+        data: {
+          paymentStatus: "PAID",
+          paymentMethod: "CASH",
+          cashCollectedById: params.actorId ?? null,
+          cashCollectedAt: now,
+        },
+      });
+      if (n.count === 0) return;
+      await tx.debt.create({
+        data: {
+          partnerId: collector!,
+          orderId: order.id,
+          amount: order.totalAmount!,
+          reason: `تحصيل نقدي — طلب #${order.orderNumber.slice(-8)}`,
+          dueDate: new Date(now.getTime() + CASH_DUE_DAYS * 24 * 60 * 60 * 1000),
+        },
+      });
+      if (params.actorId) await tx.activityLog.create({
+        data: {
+          userId: params.actorId,
+          action: "CASH_COLLECTED",
+          entityType: "Order",
+          entityId: order.id,
+          details: { amount: order.totalAmount!.toString(), partnerId: collector, recordedBy: "operations" },
+        },
+      });
+    }, TX_OPTIONS);
+  }
 
   if (params.settle === false) return { order: completed, settlement: null, settlementError: null };
 

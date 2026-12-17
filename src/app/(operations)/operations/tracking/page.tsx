@@ -214,6 +214,8 @@ function OrderTrack({ orderId, onChanged }: { orderId: string; onChanged: () => 
   const { advance, complete, price, isPending } = useOrderActions(afterAction);
 
   const [pricing, setPricing] = useState(false);
+  // #38 — an order not paid in the app was paid in cash to the provider.
+  const [confirmingCash, setConfirmingCash] = useState(false);
   const [coupon, setCoupon] = useState("");
 
   const onAdvance = useCallback(
@@ -319,7 +321,7 @@ function OrderTrack({ orderId, onChanged }: { orderId: string; onChanged: () => 
       {readyToComplete ? (
         <button
           type="button"
-          onClick={() => void complete(orderId)}
+          onClick={() => (order.paymentStatus === "PAID" ? void complete(orderId) : setConfirmingCash(true))}
           // An unpriced order cannot be completed — the button says why rather
           // than sending a request that is guaranteed to fail.
           disabled={isPending || !isPriced}
@@ -330,6 +332,25 @@ function OrderTrack({ orderId, onChanged }: { orderId: string; onChanged: () => 
           إكمال الطلب وتوزيع الإيراد
         </button>
       ) : null}
+
+      <FormDialog
+        open={confirmingCash}
+        title="تأكيد التحصيل النقدي"
+        description="هذا الطلب لم يُدفع عبر التطبيق — دفعه المريض نقداً للمنفّذ"
+        submitLabel="تأكيد الاستلام وإكمال الطلب"
+        onClose={() => setConfirmingCash(false)}
+        onSubmit={() => {
+          setConfirmingCash(false);
+          void complete(orderId, true);
+        }}
+        isPending={isPending}
+      >
+        <p className="text-sm text-foreground">
+          استلم المنفّذ من المريض{" "}
+          <span className="font-bold">{order.totalAmount === null ? "—" : formatCurrency(order.totalAmount)}</span>.
+          يُسجَّل المبلغ كاملاً ديناً على المنفّذ يُسدَّد للتطبيق خلال 7 أيام، وتُوزَّع حصته في محفظته.
+        </p>
+      </FormDialog>
 
       <FormDialog
         open={pricing}

@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { refundOrderToWallet } from "@/server/services/patient-wallet";
+import { releaseCouponOnCancel } from "@/server/services/orders";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -65,8 +66,12 @@ export const POST = withAuth<Ctx>({}, async (req, { params }, identity) => {
   // Once someone is on their way — or has arrived, or has started — cancelling
   // from the app would strand a provider mid-job. Those need the call centre,
   // which can also settle what is owed for the trip already made.
-  const TOO_LATE = ["IN_TRANSIT", "ARRIVED", "IN_PROGRESS", "COMPLETED"];
-  if (TOO_LATE.includes(order.status)) {
+  //
+  // An allow-list, not a deny-list: DELAYED is also how a job IN_PROGRESS is
+  // paused, and the deny-list let a patient cancel — and be refunded in full
+  // for — work already under way.
+  const PATIENT_MAY_CANCEL = ["NEW", "ACCEPTED", "ASSIGNED"];
+  if (!PATIENT_MAY_CANCEL.includes(order.status)) {
     return fail(
       ErrorCode.BUSINESS_RULE_VIOLATION,
       422,
@@ -79,21 +84,29 @@ export const POST = withAuth<Ctx>({}, async (req, { params }, identity) => {
   // Int in the fixed 11-step lifecycle with @@unique([orderId, step]), so a
   // cancellation has no number to take — inventing one would either collide or
   // claim a stage the order never reached.
-  const [updated] = await prisma.$transaction([
-    prisma.order.update({
-      where: { id },
+  // Conditional on the status just checked: had the provider moved the order
+  // on (or completed it) in between, an unconditional write turned a
+  // delivered service into a cancelled, refunded one.
+  const claimed = await prisma.$transaction(async (tx) => {
+    const n = await tx.order.updateMany({
+      where: { id, status: order.status },
       data: { status: "CANCELLED" },
-      select: { id: true, status: true },
-    }),
-    prisma.activityLog.create({
+    });
+    if (n.count === 0) return false;
+    await tx.activityLog.create({
       data: {
         userId: identity.userId,
         action: "ألغى المريض الحجز من التطبيق",
         entityType: "order",
         entityId: id,
       },
-    }),
-  ]);
+    });
+    return true;
+  });
+  if (!claimed) {
+    return fail(ErrorCode.INVALID_STATE_TRANSITION, 409, "تغيّرت حالة الحجز للتو — حدّث الصفحة", { requestId });
+  }
+  const updated = { id, status: "CANCELLED" as const };
 
   // Give the fee back. `payOrderFromWallet` charges the wallet as soon as the
   // order is priced, and cancelling never reversed it — so a patient who
@@ -103,6 +116,7 @@ export const POST = withAuth<Ctx>({}, async (req, { params }, identity) => {
   // Outside the transaction above and deliberately non-fatal: the booking is
   // cancelled either way, and the refund is idempotent, so a retry cannot pay
   // it back twice.
+  await releaseCouponOnCancel(id);
   const refund = await refundOrderToWallet({ orderId: id });
 
   return ok({ ...updated, refund }, { requestId });

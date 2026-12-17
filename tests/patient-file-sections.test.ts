@@ -54,7 +54,7 @@ async function call(patientId: string, bearer: string) {
 }
 
 describe("each section sees only its own half of the patient file", () => {
-  it("a lab sees lab work and is shown no prescriptions", async () => {
+  it("a lab sees lab work and only its own lab requests — no medicines", async () => {
     const lab = await bearerFor("LAB");
     if (!lab?.partnerId) {
       console.warn("SKIP: no LAB user with a partner row");
@@ -75,13 +75,15 @@ describe("each section sees only its own half of the patient file", () => {
     const { data } = await res.json();
 
     expect(data.sections).toContain("labs");
-    expect(data.sections).not.toContain("prescriptions");
     expect(data.sections).not.toContain("radiology");
     // Allowed sections come back as arrays; forbidden ones as null, so the
     // screen cannot render an empty state over data it was never sent.
     expect(Array.isArray(data.labs)).toBe(true);
-    expect(data.prescriptions).toBeNull();
     expect(data.radiology).toBeNull();
+    // #5 — «طلبات ونتائج التحاليل»: the doctor's LAB requests sent to this lab,
+    // and nothing else from the prescriptions table — never a medicine.
+    expect(data.sections).toContain("prescriptions");
+    for (const p of data.prescriptions as { kind: string }[]) expect(p.kind).toBe("LAB");
     // And it may attach its own result, but never author the patient's history.
     expect(data.can.attachLabResult).toBe(true);
     expect(data.can.writeRecord).toBe(false);
@@ -173,5 +175,38 @@ describe("each section sees only its own half of the patient file", () => {
     const res = await call(stranger.id, lab.token);
     // «الطبيب يرى ملفات مرضاه هو فقط» — answer #7, applied to every section.
     expect(res.status).toBe(403);
+  });
+});
+
+describe("#5 — a lab is shown the doctor's lab requests sent to it", () => {
+  it("lists a LAB request addressed to this lab, and not one addressed elsewhere or a medicine", async () => {
+    const lab = await bearerFor("LAB");
+    if (!lab?.partnerId) return console.warn("SKIP: no LAB user with a partner row");
+    const order = await prisma.order.findFirst({
+      where: { assignedLabId: lab.partnerId, deletedAt: null },
+      select: { patientId: true },
+    });
+    const doctor = await prisma.doctorProfile.findFirst({ select: { id: true } });
+    const otherLab = await prisma.partner.findFirst({
+      where: { type: "LAB", id: { not: lab.partnerId }, deletedAt: null },
+      select: { id: true },
+    });
+    if (!order || !doctor || !otherLab) return console.warn("SKIP: fixtures missing");
+
+    const base = { doctorId: doctor.id, patientId: order.patientId, status: "new", sentAt: new Date(), notes: "اختبار #5" };
+    const [mine, elsewhere, medicine] = await Promise.all([
+      prisma.prescription.create({ data: { ...base, kind: "LAB", recipientId: lab.partnerId, details: { tests: [] } } }),
+      prisma.prescription.create({ data: { ...base, kind: "LAB", recipientId: otherLab.id, details: { tests: [] } } }),
+      prisma.prescription.create({ data: { ...base, kind: "PHARMACY", pharmacyId: lab.partnerId } }),
+    ]);
+    try {
+      const { data } = await (await call(order.patientId, lab.token)).json();
+      const ids = (data.prescriptions as { id: string }[]).map((p) => p.id);
+      expect(ids).toContain(mine.id);
+      expect(ids).not.toContain(elsewhere.id);
+      expect(ids).not.toContain(medicine.id);
+    } finally {
+      await prisma.prescription.deleteMany({ where: { id: { in: [mine.id, elsewhere.id, medicine.id] } } });
+    }
   });
 });

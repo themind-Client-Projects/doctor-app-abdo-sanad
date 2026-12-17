@@ -97,15 +97,9 @@ export function FlexibleHeader({
             {showWallet && isSignedIn && (
               <Link href="/wallet" className="flex items-center gap-1.5 bg-[#eaf6ef] text-[#10b981] px-3 py-1.5 rounded-full border border-[#10b981]/20 shrink-0 cursor-pointer active:scale-95 transition-transform hover:bg-[#dcf0e6]">
                 <span className="font-bold text-sm mt-0.5 whitespace-nowrap">
-                  {/* «—», not 0. `balance` is null when the patient has NO
-                      PatientWallet row at all (the live account "Ahmed MH" is
-                      one such), and null again when the request failed —
-                      `isLoading` goes false on error, so the error path reaches
-                      here too. Three different states were collapsing into the
-                      single confident claim «0 د.ع», and 0 is itself a real
-                      balance, so it cannot double as "unknown". The guard two
-                      lines up already hides the chip from a visitor for exactly
-                      this reason; an unknown balance deserves the same care. */}
+                  {/* «—» only when the read failed (`balance` is null then;
+                      `isLoading` goes false on error). A patient with no
+                      wallet yet gets 0 from `useMe` — never topped up is 0. */}
                   {balance === null ? '—' : formatNumber(balance)} د.ع
                 </span>
                 <Wallet className="w-5 h-5 stroke-[2.5]" />

@@ -26,10 +26,24 @@ import { formatNumber } from '@/lib/format';
  * العروض الطبية — live campaigns.
  *
  * The four offers here were hardcoded, priced against clinics that matched no
- * partner and could not be booked. They now come from `Campaign`, with the
- * before-and-after price derived server-side from the live `PriceConfig` so a
- * card can never advertise a saving the checkout contradicts.
+ * partner and could not be booked. They now come from `Campaign`, priced
+ * server-side by the checkout's own quote, so a card can never advertise a
+ * saving the checkout contradicts.
+ *
+ * The chips are the owner's (#52), by the kind of provider running the offer:
+ * «الكل · مجمعات · أطباء · تجميل · مختبرات · صيدليات · أشعة». Fixed, not derived
+ * from what is on offer — he named them.
  */
+
+const PROVIDER_CHIPS = [
+  { key: 'all', label: 'الكل' },
+  { key: 'complex', label: 'مجمعات' },
+  { key: 'doctor', label: 'أطباء' },
+  { key: 'cosmetic', label: 'تجميل' },
+  { key: 'lab', label: 'مختبرات' },
+  { key: 'pharmacy', label: 'صيدليات' },
+  { key: 'radiology', label: 'أشعة' },
+] as const;
 
 type Offer = {
   id: string;
@@ -46,6 +60,7 @@ type Offer = {
   expiresInDays: number;
   serviceType: string | null;
   partnerType: string | null;
+  providerKind: string | null;
   doctorProfileId: string | null;
 };
 
@@ -78,7 +93,7 @@ const FALLBACK_IMAGES = [
 export default function OffersPage() {
   const router = useRouter();
   const { selectedCity, openCitySelector } = useLocationStore();
-  const [activeCategory, setActiveCategory] = useState('الكل');
+  const [activeKind, setActiveKind] = useState<string>('all');
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<SortKey>('discount');
   const [sortOpen, setSortOpen] = useState(false);
@@ -96,21 +111,19 @@ export default function OffersPage() {
   });
 
   const offers = useMemo(() => data?.offers ?? [], [data]);
-  // Derived from what is actually on offer — a chip that filters to nothing is
-  // worse than one that is absent.
-  const categories = useMemo(() => ['الكل', ...(data?.categories ?? [])], [data]);
+  const maxDiscount = useMemo(() => Math.max(0, ...offers.map((o) => o.discountPercent ?? 0)), [offers]);
 
   const filteredOffers = useMemo(() => {
     const q = deferredQuery.trim().toLowerCase();
     return offers.filter((offer) => {
-      const matchesCategory = activeCategory === 'الكل' || offer.category === activeCategory;
+      const matchesCategory = activeKind === 'all' || offer.providerKind === activeKind;
       const matchesQuery =
         !q ||
         offer.title.toLowerCase().includes(q) ||
         (offer.clinic ?? '').toLowerCase().includes(q);
       return matchesCategory && matchesQuery;
     });
-  }, [offers, activeCategory, deferredQuery]);
+  }, [offers, activeKind, deferredQuery]);
 
   const visibleOffers = useMemo(() => {
     // Copy before sorting: `filteredOffers` is memoised and sorting in place
@@ -212,22 +225,27 @@ export default function OffersPage() {
         
         {/* Categories Horizontal Scroll */}
         <div className="px-5 mb-6 overflow-x-auto hide-scrollbar flex items-center gap-2 pb-2">
-          {categories.map((cat) => (
+          {PROVIDER_CHIPS.map((chip) => (
             <button
-              key={cat}
-              onClick={() => setActiveCategory(cat)}
+              key={chip.key}
+              type="button"
+              aria-pressed={activeKind === chip.key}
+              onClick={() => setActiveKind(chip.key)}
               className={`shrink-0 px-5 py-2.5 rounded-full text-sm font-bold transition-colors ${
-                activeCategory === cat 
-                  ? 'bg-primary text-white shadow-md shadow-primary/20' 
+                activeKind === chip.key
+                  ? 'bg-primary text-white shadow-md shadow-primary/20'
                   : 'bg-white text-gray-600 border border-gray-200 hover:border-primary/50'
               }`}
             >
-              {cat}
+              {chip.label}
             </button>
           ))}
         </div>
 
-        {/* Featured Promo Banner */}
+        {/* Featured Promo Banner — the largest saving actually on offer. It
+            read a fixed «وفر حتى 70% على باقات الفحص الشامل وعيادات التجميل»
+            whatever was live, including when nothing was. */}
+        {maxDiscount > 0 ? (
         <section className="px-5 mb-8">
           <div className="relative w-full rounded-3xl overflow-hidden bg-gradient-to-br from-emerald-500 to-primary shadow-lg shadow-primary/20">
             {/* Abstract Background Shapes */}
@@ -240,8 +258,10 @@ export default function OffersPage() {
                   <Star className="w-3 h-3 fill-amber-300 text-amber-300" />
                   عروض حصرية لفترة محدودة
                 </div>
-                <h2 className="text-2xl font-black mb-1 leading-tight">وفر حتى 70%</h2>
-                <p className="text-sm text-emerald-50 opacity-90 leading-relaxed font-medium">على باقات الفحص الشامل وعيادات التجميل المختارة.</p>
+                <h2 className="text-2xl font-black mb-1 leading-tight">وفر حتى {formatNumber(maxDiscount)}%</h2>
+                <p className="text-sm text-emerald-50 opacity-90 leading-relaxed font-medium">
+                  على {formatNumber(offers.length)} {offers.length === 1 ? 'عرض' : 'عروض'} سارية الآن.
+                </p>
               </div>
               <div className="w-20 h-20 bg-white rounded-full flex items-center justify-center shrink-0 shadow-xl relative">
                 <div className="absolute inset-0 bg-primary rounded-full animate-ping opacity-20"></div>
@@ -250,6 +270,7 @@ export default function OffersPage() {
             </div>
           </div>
         </section>
+        ) : null}
 
         {/* Offers Grid */}
         <section className="px-5 pb-8">

@@ -13,6 +13,8 @@ import { INCOMING_STAGE_LABELS } from "@/lib/labels";
 import { formatDateTime } from "@/lib/format";
 import { MEDICATION_FORM_LABELS, RADIOLOGY_EXAM_LABELS } from "@/server/services/referral-forms";
 import {
+  FIELD_SERVICE_REQUESTS,
+  FIELD_SERVICE_REQUEST_LABELS,
   PRESCRIPTION_KINDS,
   PRESCRIPTION_KIND_LABELS,
   ROUTES_FOR,
@@ -335,6 +337,10 @@ function DocumentDialog({ draft, onClose, onDone }: { draft: Doc | null; onClose
   const [instructions, setInstructions] = useState(
     initial?.kind === "OTHER" ? (initial.details.instructions ?? "") : ""
   );
+  // #31 — a field service for the call centre to dispatch.
+  const [service, setService] = useState<string>(
+    initial?.kind === "OTHER" ? ((initial.details as { service?: string }).service ?? "") : ""
+  );
   const [notes, setNotes] = useState(draft?.notes ?? "");
   const [via, setVia] = useState<PrescriptionRoute | "">(draft?.routeVia ?? "");
   const [recipientId, setRecipientId] = useState(draft?.plannedRecipientId ?? "");
@@ -409,7 +415,7 @@ function DocumentDialog({ draft, onClose, onDone }: { draft: Doc | null; onClose
         return {
           ...base,
           details: Object.fromEntries(
-            Object.entries({ title, instructions }).filter(([, v]) => v.trim()).map(([k, v]) => [k, v.trim()])
+            Object.entries({ title, instructions, service }).filter(([, v]) => v.trim()).map(([k, v]) => [k, v.trim()])
           ),
         };
     }
@@ -675,6 +681,20 @@ function DocumentDialog({ draft, onClose, onDone }: { draft: Doc | null; onClose
         <>
           <Field label="عنوان الطلب" htmlFor="doc-title" hint="مثال: جلسة علاج طبيعي، تضميد، سحب دم">
             <input id="doc-title" className={fieldClass} value={title} maxLength={160} onChange={(e) => setTitle(e.target.value)} />
+          </Field>
+          <Field
+            label="خدمة ميدانية عبر التطبيق"
+            htmlFor="doc-service"
+            hint="اختياري — يرسلها مركز الاتصال لأقرب كادر ميداني (اختر «توجيه عام عبر التطبيق» أدناه)"
+          >
+            <select id="doc-service" className={fieldClass} value={service} onChange={(e) => setService(e.target.value)}>
+              <option value="">— لا شيء —</option>
+              {FIELD_SERVICE_REQUESTS.map((k) => (
+                <option key={k} value={k}>
+                  {FIELD_SERVICE_REQUEST_LABELS[k]}
+                </option>
+              ))}
+            </select>
           </Field>
           <Field label="التوجيه أو الإجراء المطلوب" htmlFor="doc-instructions">
             <textarea

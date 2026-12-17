@@ -5,7 +5,7 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { signOut } from 'next-auth/react';
 import {
-  Heart, LogOut, ChevronLeft, ShieldQuestion, UserCog, KeyRound,
+  Heart, LogOut, ChevronLeft, ShieldQuestion, UserCog,
   Wallet, ReceiptText, Info, User, Loader2, FileText,
 } from 'lucide-react';
 import { FlexibleHeader } from '@/components/shared/flexible-header';
@@ -43,7 +43,8 @@ type MenuItem = {
 
 const MENU: MenuItem[] = [
   { id: 1, title: 'تعديل المعلومات', icon: UserCog, color: 'text-gray-700', bg: 'bg-gray-100', action: 'edit' },
-  { id: 2, title: 'تغيير كلمة المرور', icon: KeyRound, color: 'text-gray-700', bg: 'bg-gray-100', soon: true },
+  // No «تغيير كلمة المرور»: a patient signs in with a code sent to their
+  // phone and has no password, so the row could only ever read «قريباً».
   // Row 3 said «المحفظة والاشتراكات» but opened /wallet, which has no
   // subscriptions on it at all — while /memberships, the real عضويات screen,
   // was reachable from nowhere in this menu. Rows 3 and 4 also pointed at the
@@ -52,9 +53,9 @@ const MENU: MenuItem[] = [
   { id: 4, title: 'عضوياتي', icon: ReceiptText, color: 'text-blue-600', bg: 'bg-blue-100', href: '/memberships' },
   // #23 — the patient's copy of every document a doctor sends.
   { id: 8, title: 'وصفاتي', icon: FileText, color: 'text-teal-600', bg: 'bg-teal-100', href: '/prescriptions' },
-  { id: 5, title: 'المفضلات', icon: Heart, color: 'text-rose-600', bg: 'bg-rose-100', soon: true },
+  { id: 5, title: 'المفضلات', icon: Heart, color: 'text-rose-600', bg: 'bg-rose-100', href: '/favorites' },
   { id: 6, title: 'مركز المساعدة', icon: ShieldQuestion, color: 'text-green-600', bg: 'bg-green-100', href: 'https://wa.me/9647701234567', external: true },
-  { id: 7, title: 'حول التطبيق', icon: Info, color: 'text-amber-600', bg: 'bg-amber-100', soon: true },
+  { id: 7, title: 'حول التطبيق', icon: Info, color: 'text-amber-600', bg: 'bg-amber-100', href: '/about' },
 ];
 
 export default function ProfilePage() {

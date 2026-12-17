@@ -63,14 +63,22 @@ export const GET = withAuth({}, async (req, _ctx, identity) => {
   // المصروفات». Those labels claim a lifetime total, so on the 51st movement
   // the tiles would silently start understating it with no sign anything was
   // missing.
+  //
+  // A refund is money coming BACK, not a deposit: it is netted off what was
+  // spent instead. Counted as a credit, a cancelled 25,000 booking raised both
+  // tiles by 25,000 — «إيداعات» and «مصروفات» — though the patient neither put
+  // money in nor spent any.
   const sums = await prisma.patientTransaction.groupBy({
-    by: ["type"],
+    by: ["type", "reason"],
     where: { walletId: wallet.id },
     _sum: { amount: true },
   });
+  const sumOf = (pred: (r: (typeof sums)[number]) => boolean) =>
+    sums.filter(pred).reduce((a, r) => a + Number(r._sum.amount ?? 0), 0);
+  const refunds = sumOf((r) => r.type === "CREDIT" && r.reason === "REFUND");
   const totals = {
-    credit: sums.find((r) => r.type === "CREDIT")?._sum.amount ?? 0,
-    debit: sums.find((r) => r.type === "DEBIT")?._sum.amount ?? 0,
+    credit: sumOf((r) => r.type === "CREDIT") - refunds,
+    debit: sumOf((r) => r.type === "DEBIT") - refunds,
   };
 
   return ok({ balance: wallet.balance, transactions, totals }, { requestId });

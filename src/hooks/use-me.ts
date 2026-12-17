@@ -33,7 +33,10 @@ export function useMe() {
 
   return {
     user: data?.user ?? null,
-    balance: data?.wallet?.balance ?? null,
+    // A signed-in patient with no wallet row has never topped up: they hold
+    // exactly 0, and the header said «— د.ع», which reads as broken. `null`
+    // (shown «—») is kept for what it really means — the read failed.
+    balance: data?.user ? (data.wallet?.balance ?? 0) : null,
     stats: data?.stats ?? null,
     /** True once we know one way or the other — the header must not flash a
      *  wallet chip at a visitor while the answer is still in flight. */

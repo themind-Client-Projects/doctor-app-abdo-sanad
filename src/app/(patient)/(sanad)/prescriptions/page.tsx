@@ -94,10 +94,15 @@ export default function MyPrescriptionsPage() {
 
               <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-gray-500">
                 {d.recipient ? <span>الجهة: {d.recipient}</span> : d.route ? <span>{d.route}</span> : null}
+                {/* Labelled: beside «الجهة: صيدلية …» a bare number read as the
+                    pharmacy's, and it is the doctor's. */}
                 {d.doctor.phone ? (
-                  <a href={`tel:${d.doctor.phone}`} className="font-bold text-emerald-700" dir="ltr">
-                    {d.doctor.phone}
-                  </a>
+                  <span>
+                    هاتف الطبيب:{' '}
+                    <a href={`tel:${d.doctor.phone}`} className="font-bold text-emerald-700" dir="ltr">
+                      {d.doctor.phone}
+                    </a>
+                  </span>
                 ) : null}
                 <a
                   href={`/prescriptions/${d.id}/print`}
@@ -143,7 +148,11 @@ function Body({ body }: { body: DocumentBody }) {
     case 'PHARMACY':
       return list(
         body.medications.map((m) =>
-          [m.name, m.dose, m.form ? MEDICATION_FORM_LABELS[m.form] : null, m.route, m.duration].filter(Boolean).join(' — ')
+          [m.name, m.dose, m.form ? MEDICATION_FORM_LABELS[m.form] : null, m.route, m.duration]
+            // An older prescription has no dose; its stored placeholder «—» was
+            // printed as a part, giving «أنسولين لانتوس — —».
+            .filter((v) => v && v.trim() !== '—')
+            .join(' — ')
         )
       );
     case 'LAB':

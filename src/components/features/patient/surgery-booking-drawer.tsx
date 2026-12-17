@@ -50,7 +50,7 @@ export function SurgeryBookingDrawer({ open, onOpenChange }: SurgeryBookingDrawe
   const [governorateId, setGovernorateId] = useState('');
   const [area, setArea] = useState('');
   const { data: governorates } = useDashboardData<{ id: string; name: string }[]>({
-    url: '/api/governorates',
+    url: '/api/public/governorates',
     staleTime: 10 * 60_000,
     enabled: open,
   });

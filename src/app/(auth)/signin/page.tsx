@@ -152,7 +152,22 @@ function SignInFlow() {
   );
 
   const handleChange = (i: number, e: ChangeEvent<HTMLInputElement>) => {
-    const value = e.target.value.replace(/\D/g, "").slice(-1);
+    const digits = e.target.value.replace(/\D/g, "");
+    // Several digits at once: the phone's SMS autofill («one-time-code») puts
+    // the WHOLE code into the first box as one input event, not a paste. Taking
+    // only the last digit kept one of the six, and the patient had to type the
+    // code by hand. Spread them across the boxes from here instead.
+    if (digits.length > 1) {
+      const next = [...code];
+      // A box that already held a digit reports old+new; keep the new one.
+      const incoming = code[i] && digits.length === 2 && digits.startsWith(code[i]) ? digits.slice(1) : digits;
+      for (let k = 0; k < incoming.length && i + k < CODE_LENGTH; k++) next[i + k] = incoming[k];
+      setCode(next);
+      focusInput(Math.min(i + incoming.length, CODE_LENGTH - 1));
+      if (next.every(Boolean)) void verify(next.join(""));
+      return;
+    }
+    const value = digits.slice(-1);
     const next = [...code];
     next[i] = value;
     setCode(next);
@@ -304,7 +319,9 @@ function SignInFlow() {
                     type="text"
                     inputMode="numeric"
                     pattern="[0-9]*"
-                    maxLength={1}
+                    // Not 1: the SMS autofill writes all six digits here at once,
+                    // and a one-character limit cut it to the first.
+                    maxLength={CODE_LENGTH}
                     // Lets iOS and Android offer the SMS code from the keyboard.
                     autoComplete={i === 0 ? "one-time-code" : "off"}
                     value={code[i]}

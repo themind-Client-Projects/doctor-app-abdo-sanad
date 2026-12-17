@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useMemo } from 'react';
+import { apiFetch } from '@/hooks/use-mutation';
 import { useRouter } from 'next/navigation';
 import Image from 'next/image';
 import { ArrowRight, Share2, Heart, Star, Plus, Check } from 'lucide-react';
@@ -33,7 +34,16 @@ export function DoctorProfile({ id, channel = 'DIRECT' }: { id: string; channel?
   const [isBookingOpen, setIsBookingOpen] = useState(false);
   // This page opens the booking drawer directly, so the shared hook's gate
   // does not reach it.
-  const { ensureSignedIn } = useAuthGuard();
+  const { isSignedIn, ensureSignedIn } = useAuthGuard();
+
+  // المفضلات — whether this doctor is saved. Read from the patient's own list;
+  // the local value bridges the tap until that list refetches.
+  const { data: favorites, refetch: refetchFavorites } = useDashboardData<{ partnerId: string }[]>({
+    url: '/api/v1/me/favorites',
+    enabled: isSignedIn,
+  });
+  const [savedNow, setSavedNow] = useState<boolean | null>(null);
+  const [savingFavorite, setSavingFavorite] = useState(false);
 
   // The id is a real `DoctorProfile.id` from the listing. This page used to
   // look it up in `demo-data.ts`, so every link from the wired list resolved to
@@ -67,6 +77,25 @@ export function DoctorProfile({ id, channel = 'DIRECT' }: { id: string; channel?
     );
   }
 
+  const partnerId = doctor.partnerId ?? null;
+  const saved = savedNow ?? (partnerId ? (favorites ?? []).some((f) => f.partnerId === partnerId) : false);
+  const toggleFavorite = () =>
+    ensureSignedIn(async () => {
+      if (!partnerId || savingFavorite) return;
+      setSavingFavorite(true);
+      setSavedNow(!saved);
+      try {
+        await (saved
+          ? apiFetch(`/api/v1/me/favorites/${partnerId}`, { method: 'DELETE' })
+          : apiFetch('/api/v1/me/favorites', { method: 'POST', body: JSON.stringify({ partnerId }) }));
+        await refetchFavorites();
+      } catch {
+        setSavedNow(saved); // put the heart back as it was
+      } finally {
+        setSavingFavorite(false);
+      }
+    });
+
   const toggleService = (serviceId: string) => {
     setSelectedServices(prev => 
       prev.includes(serviceId) ? prev.filter(sId => sId !== serviceId) : [...prev, serviceId]
@@ -91,7 +120,21 @@ export function DoctorProfile({ id, channel = 'DIRECT' }: { id: string; channel?
           </div>
           
           <div className="flex-1 text-right">
-            <h2 className="text-2xl font-extrabold text-gray-900 mb-2">{doctor.name}</h2>
+            <div className="flex items-start justify-between gap-2">
+              <h2 className="text-2xl font-extrabold text-gray-900 mb-2">{doctor.name}</h2>
+              {partnerId ? (
+                <button
+                  type="button"
+                  onClick={toggleFavorite}
+                  disabled={savingFavorite}
+                  aria-pressed={saved}
+                  aria-label={saved ? 'إزالة من المفضلات' : 'إضافة إلى المفضلات'}
+                  className="shrink-0 rounded-full bg-rose-50 p-2.5 text-rose-600 transition-transform active:scale-90 disabled:opacity-60"
+                >
+                  <Heart className={`h-5 w-5 ${saved ? 'fill-current' : ''}`} />
+                </button>
+              ) : null}
+            </div>
             {/* Shown only for a doctor who HAS a rating. An unrated doctor
                 was drawn as five empty stars with «التقييم العام من 0 زائر» —
                 a zero score from zero raters, which reads as a bad doctor

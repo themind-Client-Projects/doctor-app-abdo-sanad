@@ -25,6 +25,11 @@ import { formatCurrency, formatDate, formatNumber } from "@/lib/format";
 // admin could touch.
 //
 // Channel-scoped: "وفر حتى 80%" is a Sanad promise, not a platform-wide one.
+//
+// #52 — «إنشاء العروض يكون من قِبل الأدمن (أو يرفعه المزوّد ولا يظهر إلا بعد
+// موافقة الأدمن)». A provider's offer arrives here PENDING from their «عروضي»;
+// «موافقة» publishes it and lets it discount the checkout, «رفض» returns it
+// with a reason. The admin may name the provider of an offer of their own.
 // ─────────────────────────────────────────────────────────────
 
 type Campaign = {
@@ -38,6 +43,20 @@ type Campaign = {
   targetServices: string[];
   channel: string | null;
   isActive: boolean;
+  partnerId: string | null;
+  imageUrl: string | null;
+  status: "APPROVED" | "PENDING" | "REJECTED";
+  reviewNote: string | null;
+  partner: { id: string; name: string; type: string } | null;
+};
+
+const REVIEW: Record<
+  Campaign["status"],
+  { label: string; tone: "positive" | "warning" | "danger" }
+> = {
+  APPROVED: { label: "معتمد", tone: "positive" },
+  PENDING: { label: "بانتظار الموافقة", tone: "warning" },
+  REJECTED: { label: "مرفوض", tone: "danger" },
 };
 
 type FormState = {
@@ -50,6 +69,8 @@ type FormState = {
   targetServices: string[];
   channel: string;
   isActive: boolean;
+  partnerId: string;
+  imageUrl: string;
 };
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -64,13 +85,16 @@ const EMPTY: FormState = {
   targetServices: [],
   channel: "",
   isActive: true,
+  partnerId: "",
+  imageUrl: "",
 };
 
 const toDateInput = (iso: string) => iso.slice(0, 10);
 
-/** Running = active AND today falls inside the window. */
+/** Running = approved, active AND today falls inside the window. */
 function isRunning(c: Campaign, now: number): boolean {
   return (
+    c.status === "APPROVED" &&
     c.isActive &&
     new Date(c.startDate).getTime() <= now &&
     new Date(c.endDate).getTime() >= now
@@ -87,6 +111,17 @@ export default function OffersPage() {
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState<Campaign | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY);
+  const [rejecting, setRejecting] = useState<Campaign | null>(null);
+  const [rejectNote, setRejectNote] = useState("");
+
+  // The providers an admin may attach an offer to.
+  const { data: partners } = useDashboardData<
+    { id: string; name: string; type: string }[]
+  >({
+    url: "/api/partners",
+    params: { status: "ACTIVE", limit: "100" },
+    enabled: creating || editing !== null,
+  });
 
   const close = useCallback(() => {
     setEditing(null);
@@ -112,17 +147,52 @@ export default function OffersPage() {
         targetServices: form.targetServices,
         channel: form.channel === "" ? null : form.channel,
         isActive: form.isActive,
+        partnerId: form.partnerId === "" ? null : form.partnerId,
+        imageUrl: form.imageUrl.trim() === "" ? null : form.imageUrl.trim(),
       };
       return editing
-        ? apiFetch(`/api/campaigns/${editing.id}`, { method: "PUT", body: JSON.stringify(body) })
-        : apiFetch("/api/campaigns", { method: "POST", body: JSON.stringify(body) });
+        ? apiFetch(`/api/campaigns/${editing.id}`, {
+            method: "PUT",
+            body: JSON.stringify(body),
+          })
+        : apiFetch("/api/campaigns", {
+            method: "POST",
+            body: JSON.stringify(body),
+          });
     },
-    { successMessage: editing ? "تم تحديث العرض" : "تمت إضافة العرض", onSuccess: done }
+    {
+      successMessage: editing ? "تم تحديث العرض" : "تمت إضافة العرض",
+      onSuccess: done,
+    },
+  );
+
+  const { mutate: review, isPending: reviewing } = useMutation(
+    async (args: {
+      id: string;
+      status: "APPROVED" | "REJECTED";
+      reviewNote?: string;
+    }) =>
+      apiFetch(`/api/campaigns/${args.id}`, {
+        method: "PUT",
+        body: JSON.stringify({
+          status: args.status,
+          reviewNote: args.reviewNote ?? null,
+        }),
+      }),
+    {
+      successMessage: "تم تحديث العرض",
+      onSuccess: () => {
+        setRejecting(null);
+        setRejectNote("");
+        void refetch();
+      },
+    },
   );
 
   const { mutate: remove, isPending: removing } = useMutation(
-    async () => apiFetch(`/api/campaigns/${deleting!.id}`, { method: "DELETE" }),
-    { successMessage: "تم حذف العرض", onSuccess: done }
+    async () =>
+      apiFetch(`/api/campaigns/${deleting!.id}`, { method: "DELETE" }),
+    { successMessage: "تم حذف العرض", onSuccess: done },
   );
 
   const columns: Column<Campaign>[] = [
@@ -132,7 +202,10 @@ export default function OffersPage() {
       render: (r) => (
         <div className="min-w-0">
           <p className="truncate font-medium text-foreground">{r.name}</p>
-          <p className="truncate text-xs text-muted-foreground">{r.description || "—"}</p>
+          <p className="truncate text-xs text-muted-foreground">
+            {r.partner ? r.partner.name : "عرض المنصّة"}
+            {r.description ? ` · ${r.description}` : ""}
+          </p>
         </div>
       ),
       sortValue: (r) => r.name,
@@ -164,6 +237,10 @@ export default function OffersPage() {
       key: "status",
       header: "الحالة",
       render: (r) => {
+        if (r.status !== "APPROVED")
+          return (
+            <Pill tone={REVIEW[r.status].tone}>{REVIEW[r.status].label}</Pill>
+          );
         const running = isRunning(r, Date.now());
         return (
           <Pill tone={running ? "positive" : "neutral"}>
@@ -194,7 +271,9 @@ export default function OffersPage() {
               .slice(0, 2)
               .map((s) => labelOf(SERVICE_TYPE_LABELS, s))
               .join("، ")}
-            {r.targetServices.length > 2 ? ` +${r.targetServices.length - 2}` : ""}
+            {r.targetServices.length > 2
+              ? ` +${r.targetServices.length - 2}`
+              : ""}
           </span>
         ) : (
           <span className="text-xs text-muted-foreground">كل الخدمات</span>
@@ -229,8 +308,22 @@ export default function OffersPage() {
           {
             key: "channel",
             label: "كل الواجهات",
-            options: [...optionsOf(CHANNEL_LABELS), { value: "__all", label: "كل الواجهات" }],
-            match: (r, v) => (v === "__all" ? r.channel === null : r.channel === v),
+            options: [
+              ...optionsOf(CHANNEL_LABELS),
+              { value: "__all", label: "كل الواجهات" },
+            ],
+            match: (r, v) =>
+              v === "__all" ? r.channel === null : r.channel === v,
+          },
+          {
+            key: "review",
+            label: "كل العروض",
+            options: [
+              { value: "PENDING", label: "بانتظار الموافقة" },
+              { value: "APPROVED", label: "معتمد" },
+              { value: "REJECTED", label: "مرفوض" },
+            ],
+            match: (r, v) => r.status === v,
           },
           {
             key: "running",
@@ -240,36 +333,66 @@ export default function OffersPage() {
               { value: "no", label: "غير ساري" },
             ],
             match: (r, v) =>
-              v === "yes" ? isRunning(r, Date.now()) : !isRunning(r, Date.now()),
+              v === "yes"
+                ? isRunning(r, Date.now())
+                : !isRunning(r, Date.now()),
           },
         ]}
         emptyMessage="لا توجد عروض بعد"
         actions={(r) => (
-          <RowActions
-            label={r.name}
-            onEdit={() => {
-              setEditing(r);
-              setForm({
-                name: r.name,
-                description: r.description ?? "",
-                discountType: r.discountType,
-                discountValue: String(r.discountValue),
-                startDate: toDateInput(r.startDate),
-                endDate: toDateInput(r.endDate),
-                targetServices: r.targetServices ?? [],
-                channel: r.channel ?? "",
-                isActive: r.isActive,
-              });
-            }}
-            onDelete={() => setDeleting(r)}
-          />
+          <div className="flex items-center justify-end gap-1">
+            {r.status !== "APPROVED" ? (
+              <button
+                type="button"
+                disabled={reviewing}
+                onClick={() => void review({ id: r.id, status: "APPROVED" })}
+                aria-label={`موافقة على ${r.name}`}
+                className="rounded-lg bg-emerald-500/10 px-2.5 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-500/20 disabled:opacity-40"
+              >
+                موافقة
+              </button>
+            ) : null}
+            {r.status === "PENDING" ? (
+              <button
+                type="button"
+                disabled={reviewing}
+                onClick={() => setRejecting(r)}
+                aria-label={`رفض ${r.name}`}
+                className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-destructive hover:bg-destructive/10 disabled:opacity-40"
+              >
+                رفض
+              </button>
+            ) : null}
+            <RowActions
+              label={r.name}
+              onEdit={() => {
+                setEditing(r);
+                setForm({
+                  name: r.name,
+                  description: r.description ?? "",
+                  discountType: r.discountType,
+                  discountValue: String(r.discountValue),
+                  startDate: toDateInput(r.startDate),
+                  endDate: toDateInput(r.endDate),
+                  targetServices: r.targetServices ?? [],
+                  channel: r.channel ?? "",
+                  isActive: r.isActive,
+                  partnerId: r.partnerId ?? "",
+                  imageUrl: r.imageUrl ?? "",
+                });
+              }}
+              onDelete={() => setDeleting(r)}
+            />
+          </div>
         )}
       />
 
       <FormDialog
         open={creating || editing !== null}
         title={editing ? "تعديل العرض" : "عرض جديد"}
-        description={editing?.name ?? "يظهر في صفحة العروض وفي الواجهة المختارة"}
+        description={
+          editing?.name ?? "يظهر في صفحة العروض وفي الواجهة المختارة"
+        }
         onClose={close}
         onSubmit={() => void save()}
         isPending={saving}
@@ -289,7 +412,9 @@ export default function OffersPage() {
             id="o-desc"
             className={fieldClass}
             value={form.description}
-            onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))}
+            onChange={(e) =>
+              setForm((f) => ({ ...f, description: e.target.value }))
+            }
             placeholder="احجز الآن من خلال التطبيق في مختبرات الشفاء"
           />
         </Field>
@@ -300,7 +425,9 @@ export default function OffersPage() {
               id="o-type"
               className={fieldClass}
               value={form.discountType}
-              onChange={(e) => setForm((f) => ({ ...f, discountType: e.target.value }))}
+              onChange={(e) =>
+                setForm((f) => ({ ...f, discountType: e.target.value }))
+              }
             >
               <option value="PERCENTAGE">نسبة مئوية %</option>
               <option value="FIXED">مبلغ ثابت د.ع</option>
@@ -314,7 +441,9 @@ export default function OffersPage() {
               dir="ltr"
               className={fieldClass}
               value={form.discountValue}
-              onChange={(e) => setForm((f) => ({ ...f, discountValue: e.target.value }))}
+              onChange={(e) =>
+                setForm((f) => ({ ...f, discountValue: e.target.value }))
+              }
             />
           </Field>
           <Field label="بداية العرض" htmlFor="o-start">
@@ -324,7 +453,9 @@ export default function OffersPage() {
               dir="ltr"
               className={fieldClass}
               value={form.startDate}
-              onChange={(e) => setForm((f) => ({ ...f, startDate: e.target.value }))}
+              onChange={(e) =>
+                setForm((f) => ({ ...f, startDate: e.target.value }))
+              }
             />
           </Field>
           <Field label="نهاية العرض" htmlFor="o-end">
@@ -334,17 +465,25 @@ export default function OffersPage() {
               dir="ltr"
               className={fieldClass}
               value={form.endDate}
-              onChange={(e) => setForm((f) => ({ ...f, endDate: e.target.value }))}
+              onChange={(e) =>
+                setForm((f) => ({ ...f, endDate: e.target.value }))
+              }
             />
           </Field>
         </div>
 
-        <Field label="الواجهة" htmlFor="o-channel" hint="«كل الواجهات» يعرضه داخل سند وخارجه">
+        <Field
+          label="الواجهة"
+          htmlFor="o-channel"
+          hint="«كل الواجهات» يعرضه داخل سند وخارجه"
+        >
           <select
             id="o-channel"
             className={fieldClass}
             value={form.channel}
-            onChange={(e) => setForm((f) => ({ ...f, channel: e.target.value }))}
+            onChange={(e) =>
+              setForm((f) => ({ ...f, channel: e.target.value }))
+            }
           >
             <option value="">كل الواجهات</option>
             {optionsOf(CHANNEL_LABELS).map((o) => (
@@ -355,11 +494,55 @@ export default function OffersPage() {
           </select>
         </Field>
 
+        <Field
+          label="المزوّد"
+          htmlFor="o-partner"
+          hint="يظهر العرض باسمه ويُطبّق خصمه عنده فقط — اتركه فارغاً لعرض المنصّة"
+        >
+          <select
+            id="o-partner"
+            className={fieldClass}
+            value={form.partnerId}
+            onChange={(e) =>
+              setForm((f) => ({ ...f, partnerId: e.target.value }))
+            }
+          >
+            <option value="">عرض المنصّة (كل المزوّدين)</option>
+            {editing?.partner &&
+            !(partners ?? []).some((p) => p.id === editing.partner!.id) ? (
+              <option value={editing.partner.id}>{editing.partner.name}</option>
+            ) : null}
+            {(partners ?? []).map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        </Field>
+
+        <Field
+          label="رابط صورة العرض"
+          htmlFor="o-image"
+          hint="اختياري — https://… أو /images/…"
+        >
+          <input
+            id="o-image"
+            dir="ltr"
+            className={fieldClass}
+            value={form.imageUrl}
+            onChange={(e) =>
+              setForm((f) => ({ ...f, imageUrl: e.target.value }))
+            }
+          />
+        </Field>
+
         <fieldset>
           <legend className="mb-1.5 text-[13px] font-semibold text-foreground">
             الخدمات المشمولة
           </legend>
-          <p className="mb-2 text-xs text-muted-foreground">لا تختر شيئاً لشمول كل الخدمات</p>
+          <p className="mb-2 text-xs text-muted-foreground">
+            لا تختر شيئاً لشمول كل الخدمات
+          </p>
           <div className="flex max-h-36 flex-wrap gap-1.5 overflow-y-auto rounded-xl border border-input p-2">
             {SERVICE_TYPE_KEYS.map((t) => {
               const on = form.targetServices.includes(t);
@@ -394,10 +577,46 @@ export default function OffersPage() {
             type="checkbox"
             className="h-4 w-4 rounded border-input accent-[hsl(var(--primary))]"
             checked={form.isActive}
-            onChange={(e) => setForm((f) => ({ ...f, isActive: e.target.checked }))}
+            onChange={(e) =>
+              setForm((f) => ({ ...f, isActive: e.target.checked }))
+            }
           />
           مفعّل
         </label>
+      </FormDialog>
+
+      <FormDialog
+        open={rejecting !== null}
+        title="رفض العرض"
+        description={
+          rejecting
+            ? `«${rejecting.name}» — ${rejecting.partner?.name ?? ""}`
+            : ""
+        }
+        submitLabel="رفض"
+        submitTone="danger"
+        submitDisabled={rejectNote.trim() === ""}
+        onClose={() => setRejecting(null)}
+        onSubmit={() =>
+          rejecting &&
+          void review({
+            id: rejecting.id,
+            status: "REJECTED",
+            reviewNote: rejectNote.trim(),
+          })
+        }
+        isPending={reviewing}
+      >
+        <Field label="السبب" htmlFor="o-reject" hint="يراه المزوّد في «عروضي»">
+          <textarea
+            id="o-reject"
+            rows={2}
+            maxLength={500}
+            className={fieldClass}
+            value={rejectNote}
+            onChange={(e) => setRejectNote(e.target.value)}
+          />
+        </Field>
       </FormDialog>
 
       <FormDialog

@@ -156,8 +156,14 @@ export function useOrderActions(onDone?: () => void) {
     { successMessage: "تم تسعير الطلب", onSuccess: done }
   );
 
-  const complete = useMutation<CompleteResult, [string]>(
-    async (id: string) => apiFetch(`/api/orders/${id}/complete`, { method: "POST", body: "{}" }),
+  const complete = useMutation<CompleteResult, [string, boolean?]>(
+    // `cashReceived` — an unpaid order was paid in cash to the provider, and
+    // operations confirms it (#38) before the order may complete.
+    async (id: string, cashReceived?: boolean) =>
+      apiFetch(`/api/orders/${id}/complete`, {
+        method: "POST",
+        body: JSON.stringify(cashReceived ? { cashReceived: true } : {}),
+      }),
     {
       // Settlement is best-effort by design: the service was delivered, so the
       // order stays completed even if the revenue split fails. A fixed

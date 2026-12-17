@@ -127,7 +127,7 @@ export async function settleTopup(reference: string): Promise<{
   // Never credit the amount the gateway reports back without checking it
   // against what we asked for — a mismatch is a bug or an attack, not a
   // discount to be silently applied.
-  if (Number(link.total) !== Number(intent.amount)) {
+  if (Number(link.total) !== Number(intent.amount) || (link.currency && link.currency !== "IQD")) {
     await prisma.paymentIntent.update({
       where: { id: intent.id },
       data: { status: "FAILED", providerStatus: `amount_mismatch:${link.total}` },

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ok } from "@/lib/api-response";
-import { dateish, jsonValue, nonEmpty, parseBody } from "@/lib/validation";
+import { dateish, jsonValue, nonEmpty, parseBody, safeUrl } from "@/lib/validation";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -31,6 +31,11 @@ const updateCampaignSchema = z
     /** Which storefront runs it. NULL/omitted means every channel. */
     channel: z.enum(["DIRECT", "SANAD", "COMPLEX"]).nullable().optional(),
     isActive: z.boolean().optional(),
+    partnerId: z.string().trim().min(1).nullable().optional(),
+    imageUrl: safeUrl.nullable().optional(),
+    /** #52 — approve or reject a provider's offer. */
+    status: z.enum(["APPROVED", "PENDING", "REJECTED"]).optional(),
+    reviewNote: z.string().trim().max(500).nullable().optional(),
   })
   .strict();
 
@@ -51,8 +56,14 @@ export const PUT = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params })
       startDate: input.startDate,
       endDate: input.endDate,
       targetServices: input.targetServices,
-      channel: input.channel ?? null,
+      // `undefined` leaves it: a review (status only) must not wipe the
+      // channel the provider chose.
+      channel: input.channel,
       isActive: input.isActive,
+      partnerId: input.partnerId,
+      imageUrl: input.imageUrl,
+      status: input.status,
+      reviewNote: input.reviewNote,
     },
   });
 

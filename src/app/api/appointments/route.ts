@@ -5,7 +5,7 @@ import { APPOINTMENT_ROLES, appointmentScope, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, keysetArgs, ok, okList, toPage } from "@/lib/api-response";
 import { nonEmpty, paginationSchema, parseBody, parseQuery } from "@/lib/validation";
 import { withPatients } from "@/server/services/patient-contacts";
-import { PricingError, quoteService } from "@/server/services/pricing";
+import { appointmentFee } from "@/server/services/appointment-quote";
 import { startOfBaghdadDay } from "@/lib/time";
 
 // Appointment.status is a free-text `String` column; `type` is a real enum
@@ -52,16 +52,16 @@ const createAppointmentSchema = z
      * is still the server's.
      */
     acceptFee: z.boolean().optional(),
+    /** The storefront booked from — سند and complex prices and offers differ. */
+    source: z.enum(["DIRECT", "SANAD", "COMPLEX"]).optional(),
+    /**
+     * The fee the patient saw and accepted. When sent, the booking is refused
+     * if the price has moved since, rather than recording a fee nobody agreed.
+     */
+    acceptedPrice: z.number().nonnegative().optional(),
   })
   .strict();
 
-/** Which priced service an appointment of each type is. */
-const SERVICE_FOR_TYPE = {
-  IN_PERSON: "IN_PERSON_CONSULT",
-  ONLINE: "ONLINE_CONSULT",
-  HOME_VISIT: "HOME_VISIT",
-  SURGERY: "SURGERY",
-} as const;
 
 // GET /api/appointments — List appointments.
 export const GET = withAuth(
@@ -152,17 +152,18 @@ export const POST = withAuth(
     // doctor's own price when they set one, the platform's otherwise, with the
     // patient's membership discount. `price` was never written — every
     // appointment carried no fee at all, so the patient "accepted" nothing.
-    let price: Prisma.Decimal | null = null;
-    try {
-      const quote = await quoteService({
-        serviceType: SERVICE_FOR_TYPE[input.type],
-        partnerId: doctor.user.partner?.id ?? null,
-        userId: resolvedPatientId,
+    // `appointmentFee` is also what the drawer shows, so the two agree.
+    const fee = await appointmentFee({
+      doctorId: input.doctorId,
+      type: input.type,
+      patientId: resolvedPatientId,
+      source: input.source,
+    });
+    const price: Prisma.Decimal | null = fee?.price ?? null;
+    if (price !== null && input.acceptedPrice !== undefined && !price.equals(input.acceptedPrice)) {
+      return fail(ErrorCode.BUSINESS_RULE_VIOLATION, 409, "تغيّر سعر الكشفية — راجع السعر الجديد ووافق عليه", {
+        requestId,
       });
-      price = quote.totalAmount;
-    } catch (error) {
-      if (!(error instanceof PricingError)) throw error;
-      // No price configured: the booking stands, and there is no fee to accept.
     }
 
     // #43 — the patient acknowledges the fee before booking.

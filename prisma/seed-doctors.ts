@@ -63,7 +63,17 @@ async function main() {
     (await prisma.specialty.findMany({ select: { id: true, slug: true } })).map((s) => [s.slug, s.id])
   );
 
+  // A doctor whose clinic IS a registered complex belongs to it. The clinic
+  // name used to go into the address only, so «مجمع الكرخ الطبي» listed no
+  // doctors while «د. حسن الخفاجي» printed it under his name.
+  const complexes = new Map(
+    (await prisma.medicalComplex.findMany({ where: { deletedAt: null }, select: { id: true, name: true } })).map(
+      (c) => [c.name, c.id]
+    )
+  );
+
   for (const d of DOCTORS) {
+    const complexId = complexes.get(d.clinic) ?? null;
     const specialtyId = specialties.get(d.slug);
     if (!specialtyId) {
       console.warn(`  ! no specialty '${d.slug}' — skipping ${d.name}`);
@@ -80,11 +90,11 @@ async function main() {
       where: { userId: user.id },
       update: {
         name: d.name, status: "ACTIVE", deletedAt: null,
-        rating: d.rating, totalTasks: d.reviews, address: d.clinic, governorateId: gov?.id,
+        rating: d.rating, totalTasks: d.reviews, address: d.clinic, governorateId: gov?.id, complexId,
       },
       create: {
         userId: user.id, type: "DOCTOR", name: d.name, phone: d.phone, status: "ACTIVE",
-        rating: d.rating, totalTasks: d.reviews, address: d.clinic, governorateId: gov?.id,
+        rating: d.rating, totalTasks: d.reviews, address: d.clinic, governorateId: gov?.id, complexId,
       },
     });
 

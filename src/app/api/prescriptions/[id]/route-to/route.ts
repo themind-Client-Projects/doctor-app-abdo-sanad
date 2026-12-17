@@ -11,10 +11,12 @@ const schema = z
   .object({
     recipientId: z.string().trim().min(1).optional(),
     handled: z.literal(true).optional(),
+    /** #31 — turn a doctor's field-service request into an order. */
+    createOrder: z.literal(true).optional(),
   })
   .strict()
-  .refine((v) => Boolean(v.recipientId) !== Boolean(v.handled), {
-    message: "اختر الجهة، أو علّم الطلب كمُعالَج — أحدهما فقط",
+  .refine((v) => [v.recipientId, v.handled, v.createOrder].filter(Boolean).length === 1, {
+    message: "اختر الجهة، أو حوّله إلى طلب خدمة، أو علّمه كمُعالَج — واحداً فقط",
   });
 
 // POST /api/prescriptions/[id]/route-to — the call centre acting on a
@@ -24,7 +26,7 @@ export const POST = withAuth<Ctx>({ roles: ROLES.OPERATIONS }, async (req, { par
   const { id } = await params;
   const input = await parseBody(req, schema);
   return flowResponse(requestId, async () => {
-    await routeByCallCentre(identity, id, input);
-    return ok({ routed: true }, { requestId });
+    const result = await routeByCallCentre(identity, id, input);
+    return ok({ routed: true, ...result }, { requestId });
   });
 });

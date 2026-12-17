@@ -11,12 +11,14 @@ import {
   PRESCRIPTION_KINDS,
   PRESCRIPTION_KIND_TITLES,
   PRESCRIPTION_ROUTES,
+  FIELD_SERVICE_REQUESTS,
   RECIPIENT_TYPE,
   cancelVerdict,
   itemCount,
   looseMedicationSchema,
   routeVerdict,
   type DocumentBody,
+  type FieldServiceRequest,
   type PrescriptionKind,
   type PrescriptionRoute,
 } from "@/server/services/prescription-docs";
@@ -391,9 +393,9 @@ async function announce(id: string) {
 export async function routeByCallCentre(
   identity: Identity,
   id: string,
-  action: { recipientId?: string; handled?: boolean },
+  action: { recipientId?: string; handled?: boolean; createOrder?: boolean },
   now = new Date()
-) {
+): Promise<{ orderNumber?: string }> {
   if (!isPlatformRole(identity.role)) fail(403, "التوجيه من مركز الاتصال");
   const row = await prisma.prescription.findFirst({ where: { id, deletedAt: null } });
   if (!row) fail(404, "غير موجود");
@@ -410,6 +412,8 @@ export async function routeByCallCentre(
       select: { id: true },
     });
     if (!partner) fail(422, "الجهة غير متاحة لهذا النوع");
+  } else if (action.createOrder) {
+    return orderFromServiceRequest(identity, row!, now);
   } else if (!action.handled) {
     fail(400, "اختر الجهة أو علّم الطلب كمُعالَج");
   }
@@ -428,6 +432,65 @@ export async function routeByCallCentre(
   });
   if (n.count === 0) fail(409, "تغيّر الطلب للتو — حدّث الصفحة");
   if (action.recipientId) await announce(id);
+  return {};
+}
+
+/**
+ * #31 — the call centre turns a doctor's field-service request into an order:
+ * «يذهب الطلب إلى مركز الاتصال (الأدمن) لتوجيهه لأقرب كادر ميداني». The order
+ * is NEW, for the prescription's patient and the service the doctor chose, and
+ * from there takes the same path as any other — operations assigns the nearest
+ * nurse or driver, who accepts on their own dashboard (#33).
+ *
+ * One transaction, claimed by the same `routedAt IS NULL` guard as every other
+ * routing, so two staff pressing at once make one order, not two.
+ */
+async function orderFromServiceRequest(
+  identity: Identity,
+  row: { id: string; kind: string; patientId: string; doctorId: string; details: unknown; notes: string | null },
+  now: Date
+): Promise<{ orderNumber: string }> {
+  if (row.kind !== "OTHER") fail(422, "يُحوَّل إلى طلب خدمة طلبُ «أخرى» فقط");
+  const details = (row.details ?? {}) as { title?: string; instructions?: string; service?: string };
+  const service = details.service as FieldServiceRequest | undefined;
+  if (!service || !(FIELD_SERVICE_REQUESTS as readonly string[]).includes(service)) {
+    fail(422, "لم يحدد الطبيب الخدمة المطلوبة — عالجه ثم علّمه «تمت المعالجة»");
+  }
+  const patient = await prisma.user.findUnique({
+    where: { id: row.patientId },
+    select: { name: true, phone: true, governorateId: true, area: true },
+  });
+  const doctor = await prisma.doctorProfile.findUnique({
+    where: { id: row.doctorId },
+    select: { user: { select: { name: true } } },
+  });
+
+  return prisma.$transaction(async (tx) => {
+    const order = await tx.order.create({
+      data: {
+        patientId: row.patientId,
+        patientName: patient?.name ?? "",
+        patientPhone: patient?.phone ?? "",
+        serviceType: service!,
+        status: "NEW",
+        source: "DIRECT",
+        governorateId: patient?.governorateId ?? null,
+        area: patient?.area ?? null,
+        notes: [details.title, details.instructions, row.notes].filter(Boolean).join(" — ") || null,
+        intake: { fromPrescriptionId: row.id, doctorName: doctor?.user.name ?? null },
+        timeline: {
+          create: { step: 1, title: "تم إنشاء الطلب من طلب الطبيب", completedAt: now, completedBy: identity.userId },
+        },
+      },
+      select: { id: true, orderNumber: true },
+    });
+    const n = await tx.prescription.updateMany({
+      where: { id: row.id, status: "new", routeVia: "CALL_CENTRE", routedAt: null },
+      data: { routedAt: now, routedById: identity.userId, orderId: order.id },
+    });
+    if (n.count === 0) fail(409, "تغيّر الطلب للتو — حدّث الصفحة");
+    return { orderNumber: order.orderNumber };
+  });
 }
 
 /* -------------------------------- patient --------------------------------- */

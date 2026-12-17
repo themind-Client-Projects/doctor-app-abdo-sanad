@@ -22,6 +22,7 @@ import {
   ScanLine,
   Share2,
   Inbox,
+  BadgePercent,
 } from "lucide-react";
 import { usePartnerMe } from "@/hooks/use-partner-me";
 
@@ -38,6 +39,7 @@ const roleMenus: Record<string, { label: string; icon: React.ReactNode; href: st
     { label: "المرضى", icon: <Users size={20} />, href: "/dashboard/patients" },
     { label: "المواعيد", icon: <ClipboardList size={20} />, href: "/dashboard/appointments" },
     { label: "الوصفات", icon: <ClipboardList size={20} />, href: "/dashboard/prescriptions" },
+    { label: "عروضي", icon: <BadgePercent size={20} />, href: "/dashboard/offers" },
     { label: "المالية", icon: <Wallet size={20} />, href: "/dashboard/finance" },
     { label: "الإشعارات", icon: <Bell size={20} />, href: "/dashboard/notifications" },
     { label: "الإعدادات", icon: <Settings size={20} />, href: "/dashboard/settings" },
@@ -47,6 +49,7 @@ const roleMenus: Record<string, { label: string; icon: React.ReactNode; href: st
     { label: "المرضى", icon: <Users size={20} />, href: "/dashboard/patients" },
     { label: "الطلبات الواردة", icon: <Inbox size={20} />, href: "/dashboard/incoming" },
     { label: "العينات", icon: <FlaskConical size={20} />, href: "/dashboard/samples" },
+    { label: "عروضي", icon: <BadgePercent size={20} />, href: "/dashboard/offers" },
     { label: "المالية", icon: <Wallet size={20} />, href: "/dashboard/finance" },
     { label: "الإشعارات", icon: <Bell size={20} />, href: "/dashboard/notifications" },
     { label: "الإعدادات", icon: <Settings size={20} />, href: "/dashboard/settings" },
@@ -56,6 +59,7 @@ const roleMenus: Record<string, { label: string; icon: React.ReactNode; href: st
     { label: "المرضى", icon: <Users size={20} />, href: "/dashboard/patients" },
     { label: "الطلبات الواردة", icon: <Inbox size={20} />, href: "/dashboard/incoming" },
     { label: "الوصفات", icon: <Pill size={20} />, href: "/dashboard/prescriptions" },
+    { label: "عروضي", icon: <BadgePercent size={20} />, href: "/dashboard/offers" },
     { label: "المالية", icon: <Wallet size={20} />, href: "/dashboard/finance" },
     { label: "الإشعارات", icon: <Bell size={20} />, href: "/dashboard/notifications" },
     { label: "الإعدادات", icon: <Settings size={20} />, href: "/dashboard/settings" },
@@ -82,6 +86,7 @@ const roleMenus: Record<string, { label: string; icon: React.ReactNode; href: st
     { label: "المرضى", icon: <Users size={20} />, href: "/dashboard/patients" },
     { label: "الطلبات الواردة", icon: <Inbox size={20} />, href: "/dashboard/incoming" },
     { label: "طلبات الأشعة", icon: <ScanLine size={20} />, href: "/dashboard/imaging" },
+    { label: "عروضي", icon: <BadgePercent size={20} />, href: "/dashboard/offers" },
     { label: "المالية", icon: <Wallet size={20} />, href: "/dashboard/finance" },
     { label: "الإشعارات", icon: <Bell size={20} />, href: "/dashboard/notifications" },
     { label: "الإعدادات", icon: <Settings size={20} />, href: "/dashboard/settings" },

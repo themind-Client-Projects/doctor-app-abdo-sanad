@@ -81,6 +81,7 @@ function RootLandingContent() {
   const {
     paginatedDoctors: filteredDoctors,
     error: doctorsError,
+    isLoading: doctorsLoading,
     refetch: refetchDoctors,
   } = useDoctors({ limit: 4, channel: 'DIRECT' });
   const { storefront } = useStorefront('DIRECT');
@@ -303,6 +304,11 @@ function RootLandingContent() {
                   onBook={openBooking}
                 />
               ))
+            ) : doctorsLoading ? (
+              // Not «لا يوجد أطباء» while the list is still on its way — the
+              // home said there were no doctors for the first second of every
+              // visit.
+              [1, 2].map((i) => <div key={i} className="h-28 animate-pulse rounded-3xl border border-gray-100 bg-white" />)
             ) : (
               <div className="text-center py-6 text-sm text-gray-500">لا يوجد أطباء متاحين حالياً في هذا التخصص.</div>
             )}

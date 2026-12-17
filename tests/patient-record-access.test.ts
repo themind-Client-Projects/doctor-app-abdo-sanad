@@ -98,7 +98,15 @@ beforeAll(async () => {
 
 afterAll(async () => {
   if (orderIds.length) await prisma.order.deleteMany({ where: { id: { in: orderIds } } });
-  if (partnerIds.length) await prisma.partner.deleteMany({ where: { id: { in: partnerIds } } });
+  if (partnerIds.length) {
+    // A referral that failed mid-test is never deleted by the test itself, and
+    // it holds the partner: without this the partners and users stayed behind
+    // in the shared database, linked to a real complex.
+    await prisma.complexReferral.deleteMany({
+      where: { OR: [{ fromPartnerId: { in: partnerIds } }, { toPartnerId: { in: partnerIds } }] },
+    });
+    await prisma.partner.deleteMany({ where: { id: { in: partnerIds } } });
+  }
   if (userIds.length) {
     await prisma.doctorProfile.deleteMany({ where: { userId: { in: userIds } } });
     await prisma.user.deleteMany({ where: { id: { in: userIds } } });

@@ -322,10 +322,10 @@ model ComplexReferral {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  complex     MedicalComplex  @relation(fields: [complexId], references: [id], onDelete: Cascade)
-  fromPartner Partner         @relation("ReferralsSent", fields: [fromPartnerId], references: [id])
-  toPartner   Partner         @relation("ReferralsReceived", fields: [toPartnerId], references: [id])
-  order       Order?          @relation(fields: [orderId], references: [id])
+  complex     MedicalComplex    @relation(fields: [complexId], references: [id], onDelete: Cascade)
+  fromPartner Partner           @relation("ReferralsSent", fields: [fromPartnerId], references: [id])
+  toPartner   Partner           @relation("ReferralsReceived", fields: [toPartnerId], references: [id])
+  order       Order?            @relation(fields: [orderId], references: [id])
   events      ReferralEvent[]
   parent      ComplexReferral?  @relation("ReferralChain", fields: [parentId], references: [id], onDelete: SetNull)
   children    ComplexReferral[] @relation("ReferralChain")
@@ -434,12 +434,12 @@ model User {
   /// Allocated by the database and rendered by `patientNumber()`, so it is
   /// stable, unique, and never collides under concurrent sign-ups. A cuid is
   /// unusable here: nobody reads one over the phone.
-  patientSeq  Int       @unique @default(autoincrement())
+  patientSeq    Int       @unique @default(autoincrement())
   /// تاريخ الميلاد — printed, and what the form's "العمر" is computed from.
-  dateOfBirth DateTime?
+  dateOfBirth   DateTime?
   /// الجنس. A String, matching `DoctorProfile.gender`, because the vocabulary
   /// here is Arabic free text the admin screens already write.
-  gender      String?
+  gender        String?
   role          UserRole  @default(PATIENT)
   isActive      Boolean   @default(true)
   governorateId String?
@@ -454,7 +454,7 @@ model User {
   updatedAt     DateTime  @updatedAt
   deletedAt     DateTime?
 
-  governorate    Governorate?      @relation(fields: [governorateId], references: [id])
+  governorate    Governorate?          @relation(fields: [governorateId], references: [id])
   accounts       Account[]
   sessions       Session[]
   refreshTokens  RefreshToken[]
@@ -465,11 +465,12 @@ model User {
   activityLogs   ActivityLog[]
   patientWallet  PatientWallet?
   memberships    Membership[]
-  callsMade      CallLog[]         @relation("Caller")
-  callsReceived  CallLog[]         @relation("Receiver")
+  callsMade      CallLog[]             @relation("Caller")
+  callsReceived  CallLog[]             @relation("Receiver")
   feedbacks      PatientFeedback[]
   addresses      Address[]
   medicalRecord  PatientMedicalRecord?
+  favorites      Favorite[]
 
   @@index([role, isActive])
   @@index([governorateId])
@@ -503,6 +504,7 @@ model Partner {
   governorate    Governorate?     @relation(fields: [governorateId], references: [id])
   complex        MedicalComplex?  @relation("PartnerComplex", fields: [complexId], references: [id])
   ownedComplex   MedicalComplex?  @relation("ComplexPartner")
+  favoritedBy    Favorite[]
   contract       Contract?
   channels       PartnerChannel[]
   serviceConfigs ServiceConfig[]
@@ -512,13 +514,13 @@ model Partner {
   campaigns      Campaign[]
 
   // Assigned orders
-  ordersAsNurse     Order[]   @relation("AssignedNurse")
-  ordersAsDriver    Order[]   @relation("AssignedDriver")
-  ordersAsLab       Order[]   @relation("AssignedLab")
-  ordersAsPharmacy  Order[]   @relation("AssignedPharmacy")
-  ordersAsRadiology Order[]   @relation("AssignedRadiology")
-  ordersAsDoctor    Order[]   @relation("AssignedDoctor")
-  ordersReferred    Order[]   @relation("ReferringPartner")
+  ordersAsNurse     Order[]           @relation("AssignedNurse")
+  ordersAsDriver    Order[]           @relation("AssignedDriver")
+  ordersAsLab       Order[]           @relation("AssignedLab")
+  ordersAsPharmacy  Order[]           @relation("AssignedPharmacy")
+  ordersAsRadiology Order[]           @relation("AssignedRadiology")
+  ordersAsDoctor    Order[]           @relation("AssignedDoctor")
+  ordersReferred    Order[]           @relation("ReferringPartner")
   referralsSent     ComplexReferral[] @relation("ReferralsSent")
   referralsReceived ComplexReferral[] @relation("ReferralsReceived")
   incomingWork      IncomingWork[]
@@ -544,10 +546,10 @@ model MedicalComplex {
   updatedAt DateTime  @updatedAt
   deletedAt DateTime?
 
-  partner     Partner      @relation("ComplexPartner", fields: [partnerId], references: [id])
+  partner     Partner           @relation("ComplexPartner", fields: [partnerId], references: [id])
   departments Department[]
   referrals   ComplexReferral[]
-  partners    Partner[]    @relation("PartnerComplex") // doctors, labs, pharmacies, radiology linked to this complex
+  partners    Partner[]         @relation("PartnerComplex") // doctors, labs, pharmacies, radiology linked to this complex
 }
 
 // #7 — Complex departments (req L135 "إدارة أقسامه")
@@ -565,25 +567,25 @@ model Department {
 
 // #8 — Doctor-specific data (req L140-148)
 model DoctorProfile {
-  id          String   @id @default(cuid())
-  userId      String   @unique
+  id            String   @id @default(cuid())
+  userId        String   @unique
   /// FK to Specialty. Previously a free String referencing nothing.
-  specialtyId String?
+  specialtyId   String?
   /// DR-2024-0158 — printed under the doctor's name on every form the client
   /// sent. Entered by an administrator; not derived, because it is issued by
   /// the ministry and has no pattern we may invent.
   licenseNumber String?
-  complexId   String? // Linked to complex (req L142 "ربطه بمجمع")
-  experience  Int? // years
-  gender      String?
+  complexId     String? // Linked to complex (req L142 "ربطه بمجمع")
+  experience    Int? // years
+  gender        String?
   /// The doctor's own consultation prices — owner's answer #44: «سعر الاستشارة
   /// المحدد مسبقاً من قِبل الطبيب في النظام». Set by the doctor in الإعدادات,
   /// never below their contract minimum. Null means the platform's price for
   /// the service applies, as it always has.
   inPersonPrice Decimal? @db.Decimal(18, 3)
   onlinePrice   Decimal? @db.Decimal(18, 3)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
 
   user          User             @relation(fields: [userId], references: [id], onDelete: Cascade)
   specialty     Specialty?       @relation(fields: [specialtyId], references: [id])
@@ -661,19 +663,19 @@ model Contract {
 // "أهم جزء في وريد" — per-contract, NEVER hardcoded.
 // Shares are Decimal: five of them get multiplied together against real IQD.
 model CommissionRule {
-  id           String      @id @default(cuid())
-  contractId   String
-  serviceType  ServiceType
-  partnerShare Decimal     @db.Decimal(18, 3) // الشريك %
-  complexShare Decimal     @default(0) @db.Decimal(18, 3) // المجمع %
-  waridShare   Decimal     @db.Decimal(18, 3) // وريد %
-  nurseShare   Decimal     @default(0) @db.Decimal(18, 3) // الممرض % (optional)
-  driverShare  Decimal     @default(0) @db.Decimal(18, 3) // السائق % (optional)
+  id            String      @id @default(cuid())
+  contractId    String
+  serviceType   ServiceType
+  partnerShare  Decimal     @db.Decimal(18, 3) // الشريك %
+  complexShare  Decimal     @default(0) @db.Decimal(18, 3) // المجمع %
+  waridShare    Decimal     @db.Decimal(18, 3) // وريد %
+  nurseShare    Decimal     @default(0) @db.Decimal(18, 3) // الممرض % (optional)
+  driverShare   Decimal     @default(0) @db.Decimal(18, 3) // السائق % (optional)
   /// نسبة المُحيل % — the cut taken by the complex member who referred the
   /// patient here. Requires `Order.referringPartnerId`, exactly as `nurseShare`
   /// requires an assigned nurse. Defaults to 0: a referral is a clinical
   /// document first, and only earns a cut when a contract says so.
-  referralShare Decimal    @default(0) @db.Decimal(18, 3)
+  referralShare Decimal     @default(0) @db.Decimal(18, 3)
 
   /// When this version of the percentages took effect.
   ///
@@ -683,11 +685,11 @@ model CommissionRule {
   /// force when the ORDER WAS PLACED, not whatever it happens to be on the day
   /// the order finally completes. Editing in place silently re-priced every
   /// delivered-but-unsettled order.
-  effectiveFrom DateTime   @default(now())
+  effectiveFrom DateTime  @default(now())
   /// Null means "in force now". Set to the instant a newer version replaced it.
   effectiveTo   DateTime?
-  createdAt    DateTime    @default(now())
-  updatedAt    DateTime    @updatedAt
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
 
   contract Contract @relation(fields: [contractId], references: [id], onDelete: Cascade)
 
@@ -730,21 +732,24 @@ model ServiceConfig {
 
 // #14 — Order (req L300-316, 13 fields)
 model Order {
-  id                   String        @id @default(cuid())
-  orderNumber          String        @unique @default(cuid())
-  patientId            String // اسم المريض
-  patientName          String
-  patientPhone         String // رقم الهاتف
-  serviceType          ServiceType // نوع الخدمة
-  status               OrderStatus   @default(NEW)
-  priority             Priority      @default(NORMAL) // درجة الأولوية
-  source               OrderSource   @default(DIRECT) // Complex vs Sanad vs Direct
-  governorateId        String? // المحافظة
-  area                 String? // المنطقة
-  address              String? // العنوان
+  id                       String        @id @default(cuid())
+  /// «WR-0103» — numbered by the database (`Order_number_seq`, see
+  /// prisma/sql/order-number-sequence.sql). It was a cuid, shown to patients
+  /// and staff as the order's number.
+  orderNumber              String        @unique @default(dbgenerated("('WR-'::text || lpad((nextval('\"Order_number_seq\"'::regclass))::text, 4, '0'::text))"))
+  patientId                String // اسم المريض
+  patientName              String
+  patientPhone             String // رقم الهاتف
+  serviceType              ServiceType // نوع الخدمة
+  status                   OrderStatus   @default(NEW)
+  priority                 Priority      @default(NORMAL) // درجة الأولوية
+  source                   OrderSource   @default(DIRECT) // Complex vs Sanad vs Direct
+  governorateId            String? // المحافظة
+  area                     String? // المنطقة
+  address                  String? // العنوان
   /// Map position — "الموقع على الخريطة" + nearest-provider dispatch.
-  latitude             Float?
-  longitude            Float?
+  latitude                 Float?
+  longitude                Float?
   // ── A trip's far end (owner's answers #33, #40) ─────────────────────────
   /// «مكان محدد للوجهة»: المحافظة + المنطقة + أقرب نقطة دالة — text, never a
   /// map pin. Written by the patient when booking, corrected by the call
@@ -771,30 +776,30 @@ model Order {
   cashCollectedById        String?
   cashCollectedAt          DateTime?
   // Money
-  subtotal             Decimal?      @db.Decimal(18, 3)
-  discountTotal        Decimal?      @db.Decimal(18, 3)
-  totalAmount          Decimal?      @db.Decimal(18, 3)
-  currency             String        @default("IQD")
-  paymentMethod        PaymentMethod @default(CASH) // طريقة الدفع
-  paymentStatus        PaymentStatus @default(PENDING) // حالة الدفع
-  notes                String?       @db.Text // الملاحظات
-  assignedNurseId      String?
-  assignedDriverId     String?
-  assignedLabId        String?
-  assignedPharmacyId   String?
-  assignedRadiologyId  String?
+  subtotal                 Decimal?      @db.Decimal(18, 3)
+  discountTotal            Decimal?      @db.Decimal(18, 3)
+  totalAmount              Decimal?      @db.Decimal(18, 3)
+  currency                 String        @default("IQD")
+  paymentMethod            PaymentMethod @default(CASH) // طريقة الدفع
+  paymentStatus            PaymentStatus @default(PENDING) // حالة الدفع
+  notes                    String?       @db.Text // الملاحظات
+  assignedNurseId          String?
+  assignedDriverId         String?
+  assignedLabId            String?
+  assignedPharmacyId       String?
+  assignedRadiologyId      String?
   /// The doctor PERFORMING this order — a consultation's provider, paid
   /// `partnerShare` like any other provider.
-  assignedDoctorId     String?
+  assignedDoctorId         String?
   /// The complex member who SENT the patient here — a doctor referring to the
   /// complex's lab, but equally a lab referring on to its pharmacy. Any member
   /// may refer any other, so this is a Partner of any type, not a doctor.
   /// Always shares the provider's complex.
-  referringPartnerId   String?
-  operationsEmployeeId String?
-  createdAt            DateTime      @default(now())
-  updatedAt            DateTime      @updatedAt
-  deletedAt            DateTime?
+  referringPartnerId       String?
+  operationsEmployeeId     String?
+  createdAt                DateTime      @default(now())
+  updatedAt                DateTime      @updatedAt
+  deletedAt                DateTime?
 
   governorate         Governorate?         @relation(fields: [governorateId], references: [id])
   assignedNurse       Partner?             @relation("AssignedNurse", fields: [assignedNurseId], references: [id])
@@ -852,28 +857,28 @@ model OrderTimeline {
 
 // #16 — Doctor appointments (req L22-25, L79-82)
 model Appointment {
-  id        String          @id @default(cuid())
-  doctorId  String
-  patientId String
-  complexId String?
-  type      AppointmentType @default(IN_PERSON)
-  date      DateTime
-  time      String // e.g. "09:00"
-  status    String          @default("scheduled") // scheduled, completed, cancelled, no_show
+  id            String          @id @default(cuid())
+  doctorId      String
+  patientId     String
+  complexId     String?
+  type          AppointmentType @default(IN_PERSON)
+  date          DateTime
+  time          String // e.g. "09:00"
+  status        String          @default("scheduled") // scheduled, completed, cancelled, no_show
   /// The fee the patient agreed to when booking (#43) — the doctor's own price
   /// or the platform's, quoted server-side. Never from the client.
-  price     Decimal?        @db.Decimal(18, 3)
+  price         Decimal?        @db.Decimal(18, 3)
   /// «الموافقة على الكشفية» — when the patient ticked that they accept the fee
   /// (#43). Null on appointments booked by staff or before the box existed.
   feeAcceptedAt DateTime?
   /// The serial printed on the booking voucher (#42): «قسيمة تأكيد حجز تحمل
   /// رقماً تسلسلياً وباركود». Allocated by the database, so two bookings at the
   /// same instant can never share one.
-  seq       Int             @default(autoincrement())
-  notes     String?         @db.Text
-  createdAt DateTime        @default(now())
-  updatedAt DateTime        @updatedAt
-  deletedAt DateTime?
+  seq           Int             @default(autoincrement())
+  notes         String?         @db.Text
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+  deletedAt     DateTime?
 
   doctor DoctorProfile @relation(fields: [doctorId], references: [id], onDelete: Cascade)
 
@@ -885,7 +890,7 @@ model Appointment {
 
 // #17 — Prescriptions (req L35-39, L98)
 model Prescription {
-  id          String    @id @default(cuid())
+  id          String  @id @default(cuid())
   doctorId    String
   patientId   String
   pharmacyId  String?
@@ -893,14 +898,14 @@ model Prescription {
   /// Validated against `medicationSchema` on write — name, form, dose, route
   /// and duration are all required. It used to accept any array of objects, so
   /// a prescription with no dose reached the pharmacy and had to be phoned in.
-  medications Json      @default("[]")
+  medications Json    @default("[]")
   /// draft → new → preparing → ready → delivered | returned, or cancelled.
   ///
   /// `draft` (the owner's «حفظ كمسودة», answer #18) is the doctor's alone: no
   /// section, no patient and no count sees it. `cancelled` is the doctor's
   /// withdrawal, allowed only before the recipient pressed «استلمت» (#25).
-  status      String    @default("new")
-  notes       String?   @db.Text
+  status      String  @default("new")
+  notes       String? @db.Text
 
   // ── One form, five documents (answers #20–#24) ──────────────────────────
   /// PHARMACY | LAB | RADIOLOGY | DOCTOR | OTHER — `PRESCRIPTION_KINDS`.
@@ -908,40 +913,40 @@ model Prescription {
   /// The owner asked for one form whose content changes with the choice. One
   /// table, not five: they share the doctor, the patient, the 30-day validity,
   /// the print sheet and the patient's copy, and diverge only in their body.
-  kind        String    @default("PHARMACY")
+  kind               String    @default("PHARMACY")
   /// The body of every kind but PHARMACY, whose medicines stay in
   /// `medications` — that column has readers in the pharmacy screens, the
   /// patient file and the print sheet. Validated per kind on write.
-  details     Json      @default("{}")
+  details            Json      @default("{}")
   /// The lab or radiology centre a LAB / RADIOLOGY request was sent to. A
   /// PHARMACY one uses `pharmacyId`, which predates this and which every
   /// pharmacy count and queue is keyed on.
-  recipientId String?
+  recipientId        String?
   /// How it travels once sent — `PRESCRIPTION_ROUTES`: DIRECT to a named
   /// section, CALL_CENTRE («توجيه عام عبر التطبيق», #23), PATIENT (no pharmacy
   /// named — the patient picks one, #24), or NONE (a paper for the patient
   /// only). Null on rows written before the form had a choice.
-  routeVia    String?
+  routeVia           String?
   /// The recipient a DRAFT will go to. Copied to `pharmacyId` / `recipientId`
   /// only when it is sent, so no section's queue or count ever sees a draft.
   plannedRecipientId String?
-  sentAt      DateTime?
-  cancelledAt DateTime?
+  sentAt             DateTime?
+  cancelledAt        DateTime?
   /// When the call centre routed (or otherwise dealt with) a CALL_CENTRE one.
-  routedAt    DateTime?
-  routedById  String?
+  routedAt           DateTime?
+  routedById         String?
 
   // ── The pharmacy's half of the printed form ─────────────────────────────
   /// اسم الصيدلي وتاريخ الصرف — "تم صرف الأدوية" is a box someone signs, so it
   /// needs to record WHO and WHEN, not just that the status moved.
-  dispensedAt   DateTime?
-  dispensedById String?
+  dispensedAt    DateTime?
+  dispensedById  String?
   pharmacistName String?
   /// "صالحة لمدة 30 يوماً من تاريخ الإصدار" — printed on the prescription.
-  expiresAt     DateTime?
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
-  deletedAt   DateTime?
+  expiresAt      DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  deletedAt      DateTime?
 
   doctor DoctorProfile @relation(fields: [doctorId], references: [id])
   order  Order?        @relation("OrderPrescriptions", fields: [orderId], references: [id])
@@ -1131,6 +1136,21 @@ model PriceConfig {
 // ═══════════════════════════════════════════════════════════════
 
 // #27 — Marketing campaigns (req L237 "الحملات")
+/// المفضلات — a provider a patient saved from their page, to come back to.
+/// Keyed by `Partner.id`, the one id every kind of provider has.
+model Favorite {
+  id        String   @id @default(cuid())
+  userId    String
+  partnerId String
+  createdAt DateTime @default(now())
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  partner Partner @relation(fields: [partnerId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, partnerId])
+  @@index([userId, createdAt(sort: Desc)])
+}
+
 model Campaign {
   id             String       @id @default(cuid())
   name           String
@@ -1152,6 +1172,13 @@ model Campaign {
   /// Card artwork. Presentation only; the discount is the contract.
   imageUrl       String?
   isActive       Boolean      @default(true)
+  /// #52 — «إنشاء العروض يكون من قِبل الأدمن (أو يرفعه المزوّد ولا يظهر إلا بعد
+  /// موافقة الأدمن)». APPROVED | PENDING | REJECTED. An admin's own campaign is
+  /// APPROVED at once; a provider's starts PENDING. Only APPROVED is shown,
+  /// and only APPROVED discounts a price.
+  status         String       @default("APPROVED")
+  /// The admin's reason, shown to the provider when an offer is REJECTED.
+  reviewNote     String?
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
 
@@ -1159,6 +1186,7 @@ model Campaign {
 
   @@index([isActive, startDate, endDate])
   @@index([partnerId])
+  @@index([status])
 }
 
 // #28 — Discount coupons (req L238 "كوبونات الخصم")
@@ -1413,13 +1441,13 @@ model OrderSettlement {
 /// whoever routes it, and if it is ever sent here again it arrives as a new
 /// row, while the rejection — and its reason — stays on record.
 model IncomingWork {
-  id           String    @id @default(cuid())
+  id         String @id @default(cuid())
   /// The section doing the work. Also how the archive finds a rejected item
   /// after its source has stopped pointing here.
-  partnerId    String
+  partnerId  String
   /// `order` | `prescription` | `referral` — `INCOMING_SOURCES`.
-  sourceType   String
-  sourceId     String
+  sourceType String
+  sourceId   String
 
   receivedAt   DateTime?
   receivedById String?
@@ -1432,8 +1460,8 @@ model IncomingWork {
   rejectedById String?
   rejectReason String?
 
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   partner Partner @relation(fields: [partnerId], references: [id], onDelete: Cascade)
 
@@ -1730,9 +1758,9 @@ model MembershipEntitlement {
   label       String
   /// NULL = unlimited for the period.
   quota       Int?
-  used        Int     @default(0)
-  state       String  @default("AVAILABLE")
-  sortOrder   Int     @default(0)
+  used        Int          @default(0)
+  state       String       @default("AVAILABLE")
+  sortOrder   Int          @default(0)
 
   membership Membership @relation(fields: [membershipId], references: [id], onDelete: Cascade)
 

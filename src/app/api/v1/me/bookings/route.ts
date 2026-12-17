@@ -419,6 +419,25 @@ export const POST = withAuth({}, async (req, _ctx, identity) => {
     pricingError = error instanceof Error ? error.message : "تعذّر تسعير الحجز";
   }
 
+  // The nurse companion on a taxi (`taxi.nursing_addon`), at the price the
+  // admin set — the figure the taxi screen adds to «الإجمالي» and promises to
+  // deduct. Nothing charged it: the screen said 12,500 and the wallet lost
+  // 7,500, and as the order was then PAID no cash was collected for it either.
+  if (priced && input.serviceType === "TAXI" && input.companionServices) {
+    const addon = await prisma.featureFlag.findUnique({
+      where: { key: "taxi.nursing_addon" },
+      select: { isEnabled: true, numericValue: true },
+    });
+    if (addon?.isEnabled && addon.numericValue && addon.numericValue.gt(0)) {
+      const row = await prisma.order.update({
+        where: { id: order.id },
+        data: { subtotal: { increment: addon.numericValue }, totalAmount: { increment: addon.numericValue } },
+        select: { totalAmount: true },
+      });
+      priced = { ...priced, totalAmount: row.totalAmount ?? priced.totalAmount };
+    }
+  }
+
   // Spend one use from the membership, if it covers this service.
   //
   // Best-effort by the same rule as payment below: a patient whose four visits
@@ -430,10 +449,11 @@ export const POST = withAuth({}, async (req, _ctx, identity) => {
   //
   // Reported either way so the screen can say "استخدمت 1 من 4" instead of the
   // count silently changing.
-  const entitlement = await consumeEntitlement({
-    userId: identity.userId,
-    serviceType: input.serviceType,
-  });
+  // Only for a booking that was priced: one that could not be (no price, a
+  // bad coupon) is not a visit, and spent an allowance the patient never used.
+  const entitlement = priced
+    ? await consumeEntitlement({ userId: identity.userId, serviceType: input.serviceType })
+    : null;
 
   // Wallet payment is best-effort and never blocks the booking: the service is
   // still ordered if the balance is short, and the patient pays another way.
@@ -458,9 +478,11 @@ export const POST = withAuth({}, async (req, _ctx, identity) => {
       totalAmount: priced?.totalAmount ?? null,
       discountTotal: priced?.discountTotal ?? null,
       /** Whether this booking spent a membership visit, and what is left. */
-      membership: entitlement.consumed
-        ? { covered: true, remaining: entitlement.remaining }
-        : { covered: false, reason: entitlement.reason },
+      membership: !entitlement
+        ? { covered: false, reason: "not_priced" }
+        : entitlement.consumed
+          ? { covered: true, remaining: entitlement.remaining }
+          : { covered: false, reason: entitlement.reason },
       paid,
       // Reported, never swallowed: the client must be able to say "we could not
       // price this yet" rather than showing a confident zero.

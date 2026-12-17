@@ -305,10 +305,13 @@ function DoctorsDirectoryContent() {
                       <h3 className="font-extrabold text-gray-800 text-base truncate pe-2 flex items-center gap-1.5">
                         {doctor.name}
                       </h3>
-                      <div className="flex items-center gap-1 bg-amber-50 text-amber-600 px-2 py-0.5 rounded-lg text-[11px] font-bold flex-shrink-0 border border-amber-100/50">
-                        <Star className="w-3 h-3 fill-amber-500" />
-                        {doctor.rating}
-                      </div>
+                      {/* An unrated doctor shows no star, not «0». */}
+                      {doctor.rating > 0 ? (
+                        <div className="flex items-center gap-1 bg-amber-50 text-amber-600 px-2 py-0.5 rounded-lg text-[11px] font-bold flex-shrink-0 border border-amber-100/50">
+                          <Star className="w-3 h-3 fill-amber-500" />
+                          {doctor.rating.toFixed(1)}
+                        </div>
+                      ) : null}
                     </div>
                     
                     <p className="text-xs text-primary font-bold mb-2.5">{doctor.specialty}</p>

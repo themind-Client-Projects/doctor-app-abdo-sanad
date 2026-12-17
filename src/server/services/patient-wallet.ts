@@ -200,20 +200,24 @@ export async function payOrderFromWallet(orderId: string) {
   if (!order?.totalAmount) return null;
   // Never charge twice for the same order.
   if (order.paymentStatus === "PAID") return null;
+  const totalAmount = order.totalAmount;
 
-  const wallet = await debitWallet({
-    userId: order.patientId,
-    amount: order.totalAmount,
-    orderId: order.id,
-    description: "دفع رسوم خدمة",
-  });
-
-  await prisma.order.update({
-    where: { id: order.id },
-    data: { paymentStatus: "PAID", paymentMethod: "WALLET" },
-  });
-
-  return wallet;
+  // ONE transaction: the order is claimed as paid and the wallet debited
+  // together. They were two writes, so a failure between them left the
+  // patient charged with the order still UNPAID — never refundable, and at
+  // «مكتمل» the provider then asked them for the cash again. The claim's
+  // `paymentStatus` condition also makes two concurrent payments one.
+  return prisma.$transaction(async (tx) => {
+    const claim = await tx.order.updateMany({
+      where: { id: order.id, paymentStatus: { not: "PAID" } },
+      data: { paymentStatus: "PAID", paymentMethod: "WALLET" },
+    });
+    if (claim.count === 0) return null;
+    return debitWallet(
+      { userId: order.patientId, amount: totalAmount, orderId: order.id, description: "دفع رسوم خدمة" },
+      tx
+    );
+  }, TX_OPTIONS);
 }
 
 /**
@@ -228,10 +232,9 @@ export async function payOrderFromWallet(orderId: string) {
  * Only refunds what this platform actually took: an order paid in CASH has no
  * wallet debit to reverse, and one already REFUNDED is left alone.
  *
- * **Idempotent** — it looks for an existing REFUND transaction against the same
- * order before crediting. A cancel pressed twice, or a retried request, must
- * not pay the fee back twice; the status flip alone is not enough of a guard
- * because the credit and the flip could interleave.
+ * **Idempotent** — the PAID → REFUNDED flip is conditional and shares the
+ * credit's transaction, so a cancel pressed twice, or two at once, pays back
+ * once.
  *
  * Returns what happened rather than throwing, so a cancellation is never
  * blocked by a refund that could not be made — the service is cancelled either
@@ -258,19 +261,33 @@ export async function refundOrderToWallet(params: {
     // Nothing was taken from the wallet, so there is nothing to give back.
     return { refunded: false, amount: null, reason: null };
   }
-  if (!order.totalAmount || new D(order.totalAmount).lte(0)) {
-    return { refunded: false, amount: null, reason: null };
-  }
-
-  const already = await prisma.patientTransaction.findFirst({
-    where: { orderId: order.id, type: "CREDIT", reason: "REFUND" },
-    select: { id: true },
+  // What was actually taken for this order, from the ledger — not the order's
+  // current `totalAmount`, which a re-price could have moved since. Refunding
+  // the current figure gave back more, or less, than the patient paid. An order
+  // marked wallet-paid with no debit row (seeded data from before the ledger)
+  // falls back to its total.
+  const debited = await prisma.patientTransaction.aggregate({
+    where: { orderId: order.id, type: "DEBIT", reason: "PAYMENT" },
+    _sum: { amount: true },
   });
-  if (already) return { refunded: false, amount: null, reason: null };
+  const amount = debited._sum.amount && new D(debited._sum.amount).gt(0)
+    ? new D(debited._sum.amount)
+    : order.totalAmount
+      ? new D(order.totalAmount)
+      : new D(0);
+  if (amount.lte(0)) return { refunded: false, amount: null, reason: null };
 
-  const amount = new D(order.totalAmount);
-
-  await prisma.$transaction(async (tx) => {
+  // The claim IS the idempotency guard: flipping PAID → REFUNDED under that
+  // very condition, inside the transaction that credits. A look-up for an
+  // earlier REFUND row, outside the transaction, let two cancels pressed at
+  // once (the patient and the call centre, or a double tap) both pass it and
+  // both credit — the fee paid back twice.
+  const refunded = await prisma.$transaction(async (tx) => {
+    const claim = await tx.order.updateMany({
+      where: { id: order.id, paymentStatus: "PAID", paymentMethod: "WALLET" },
+      data: { paymentStatus: "REFUNDED" },
+    });
+    if (claim.count === 0) return false;
     await creditWallet(
       {
         userId: order.patientId,
@@ -281,11 +298,10 @@ export async function refundOrderToWallet(params: {
       },
       tx
     );
-    await tx.order.update({
-      where: { id: order.id },
-      data: { paymentStatus: "REFUNDED" },
-    });
+    return true;
   }, TX_OPTIONS);
 
-  return { refunded: true, amount: amount.toString(), reason: null };
+  return refunded
+    ? { refunded: true, amount: amount.toString(), reason: null }
+    : { refunded: false, amount: null, reason: null };
 }

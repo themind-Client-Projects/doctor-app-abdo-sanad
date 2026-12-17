@@ -124,6 +124,12 @@ function imageCount(value: unknown): number {
   return Array.isArray(value) ? value.length : 0;
 }
 
+/** The tab's name when it holds one kind of request only (#5). */
+const REQUEST_TAB_LABEL: Record<string, string> = {
+  LAB: "طلبات التحاليل",
+  RADIOLOGY: "طلبات الأشعة",
+};
+
 export function PatientFileDrawer({
   patientId,
   patientName,
@@ -144,9 +150,13 @@ export function PatientFileDrawer({
     const out: { key: string; label: string; icon: LucideIcon; rows: React.ReactNode[] }[] = [];
 
     if (data.prescriptions) {
+      // A lab or radiology centre is sent only requests of its own kind (#5),
+      // so the tab says what it holds.
+      const kinds = new Set(data.prescriptions.map((p) => p.kind));
+      const onlyRequests = data.prescriptions.length > 0 && !kinds.has("PHARMACY") && kinds.size === 1;
       out.push({
         key: "prescriptions",
-        label: "الوصفات",
+        label: onlyRequests ? (REQUEST_TAB_LABEL[[...kinds][0]] ?? "الطلبات") : "الوصفات",
         icon: ClipboardList,
         rows: data.prescriptions.map((p) => (
           <Row

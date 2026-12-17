@@ -17,14 +17,21 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 const BASE_URL = process.env.WAYL_BASE_URL ?? "https://api.thewayl.com";
 const API_KEY = process.env.WAYL_API_KEY ?? "";
 const WEBHOOK_SECRET = process.env.WAYL_WEBHOOK_SECRET ?? "";
-/** "live" or "test" — never inferred from NODE_ENV, which is about OUR build. */
-const ENV = (process.env.WAYL_ENV ?? "test") as "live" | "test";
+/**
+ * "live" or "test" — never inferred from NODE_ENV, which is about OUR build,
+ * and never defaulted. It defaulted to "test": a production deploy that set
+ * the API key but forgot WAYL_ENV created TEST payment links, whose "paid"
+ * status credited real wallet balance for money never taken. Unset now means
+ * not configured.
+ */
+const RAW_ENV = process.env.WAYL_ENV;
+const ENV = (RAW_ENV === "live" || RAW_ENV === "test" ? RAW_ENV : null) as "live" | "test" | null;
 
 /** Wayl rejects anything under 1,000 IQD, in MAJOR units (not fils). */
 export const MIN_AMOUNT_IQD = 1000;
 
 export function isConfigured(): boolean {
-  return API_KEY.length > 0;
+  return API_KEY.length > 0 && ENV !== null;
 }
 
 export class WaylError extends Error {
