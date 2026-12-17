@@ -13,6 +13,7 @@ import {
   ScanLine,
   Pill,
   FileText,
+  Image as ImageIcon,
 } from "lucide-react";
 import { OpsSidebarFooter } from "@/components/operations/ops-sidebar-footer";
 
@@ -29,6 +30,7 @@ const opsMenu = [
   { label: "الأشعة", icon: <ScanLine size={18} />, href: "/operations/radiology" },
   { label: "الصيدليات", icon: <Pill size={18} />, href: "/operations/pharmacy" },
   { label: "طلبات الأطباء", icon: <FileText size={18} />, href: "/operations/doctor-requests" },
+  { label: "صور المجمعات", icon: <ImageIcon size={18} />, href: "/operations/complexes" },
 ];
 
 export default function OperationsLayout({

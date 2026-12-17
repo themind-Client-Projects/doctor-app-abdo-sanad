@@ -101,7 +101,8 @@ export const GET = withPublic(async (req) => {
       rating: true,
       totalTasks: true,
       governorate: { select: { name: true } },
-      ownedComplex: { select: { id: true, name: true } },
+      // The card picture (#48), set from the owner's or an employee's dashboard.
+      ownedComplex: { select: { id: true, name: true, imageUrl: true } },
       // Which services this partner actually offers, so the browse page can
       // say "سحب دم منزلي" only where it is switched on.
       serviceConfigs: {

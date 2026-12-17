@@ -92,6 +92,8 @@ const fields = {
   testStatus: clearableText(60).optional(),
   deliveryStatus: clearableText(60).optional(),
   notes: clearableText(1000).optional(),
+  /** المنطقة — shown on the public donor list (#53). */
+  area: clearableText(120).optional(),
 };
 
 export const REQUESTER_FIELDS_MESSAGE =
@@ -128,7 +130,11 @@ export const createBloodBankRequestSchema = z
  * applies it to the merged result instead.
  */
 export const updateBloodBankRequestSchema = z
-  .object(fields)
+  .object({
+    ...fields,
+    /** #53 — approve (or withdraw approval of) a donor form. Staff only. */
+    approved: z.boolean(),
+  })
   .partial()
   .strict();
 

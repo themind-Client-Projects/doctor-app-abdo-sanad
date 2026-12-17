@@ -29,7 +29,7 @@ export const GET = withAuth<Ctx>({ roles: ROLES.OPERATIONS }, async (req, { para
 // PATCH /api/blood-bank/[id] — Update a request (req L433-443).
 export const PATCH = withAuth<Ctx>(
   { roles: ROLES.OPERATIONS },
-  async (req, { params }) => {
+  async (req, { params }, identity) => {
     const requestId = req.headers.get("x-request-id") ?? undefined;
     const { id } = await params;
     const input = await parseBody(req, updateBloodBankRequestSchema);
@@ -42,6 +42,7 @@ export const PATCH = withAuth<Ctx>(
         operationType: true,
         bagsNeeded: true,
         operationPlace: true,
+        donorId: true,
       },
     });
     if (!existing) {
@@ -61,8 +62,14 @@ export const PATCH = withAuth<Ctx>(
       bagsNeeded: input.bagsNeeded ?? existing.bagsNeeded,
       operationPlace: input.operationPlace ?? existing.operationPlace,
     };
+    // A «طلب تنسيق التبرع» from the public donor list (#53) names its donor
+    // and carries no operation yet: the employee gets those details on the
+    // call. Holding it to the rule would leave staff unable even to move its
+    // status.
+    const coordination = Boolean(input.donorId ?? existing.donorId);
     if (
       merged.requestType === "REQUESTER" &&
+      !coordination &&
       !(merged.operationType && merged.bagsNeeded && merged.operationPlace)
     ) {
       return fail(ErrorCode.VALIDATION_FAILED, 400, REQUESTER_FIELDS_MESSAGE, { requestId });
@@ -99,6 +106,14 @@ export const PATCH = withAuth<Ctx>(
         drawAppointment: input.drawAppointment,
         testStatus: input.testStatus,
         deliveryStatus: input.deliveryStatus,
+        area: input.area,
+        // #53 — «لا يظهر في القائمة إلا بعد اعتماد استمارته من الأدمن». Approval
+        // is a donor form's alone, and records who approved it and when.
+        ...(input.approved === undefined || merged.requestType !== "DONOR"
+          ? {}
+          : input.approved
+            ? { approvedAt: new Date(), approvedById: identity.userId }
+            : { approvedAt: null, approvedById: null }),
       },
       include: { governorate: { select: { id: true, name: true } } },
     });

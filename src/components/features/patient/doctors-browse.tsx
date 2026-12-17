@@ -43,7 +43,7 @@ type ComplexAd = {
   id: string;
   name: string;
   location?: string;
-  complex: { id: string; name: string } | null;
+  complex: { id: string; name: string; imageUrl?: string | null } | null;
 };
 
 export function DoctorsBrowse({ channel = 'DIRECT' }: { channel?: Channel }) {
@@ -178,9 +178,15 @@ export function DoctorsBrowse({ channel = 'DIRECT' }: { channel?: Channel }) {
                 <Link
                   key={complex.id}
                   href={`/complexes/${complex.complex?.id ?? complex.id}`}
-                  className="relative flex h-24 items-end overflow-hidden rounded-3xl p-5 shadow-sm active:scale-[0.99] transition-transform"
+                  className="relative flex h-32 items-end overflow-hidden rounded-3xl p-5 shadow-sm active:scale-[0.99] transition-transform"
                 >
                   <div className="absolute inset-0 bg-gradient-to-br from-primary/80 via-primary/60 to-emerald-500/60" />
+                  {/* The picture the owner or an employee set (صور المجمعات);
+                      the gradient stays beneath it, and over it for the name. */}
+                  {complex.complex?.imageUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element -- an admin-supplied URL, not a known host
+                    <img src={complex.complex.imageUrl} alt="" className="absolute inset-0 h-full w-full object-cover" />
+                  ) : null}
                   <div className="absolute inset-0 bg-gradient-to-t from-gray-900/80 via-gray-900/30 to-transparent" />
                   <div className="relative z-10">
                     <h3 className="text-lg font-bold text-white drop-shadow">{complex.complex?.name ?? complex.name}</h3>

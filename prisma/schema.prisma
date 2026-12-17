@@ -536,6 +536,10 @@ model MedicalComplex {
   id        String    @id @default(cuid())
   partnerId String    @unique
   name      String
+  /// The picture on the complex's card in the patient app («المراكز والمجمعات
+  /// المشتركة», #48) — a link, set by the owner or an employee from their
+  /// dashboard. A link rather than an upload: no file storage is configured.
+  imageUrl  String?
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
   deletedAt DateTime?
@@ -1243,6 +1247,9 @@ model BloodBankRequest {
   gender    String? // الجنس
   phone     String // رقم الهاتف
   residence String? // السكن
+  /// المنطقة — what the public donor list shows beside the governorate (#53:
+  /// «المحافظة والمنطقة فقط»), never the residence or the landmark.
+  area      String?
   /// أقرب نقطة دالة — a landmark, because Iraqi addresses are given by one.
   landmark  String?
 
@@ -1255,6 +1262,13 @@ model BloodBankRequest {
   operationType  String? // نوع العملية
   bagsNeeded     Int? // عدد أكياس الدم
   operationPlace String? // مكان العملية
+
+  // ── The public donor list (#53) ─────────────────────────────────────────
+  /// «لا يظهر في القائمة إلا بعد اعتماد استمارته من الأدمن».
+  approvedAt   DateTime?
+  approvedById String?
+  /// «المتبرع يملك زر (متاح / غير متاح) في حسابه».
+  available    Boolean   @default(true)
 
   // ── Workflow (موظف التطبيق) ──────────────────────────────────────────────
   /// new → broadcast (أُرسلت للمتبرعين) → matched → fulfilled → cancelled

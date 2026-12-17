@@ -63,6 +63,9 @@ type BloodRequest = {
   requestType: string;
   fullName: string;
   phone: string;
+  /** #53 — a donor form shows on the public list only once approved. */
+  approvedAt: string | null;
+  available: boolean;
   age: number | null;
   gender: string | null;
   residence: string | null;
@@ -175,9 +178,16 @@ export default function BloodBankPage() {
         header: "النوع",
         render: (r) => (
           <div className="flex flex-wrap gap-1">
-            <Pill tone={r.requestType === "REQUESTER" ? "danger" : "positive"}>
-              {REQUEST_TYPE_LABELS[r.requestType] ?? r.requestType}
-            </Pill>
+            <span className="inline-flex flex-wrap items-center gap-1">
+              <Pill tone={r.requestType === "REQUESTER" ? "danger" : "positive"}>
+                {REQUEST_TYPE_LABELS[r.requestType] ?? r.requestType}
+              </Pill>
+              {r.requestType === "DONOR" ? (
+                <Pill tone={r.approvedAt ? "positive" : "warning"}>
+                  {r.approvedAt ? (r.available ? "معتمد · متاح" : "معتمد · غير متاح") : "بانتظار الاعتماد"}
+                </Pill>
+              ) : null}
+            </span>
             {r.bagsNeeded ? <Pill>{formatNumber(r.bagsNeeded)} كيس</Pill> : null}
           </div>
         ),
@@ -280,7 +290,19 @@ export default function BloodBankPage() {
         emptyMessage={stage ? "لا توجد طلبات في هذه الحالة" : "لا توجد طلبات"}
         actions={(r) => (
           <div className="flex items-center justify-end gap-0.5">
-            {r.status === "new" ? (
+            {/* #53 — «لا يظهر في القائمة إلا بعد اعتماد استمارته من الأدمن». */}
+            {r.requestType === "DONOR" ? (
+              <button
+                type="button"
+                onClick={() => void save(r.id, { approved: !r.approvedAt })}
+                disabled={saving}
+                aria-label={`${r.approvedAt ? "إلغاء اعتماد" : "اعتماد"} المتبرع ${r.fullName}`}
+                className="whitespace-nowrap rounded-lg bg-emerald-500/10 px-2.5 py-1.5 text-xs font-medium text-emerald-700 transition-colors hover:bg-emerald-500/20 disabled:opacity-40"
+              >
+                {r.approvedAt ? "إلغاء الاعتماد" : "اعتماد"}
+              </button>
+            ) : null}
+            {r.status === "new" && r.requestType === "REQUESTER" ? (
               <button
                 type="button"
                 onClick={() => void save(r.id, { status: "broadcast" })}

@@ -24,6 +24,7 @@ type Complex = {
   id: string;
   partnerId: string;
   name: string;
+  imageUrl: string | null;
   departments: { id: string; name: string }[];
   partners: { id: string; name: string; type: string }[];
 };
@@ -46,6 +47,7 @@ export default function ComplexesPage() {
   const [deleting, setDeleting] = useState<Complex | null>(null);
   const [managing, setManaging] = useState<Complex | null>(null);
   const [name, setName] = useState("");
+  const [imageUrl, setImageUrl] = useState("");
   const [partnerId, setPartnerId] = useState("");
   /** Free text on create: one section per line. */
   const [departments, setDepartments] = useState("");
@@ -73,7 +75,7 @@ export default function ComplexesPage() {
         ? // Only `name` is writable server-side; sending partnerId would be a 400.
           apiFetch(`/api/complexes/${editing.id}`, {
             method: "PATCH",
-            body: JSON.stringify({ name }),
+            body: JSON.stringify({ name, imageUrl: imageUrl.trim() || null }),
           })
         : apiFetch("/api/complexes", {
             method: "POST",
@@ -190,6 +192,7 @@ export default function ComplexesPage() {
               onEdit={() => {
                 setEditing(r);
                 setName(r.name);
+                setImageUrl(r.imageUrl ?? "");
                 setPartnerId(r.partnerId);
               }}
               onDelete={() => setDeleting(r)}
@@ -218,7 +221,7 @@ export default function ComplexesPage() {
         open={creating || editing !== null}
         title={editing ? "تعديل المجمع" : "مجمع جديد"}
         description={
-          editing ? "اسم المجمع فقط قابل للتعديل" : "اختر الشريك المالك للمجمع ثم سمّه"
+          editing ? "الاسم والصورة قابلان للتعديل" : "اختر الشريك المالك للمجمع ثم سمّه"
         }
         onClose={close}
         onSubmit={() => void save()}
@@ -233,6 +236,19 @@ export default function ComplexesPage() {
             placeholder="مجمع بغداد الطبي"
           />
         </Field>
+
+        {/* The picture on the complex card in the patient app (#48). */}
+        {editing ? (
+          <Field label="رابط صورة المجمع" htmlFor="complex-image" hint="https://… أو مسار داخل /public — اتركه فارغاً لبطاقة بلا صورة">
+            <input
+              id="complex-image"
+              dir="ltr"
+              className={fieldClass}
+              value={imageUrl}
+              onChange={(e) => setImageUrl(e.target.value)}
+            />
+          </Field>
+        ) : null}
 
         {editing ? null : (
           <Field

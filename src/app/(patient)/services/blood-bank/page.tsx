@@ -1,316 +1,326 @@
 'use client';
 
-import { useMemo, useState } from 'react';
-import { useRouter } from 'next/navigation';
-import { Droplet, Search, HeartHandshake, AlertCircle } from 'lucide-react';
+import { useCallback, useState } from 'react';
+import { Droplet, HeartHandshake, Search, ShieldCheck } from 'lucide-react';
 import { FlexibleHeader } from '@/components/shared/flexible-header';
 import { useDashboardData } from '@/hooks/use-dashboard-data';
+import { apiFetch, useMutation } from '@/hooks/use-mutation';
+import { useAuthGuard } from '@/hooks/use-auth-guard';
 import { STALE_TIME } from '@/lib/request-cache';
+import { LoadError } from '@/components/shared/load-error';
+
+// ─────────────────────────────────────────────────────────────
+// بنك الدم — owner's answer #53, which replaced the original «قائمة بالمتاحين
+// مع مواقعهم يتم التواصل معاهم» with privacy rules:
+//
+//  - «لا يظهر رقم هاتف المتبرع نهائياً في القائمة العامة». The list shows only
+//    «رمز/اسم المتبرع · فصيلة الدم · حالة التوفر · المحافظة والمنطقة».
+//  - «طلب تنسيق التبرع» goes to the call centre, which phones both sides. No
+//    chat, no number exchanged in the app.
+//  - The donor has «متاح / غير متاح» in their account, and appears only after
+//    the admin approves their form.
+//
+// This screen used to say plainly that nothing was sent — there was no
+// patient endpoint. Both halves now write real rows the staff screen works.
+// ─────────────────────────────────────────────────────────────
+
+const BLOOD_TYPES = [
+  ['A_POS', 'A+'],
+  ['A_NEG', 'A-'],
+  ['B_POS', 'B+'],
+  ['B_NEG', 'B-'],
+  ['AB_POS', 'AB+'],
+  ['AB_NEG', 'AB-'],
+  ['O_POS', 'O+'],
+  ['O_NEG', 'O-'],
+] as const;
+const LABEL: Record<string, string> = Object.fromEntries(BLOOD_TYPES);
 
 type Role = 'none' | 'need' | 'donate';
-type BloodType = 'A+' | 'A-' | 'B+' | 'B-' | 'AB+' | 'AB-' | 'O+' | 'O-';
-/** A governorate NAME, as `Governorate.name` stores it. */
-type City = string;
+type Governorate = { id: string; name: string };
+type Donor = { id: string; code: string; name: string; bloodType: string; governorate: string | null; area: string | null };
+type Mine = {
+  donor: { id: string; bloodType: string; governorate: string | null; area: string | null; approved: boolean; available: boolean } | null;
+};
 
-// The six-name `CITIES` constant is gone. `Governorate` holds eighteen rows the
-// admin maintains behind an `isActive` flag, and /api/public/governorates
-// already serves them — so a city switched off in إعدادات النظام was still
-// offered here, and a city added there never appeared. The request form and the
-// admin disagreed about where the platform operates.
-//
-// `BLOOD_TYPES` stays a constant on purpose: the eight ABO/Rh groups are fixed
-// by biology, not by configuration.
-const BLOOD_TYPES: BloodType[] = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
-
-// ─────────────────────────────────────────────────────────────
-// بنك الدم — the patient's half, told truthfully.
-//
-// This screen used to invent three donors with names, distances and a «متاح»
-// badge, show them even when none matched the blood type asked for ("to not
-// look broken in demo", said the code), offer a «طلب تبرع عاجل» button wired
-// to nothing, and then announce «تم تسجيل بياناتك كمتبرع بنجاح … سيتم التواصل
-// معك» over a `setTimeout` that saved nothing at all.
-//
-// There is no donor registry in the product and no patient-reachable endpoint:
-// both `/api/blood-bank` verbs are ROLES.OPERATIONS. The staff side of this
-// service is fully built; the patient side is not. So the screen still
-// explains the service and still collects both intents, and it now says
-// plainly that nothing was sent and nobody will call — instead of promising a
-// record that does not exist.
-//
-// What it deliberately does NOT do: build the patient endpoint, or delete the
-// service. Both are the owner's call.
-// ─────────────────────────────────────────────────────────────
+const input = 'h-12 w-full rounded-2xl border border-gray-200 bg-white px-4 text-sm';
 
 export default function BloodBankPage() {
-  const router = useRouter();
   const [role, setRole] = useState<Role>('none');
-  
-  // Need Blood State
-  // Cities the admin actually serves.
-  const { data: governorates } = useDashboardData<{ id: string; name: string }[]>({
+  const { data: governorates } = useDashboardData<Governorate[]>({
     url: '/api/public/governorates',
     staleTime: STALE_TIME.reference,
   });
-  const cities = useMemo(() => (governorates ?? []).map((g) => g.name), [governorates]);
-
-  const [needCity, setNeedCity] = useState<City>('بغداد');
-  const [needBloodType, setNeedBloodType] = useState<BloodType>('O+');
-  const [urgency, setUrgency] = useState<'normal' | 'urgent'>('normal');
-  const [needNotice, setNeedNotice] = useState(false);
-
-  // Donate Blood State
-  const [donateCity, setDonateCity] = useState<City>('بغداد');
-  const [donateBloodType, setDonateBloodType] = useState<BloodType>('O+');
-  const [donateNotice, setDonateNotice] = useState(false);
-
-
-  // No sign-in guard on either of these: `useAuthGuard` exists to attribute a
-  // WRITE to a patient id, and there is no write here. Forcing a sign-in for an
-  // action that cannot happen only adds a second dead end. Restore it in both
-  // places on the day a patient endpoint exists.
-  const handleSearch = (e: React.FormEvent) => {
-    e.preventDefault();
-    setNeedNotice(true);
-  };
-
-  const handleDonate = (e: React.FormEvent) => {
-    e.preventDefault();
-    setDonateNotice(true);
-  };
 
   return (
     <div className="flex flex-col min-h-screen bg-gray-50 pb-20 font-sans">
-      <FlexibleHeader 
-        title="بنك الدم" 
-        showBackButton 
-        icon={<Droplet className="w-6 h-6 text-red-600 fill-red-100" />}
-      />
+      <FlexibleHeader title="بنك الدم" showBackButton icon={<Droplet className="w-6 h-6 text-red-600 fill-red-100" />} />
 
-      {/* Main Content */}
       <div className="flex-1 px-5 pt-6">
-        {role === 'none' && (
-          <div className="animate-in fade-in slide-in-from-bottom-4 duration-500">
-            <div className="text-center mb-8">
+        {role === 'none' ? (
+          <div className="space-y-4">
+            <div className="text-center mb-6">
               <div className="w-20 h-20 bg-red-50 rounded-full flex items-center justify-center mx-auto mb-4 border border-red-100 shadow-sm">
                 <HeartHandshake className="w-10 h-10 text-red-600" />
               </div>
               <h2 className="text-2xl font-black text-gray-900 mb-2">قطرة دم تنقذ حياة</h2>
               <p className="text-gray-500 font-medium">اختر كيف يمكننا مساعدتك اليوم</p>
             </div>
-
-            <div className="space-y-4">
-              <button 
-                onClick={() => setRole('need')}
-                className="w-full bg-white border-2 border-red-100 rounded-3xl p-6 flex flex-col items-center text-center gap-3 transition-colors active:scale-95 hover:border-red-500 hover:shadow-lg hover:shadow-red-500/10"
-              >
-                <div className="w-16 h-16 bg-red-50 rounded-2xl flex items-center justify-center">
-                  <Search className="w-8 h-8 text-red-600" />
-                </div>
-                <div>
-                  <h3 className="text-xl font-bold text-gray-900">أحتاج دماً</h3>
-                  <p className="text-sm text-gray-500 mt-1">ابحث عن متبرعين مسجلين بالقرب منك</p>
-                </div>
-              </button>
-
-              <button 
-                onClick={() => setRole('donate')}
-                className="w-full bg-red-600 text-white rounded-3xl p-6 flex flex-col items-center text-center gap-3 transition-colors active:scale-95 shadow-lg shadow-red-600/20 hover:bg-red-700"
-              >
-                <div className="w-16 h-16 bg-white/20 rounded-2xl flex items-center justify-center">
-                  <Droplet className="w-8 h-8 text-white fill-white/20" />
-                </div>
-                <div>
-                  <h3 className="text-xl font-bold">أريد التبرع</h3>
-                  <p className="text-sm text-white/80 mt-1">سجل كمتبرع وكن سبباً في إنقاذ حياة</p>
-                </div>
-              </button>
-            </div>
+            <button type="button" onClick={() => setRole('need')} className="w-full rounded-3xl border border-red-100 bg-white p-5 text-right shadow-sm">
+              <h3 className="text-xl font-bold text-gray-900">أحتاج دماً</h3>
+              <p className="text-sm text-gray-500">ابحث عن متبرع متاح، ونحن ننسّق معه</p>
+            </button>
+            <button type="button" onClick={() => setRole('donate')} className="w-full rounded-3xl bg-red-600 p-5 text-right text-white shadow-sm">
+              <h3 className="text-xl font-bold">أريد التبرع</h3>
+              <p className="text-sm text-white/85">سجّل متبرعاً — رقمك لا يظهر لأحد</p>
+            </button>
           </div>
-        )}
-
-        {role === 'need' && (
-          <div className="animate-in fade-in slide-in-from-right-4 duration-500">
-            <h2 className="text-xl font-extrabold text-gray-900 mb-6">البحث عن متبرعين</h2>
-            
-            {!needNotice ? (
-              <form onSubmit={handleSearch} className="space-y-5">
-                <div className="space-y-2">
-                  <label className="text-sm font-bold text-gray-700">المدينة</label>
-                  <select 
-                    value={needCity}
-                    onChange={(e) => setNeedCity(e.target.value as City)}
-                    className="w-full bg-white border-2 border-gray-100 rounded-xl p-4 text-base font-bold text-gray-900 focus:border-red-500 outline-none transition-colors"
-                  >
-                    {cities.map(city => <option key={city} value={city}>{city}</option>)}
-                  </select>
-                </div>
-
-                <div className="space-y-2">
-                  <label className="text-sm font-bold text-gray-700">فصيلة الدم المطلوبة</label>
-                  <div className="grid grid-cols-4 gap-2 text-ltr" dir="ltr">
-                    {BLOOD_TYPES.map(type => (
-                      <button
-                        key={type}
-                        type="button"
-                        onClick={() => setNeedBloodType(type)}
-                        className={`py-3 rounded-xl font-black text-lg transition-colors border-2 ${
-                          needBloodType === type 
-                            ? 'bg-red-600 text-white border-red-600 shadow-md shadow-red-600/20' 
-                            : 'bg-white text-red-600 border-red-100 hover:border-red-300'
-                        }`}
-                      >
-                        {type}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="space-y-2">
-                  <label className="text-sm font-bold text-gray-700">مستوى الحالة</label>
-                  <div className="flex gap-3">
-                    <button
-                      type="button"
-                      onClick={() => setUrgency('normal')}
-                      className={`flex-1 py-3 rounded-xl font-bold transition-colors border-2 ${
-                        urgency === 'normal'
-                          ? 'bg-blue-50 border-blue-500 text-blue-700'
-                          : 'bg-white border-gray-100 text-gray-500'
-                      }`}
-                    >
-                      طبيعية
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setUrgency('urgent')}
-                      className={`flex-1 py-3 flex justify-center items-center gap-1 rounded-xl font-bold transition-colors border-2 ${
-                        urgency === 'urgent'
-                          ? 'bg-red-50 border-red-600 text-red-600'
-                          : 'bg-white border-gray-100 text-gray-500'
-                      }`}
-                    >
-                      <AlertCircle className="w-4 h-4" />
-                      طارئة جداً
-                    </button>
-                  </div>
-                </div>
-
-                <button 
-                  type="submit"
-                  className="w-full bg-red-600 text-white font-bold py-4 rounded-xl shadow-lg shadow-red-600/30 transition-transform active:scale-95 mt-4"
-                >
-                  البحث عن متبرعين
-                </button>
-              </form>
-            ) : (
-              <div className="space-y-4">
-                {/* Was three invented donors with distances and a «متاح» badge,
-                    plus a «طلب تبرع عاجل» button with no handler. There is no
-                    donor registry to search and no endpoint to request from, so
-                    the screen says that rather than showing people who do not
-                    exist. */}
-                <div className="bg-amber-50 border border-amber-200 rounded-2xl p-5 text-center">
-                  <AlertCircle className="w-10 h-10 text-amber-500 mx-auto mb-3" />
-                  <h4 className="font-bold text-amber-900 mb-2">البحث عن المتبرعين غير مفعّل بعد</h4>
-                  <p className="text-sm text-amber-800 leading-relaxed font-medium">
-                    لا يوجد سجل متبرعين داخل التطبيق حتى الآن. لم يُرسل طلبك ولم تُحفظ أي من بياناتك،
-                    ولن يتواصل معك أحد بناءً على هذه الشاشة.
-                  </p>
-                </div>
-                <button
-                  onClick={() => setNeedNotice(false)}
-                  className="w-full bg-gray-100 text-gray-700 font-bold py-3 rounded-xl hover:bg-gray-200 transition-colors"
-                >
-                  تعديل البحث
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-
-        {role === 'donate' && (
-          <div className="animate-in fade-in slide-in-from-left-4 duration-500">
-            {!donateNotice ? (
-              <>
-                <h2 className="text-xl font-extrabold text-gray-900 mb-2">التسجيل كمتبرع</h2>
-                <p className="text-gray-500 text-sm mb-6 font-medium">تبرعك بالدم قد ينقذ حياة إنسان، كن مستعداً للنداء.</p>
-                
-                <form onSubmit={handleDonate} className="space-y-5">
-                  <div className="space-y-2">
-                    <label className="text-sm font-bold text-gray-700">مدينتك الحالية</label>
-                    <select 
-                      value={donateCity}
-                      onChange={(e) => setDonateCity(e.target.value as City)}
-                      className="w-full bg-white border-2 border-gray-100 rounded-xl p-4 text-base font-bold text-gray-900 focus:border-red-500 outline-none transition-colors"
-                    >
-                      {cities.map(city => <option key={city} value={city}>{city}</option>)}
-                    </select>
-                  </div>
-
-                  <div className="space-y-2">
-                    <label className="text-sm font-bold text-gray-700">فصيلة دمك</label>
-                    <div className="grid grid-cols-4 gap-2 text-ltr" dir="ltr">
-                      {BLOOD_TYPES.map(type => (
-                        <button
-                          key={type}
-                          type="button"
-                          onClick={() => setDonateBloodType(type)}
-                          className={`py-3 rounded-xl font-black text-lg transition-colors border-2 ${
-                            donateBloodType === type 
-                              ? 'bg-red-600 text-white border-red-600 shadow-md shadow-red-600/20' 
-                              : 'bg-white text-red-600 border-red-100 hover:border-red-300'
-                          }`}
-                        >
-                          {type}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 mt-4">
-                    <h4 className="font-bold text-amber-900 text-sm mb-2 flex items-center gap-1">
-                      <AlertCircle className="w-4 h-4" />
-                      إقرار بالصحة العامة
-                    </h4>
-                    <p className="text-xs text-amber-700 leading-relaxed font-medium">
-                      أقر بأنني بصحة جيدة ولا أعاني من أمراض مزمنة أو معدية تمنعني من التبرع بالدم، ومستعد للتبرع في الحالات الطارئة.
-                    </p>
-                  </div>
-
-                  <button 
-                    type="submit"
-                    className="w-full bg-red-600 text-white font-bold py-4 rounded-xl shadow-lg shadow-red-600/30 transition-transform active:scale-95 mt-2"
-                  >
-                    تسجيل كمتبرع
-                  </button>
-                </form>
-              </>
-            ) : (
-              <div className="flex flex-col items-center justify-center py-10 text-center animate-in zoom-in-95 duration-500">
-                {/* Was a green tick over «شكراً لك يا بطل!» and «تم تسجيل
-                    بياناتك كمتبرع بنجاح … سيتم التواصل معك», after a
-                    `setTimeout` that wrote nothing. The city and blood type
-                    were read back to the user, which is what made it read like
-                    a stored record — so they are gone too. */}
-                <div className="w-24 h-24 bg-amber-50 rounded-full flex items-center justify-center mb-6">
-                  <AlertCircle className="w-12 h-12 text-amber-500" />
-                </div>
-                <h3 className="text-2xl font-black text-gray-900 mb-2">التسجيل الإلكتروني غير مفعّل بعد</h3>
-                <p className="text-gray-500 font-medium mb-8 max-w-[280px] leading-relaxed">
-                  شكراً لرغبتك بالتبرع. لم تُحفظ بياناتك: تسجيل المتبرعين داخل التطبيق غير مفعّل حتى الآن،
-                  ولن يتواصل معك أحد بناءً على هذه الشاشة.
-                </p>
-                <button 
-                  onClick={() => router.push('/')}
-                  className="bg-gray-100 text-gray-700 font-bold px-8 py-3 rounded-xl hover:bg-gray-200 transition-colors"
-                >
-                  العودة للرئيسية
-                </button>
-              </div>
-            )}
-          </div>
+        ) : role === 'need' ? (
+          <NeedBlood governorates={governorates ?? []} onBack={() => setRole('none')} />
+        ) : (
+          <Donate governorates={governorates ?? []} onBack={() => setRole('none')} />
         )}
       </div>
     </div>
+  );
+}
+
+/* ------------------------------- أحتاج دماً ------------------------------- */
+
+function NeedBlood({ governorates, onBack }: { governorates: Governorate[]; onBack: () => void }) {
+  const { ensureSignedIn } = useAuthGuard();
+  const [bloodType, setBloodType] = useState('');
+  const [governorate, setGovernorate] = useState('');
+  const [asking, setAsking] = useState(false);
+
+  const { data, isLoading, error, refetch } = useDashboardData<Donor[]>({
+    url: '/api/public/blood-donors',
+    params: { bloodType, governorate },
+  });
+
+  const { mutate: coordinate, isPending } = useMutation(
+    async (donorId: string) =>
+      apiFetch('/api/v1/me/blood-bank/coordinate', { method: 'POST', body: JSON.stringify({ donorId }) }),
+    { successMessage: 'أُرسل طلبك — سيتواصل معك مركز الاتصال لتنسيق التبرع' }
+  );
+
+  return (
+    <div className="space-y-4">
+      <button type="button" onClick={onBack} className="text-sm font-bold text-gray-500">→ رجوع</button>
+      <h2 className="text-xl font-extrabold text-gray-900">المتبرعون المتاحون</h2>
+      <div className="grid grid-cols-2 gap-2">
+        <select aria-label="فصيلة الدم" className={input} value={bloodType} onChange={(e) => setBloodType(e.target.value)}>
+          <option value="">كل الفصائل</option>
+          {BLOOD_TYPES.map(([value, label]) => (
+            <option key={value} value={value}>{label}</option>
+          ))}
+        </select>
+        <select aria-label="المحافظة" className={input} value={governorate} onChange={(e) => setGovernorate(e.target.value)}>
+          <option value="">كل المحافظات</option>
+          {governorates.map((g) => (
+            <option key={g.id} value={g.name}>{g.name}</option>
+          ))}
+        </select>
+      </div>
+
+      {error ? (
+        <LoadError message="تعذّر تحميل قائمة المتبرعين" onRetry={() => void refetch()} />
+      ) : isLoading ? (
+        [1, 2].map((i) => <div key={i} className="h-20 rounded-3xl bg-white border border-gray-100 animate-pulse" />)
+      ) : (data ?? []).length === 0 ? (
+        <div className="rounded-3xl border border-dashed border-gray-200 bg-white p-6 text-center">
+          <Search className="mx-auto mb-2 h-8 w-8 text-gray-300" />
+          <p className="text-sm text-gray-500">لا يوجد متبرع متاح بهذه الفصيلة الآن</p>
+        </div>
+      ) : (
+        (data ?? []).map((d) => (
+          <div key={d.id} className="flex items-center justify-between gap-3 rounded-3xl border border-gray-100 bg-white p-4 shadow-sm">
+            <div className="flex items-center gap-3">
+              <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-red-50 text-lg font-black text-red-600" dir="ltr">
+                {LABEL[d.bloodType] ?? d.bloodType}
+              </span>
+              <div>
+                <p className="font-bold text-gray-900">
+                  {d.name} <span className="font-mono text-xs text-gray-400" dir="ltr">{d.code}</span>
+                </p>
+                <p className="text-xs text-gray-500">{[d.governorate, d.area].filter(Boolean).join(' · ') || '—'}</p>
+                <p className="text-[11px] font-bold text-emerald-600">متاح</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={isPending}
+              onClick={() => ensureSignedIn(() => void coordinate(d.id))}
+              className="shrink-0 rounded-xl bg-red-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-60"
+            >
+              طلب تنسيق التبرع
+            </button>
+          </div>
+        ))
+      )}
+
+      <button type="button" onClick={() => setAsking((v) => !v)} className="w-full text-center text-sm font-bold text-red-600 underline">
+        لم تجد متبرعاً مناسباً؟ أرسل طلب دم
+      </button>
+      {asking ? <BloodForm kind="REQUESTER" governorates={governorates} onDone={() => setAsking(false)} /> : null}
+    </div>
+  );
+}
+
+/* ------------------------------ أريد التبرع ------------------------------- */
+
+function Donate({ governorates, onBack }: { governorates: Governorate[]; onBack: () => void }) {
+  const { isSignedIn, ensureSignedIn } = useAuthGuard();
+  const { data, isLoading, error, refetch } = useDashboardData<Mine>({
+    url: '/api/v1/me/blood-bank',
+    enabled: isSignedIn,
+  });
+  const refresh = useCallback(() => void refetch(), [refetch]);
+
+  const { mutate: toggle, isPending } = useMutation(
+    async (available: boolean) =>
+      apiFetch('/api/v1/me/blood-bank/donor', { method: 'PATCH', body: JSON.stringify({ available }) }),
+    { successMessage: 'تم التحديث', onSuccess: refresh }
+  );
+
+  const donor = data?.donor ?? null;
+
+  return (
+    <div className="space-y-4">
+      <button type="button" onClick={onBack} className="text-sm font-bold text-gray-500">→ رجوع</button>
+      <h2 className="text-xl font-extrabold text-gray-900">التسجيل كمتبرع</h2>
+
+      {!isSignedIn ? (
+        <button type="button" onClick={() => ensureSignedIn()} className="w-full rounded-2xl bg-red-600 py-3 font-bold text-white">
+          سجّل الدخول للمتابعة
+        </button>
+      ) : error ? (
+        <LoadError message="تعذّر تحميل حالتك" onRetry={refresh} />
+      ) : isLoading ? (
+        <div className="h-24 rounded-3xl bg-white border border-gray-100 animate-pulse" />
+      ) : donor ? (
+        <div className="space-y-3 rounded-3xl border border-gray-100 bg-white p-5 shadow-sm">
+          <p className="flex items-center gap-2 font-bold text-gray-900">
+            <ShieldCheck className="h-5 w-5 text-emerald-600" />
+            {donor.approved ? 'استمارتك معتمدة' : 'استمارتك بانتظار اعتماد الإدارة'}
+          </p>
+          <p className="text-sm text-gray-500">
+            {LABEL[donor.bloodType] ?? donor.bloodType} · {[donor.governorate, donor.area].filter(Boolean).join(' · ')}
+          </p>
+          {/* «المتبرع يملك زر (متاح / غير متاح) في حسابه» — #53. */}
+          <div className="flex gap-2">
+            {[true, false].map((v) => (
+              <button
+                key={String(v)}
+                type="button"
+                disabled={isPending}
+                aria-pressed={donor.available === v}
+                onClick={() => donor.available !== v && void toggle(v)}
+                className={`flex-1 rounded-xl py-2.5 text-sm font-bold ${
+                  donor.available === v ? (v ? 'bg-emerald-600 text-white' : 'bg-gray-700 text-white') : 'bg-gray-100 text-gray-600'
+                }`}
+              >
+                {v ? 'متاح' : 'غير متاح'}
+              </button>
+            ))}
+          </div>
+          <p className="text-xs text-gray-400">رقمك لا يظهر في القائمة — مركز الاتصال يتواصل معك عند الحاجة</p>
+        </div>
+      ) : (
+        <BloodForm kind="DONOR" governorates={governorates} onDone={refresh} />
+      )}
+    </div>
+  );
+}
+
+/* ------------------------------- الاستمارة -------------------------------- */
+
+function BloodForm({ kind, governorates, onDone }: { kind: 'DONOR' | 'REQUESTER'; governorates: Governorate[]; onDone: () => void }) {
+  const { ensureSignedIn } = useAuthGuard();
+  const [f, setF] = useState({
+    fullName: '',
+    phone: '',
+    bloodType: '',
+    governorateId: '',
+    area: '',
+    operationType: '',
+    bagsNeeded: '',
+    operationPlace: '',
+  });
+  const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
+    setF((s) => ({ ...s, [k]: e.target.value }));
+
+  const { mutate: send, isPending } = useMutation(
+    async () =>
+      apiFetch('/api/v1/me/blood-bank', {
+        method: 'POST',
+        body: JSON.stringify({
+          requestType: kind,
+          fullName: f.fullName.trim(),
+          phone: f.phone.trim(),
+          bloodType: f.bloodType,
+          governorateId: f.governorateId,
+          ...(f.area.trim() ? { area: f.area.trim() } : {}),
+          ...(kind === 'REQUESTER'
+            ? {
+                operationType: f.operationType.trim(),
+                bagsNeeded: Number(f.bagsNeeded),
+                operationPlace: f.operationPlace.trim(),
+              }
+            : {}),
+        }),
+      }),
+    {
+      successMessage:
+        kind === 'DONOR' ? 'سُجّلت استمارتك — تظهر في القائمة بعد اعتماد الإدارة' : 'أُرسل طلبك — سيتواصل معك مركز الاتصال',
+      onSuccess: onDone,
+    }
+  );
+
+  const ready =
+    f.fullName.trim().length >= 3 &&
+    f.phone.trim().length >= 6 &&
+    f.bloodType &&
+    f.governorateId &&
+    (kind === 'DONOR' || (f.operationType.trim() && Number(f.bagsNeeded) > 0 && f.operationPlace.trim()));
+
+  return (
+    <form
+      className="space-y-3 rounded-3xl border border-gray-100 bg-white p-5 shadow-sm"
+      onSubmit={(e) => {
+        e.preventDefault();
+        ensureSignedIn(() => void send());
+      }}
+    >
+      <input aria-label="الاسم الثلاثي" placeholder="الاسم الثلاثي" className={input} value={f.fullName} onChange={set('fullName')} />
+      <input aria-label="رقم الهاتف" placeholder="رقم الهاتف" dir="ltr" className={input} value={f.phone} onChange={set('phone')} />
+      <select aria-label="فصيلة الدم" className={input} value={f.bloodType} onChange={set('bloodType')}>
+        <option value="">فصيلة الدم</option>
+        {BLOOD_TYPES.map(([value, label]) => (
+          <option key={value} value={value}>{label}</option>
+        ))}
+      </select>
+      <div className="grid grid-cols-2 gap-2">
+        <select aria-label="المحافظة" className={input} value={f.governorateId} onChange={set('governorateId')}>
+          <option value="">المحافظة</option>
+          {governorates.map((g) => (
+            <option key={g.id} value={g.id}>{g.name}</option>
+          ))}
+        </select>
+        <input aria-label="المنطقة" placeholder="المنطقة" className={input} value={f.area} onChange={set('area')} />
+      </div>
+      {kind === 'REQUESTER' ? (
+        <>
+          <input aria-label="نوع العملية" placeholder="نوع العملية" className={input} value={f.operationType} onChange={set('operationType')} />
+          <div className="grid grid-cols-2 gap-2">
+            <input aria-label="عدد الأكياس" placeholder="عدد الأكياس" inputMode="numeric" className={input} value={f.bagsNeeded} onChange={set('bagsNeeded')} />
+            <input aria-label="مكان العملية" placeholder="مكان العملية" className={input} value={f.operationPlace} onChange={set('operationPlace')} />
+          </div>
+        </>
+      ) : null}
+      <button type="submit" disabled={!ready || isPending} className="w-full rounded-2xl bg-red-600 py-3 font-bold text-white disabled:opacity-60">
+        {kind === 'DONOR' ? 'تسجيل كمتبرع' : 'إرسال طلب الدم'}
+      </button>
+    </form>
   );
 }

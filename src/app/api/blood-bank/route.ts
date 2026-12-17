@@ -94,6 +94,7 @@ export const POST = withAuth({ roles: ROLES.OPERATIONS }, async (req) => {
       broadcastAt: input.status === "broadcast" ? new Date() : null,
       donorId: input.donorId ?? null,
       donorName: input.donorName ?? null,
+      area: input.area ?? null,
       drawAppointment: input.drawAppointment ?? null,
       testStatus: input.testStatus ?? null,
       deliveryStatus: input.deliveryStatus ?? null,
