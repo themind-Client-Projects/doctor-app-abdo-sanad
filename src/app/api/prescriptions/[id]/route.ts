@@ -5,6 +5,12 @@ import { AuthError, type Identity, isPlatformRole, withAuth } from "@/lib/api-au
 import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { nonEmpty, parseBody } from "@/lib/validation";
 import { medicationSchema } from "@/server/services/referral-forms";
+import {
+  PrescriptionFlowError,
+  discardDraft,
+  documentInputSchema,
+  updateDraft,
+} from "@/server/services/prescription-flow";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -27,7 +33,7 @@ const PRESCRIPTION_ROLES = [
  */
 function assertPrescriptionAccess(
   identity: Identity,
-  row: { doctorId: string; pharmacyId: string | null }
+  row: { doctorId: string; pharmacyId: string | null; recipientId?: string | null }
 ): void {
   if (isPlatformRole(identity.role)) return;
 
@@ -39,6 +45,16 @@ function assertPrescriptionAccess(
     return;
   }
   if (identity.role === "PHARMACY" && identity.partnerId && row.pharmacyId === identity.partnerId) {
+    return;
+  }
+  // A lab or radiology request from the doctor's five-kind form (#20) is read
+  // by the section it was sent to — the incoming table shows one line, and a
+  // lab cannot draw blood for tests it cannot read.
+  if (
+    (identity.role === "LAB" || identity.role === "RADIOLOGY") &&
+    identity.partnerId &&
+    row.recipientId === identity.partnerId
+  ) {
     return;
   }
 
@@ -84,18 +100,65 @@ const updatePrescriptionSchema = z
   .strict();
 
 // GET /api/prescriptions/[id]
-export const GET = withAuth<Ctx>({ roles: PRESCRIPTION_ROLES }, async (req, { params }, identity) => {
+export const GET = withAuth<Ctx>(
+  { roles: [...PRESCRIPTION_ROLES, "LAB", "RADIOLOGY"] },
+  async (req, { params }, identity) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
   const { id } = await params;
 
-  const data = await prisma.prescription.findUnique({ where: { id } });
+  const data = await prisma.prescription.findFirst({ where: { id, deletedAt: null } });
   if (!data) {
     return fail(ErrorCode.NOT_FOUND, 404, "غير موجود", { requestId });
   }
 
   assertPrescriptionAccess(identity, data);
+  // A draft is the doctor's notepad — the platform may read it, no one else.
+  if (data.status === "draft" && identity.role !== "DOCTOR" && !isPlatformRole(identity.role)) {
+    return fail(ErrorCode.NOT_FOUND, 404, "غير موجود", { requestId });
+  }
 
   return ok(data, { requestId });
+  }
+);
+
+function flowFailure(error: PrescriptionFlowError, requestId?: string) {
+  const code = {
+    400: ErrorCode.VALIDATION_FAILED,
+    403: ErrorCode.FORBIDDEN,
+    404: ErrorCode.NOT_FOUND,
+    409: ErrorCode.INVALID_STATE_TRANSITION,
+    422: ErrorCode.BUSINESS_RULE_VIOLATION,
+  }[error.status];
+  return fail(code, error.status, error.message, { requestId });
+}
+
+// PUT /api/prescriptions/[id] — rewrite a DRAFT, and optionally send it.
+//
+// #25: «لا يمكن التعديل بعد الإرسال». Only a draft is editable, which is the
+// whole of what «حفظ كمسودة» (#18) is for.
+export const PUT = withAuth<Ctx>({ roles: ["SUPER_ADMIN", "OPERATIONS", "DOCTOR"] }, async (req, { params }, identity) => {
+  const requestId = req.headers.get("x-request-id") ?? undefined;
+  const { id } = await params;
+  const input = await parseBody(req, documentInputSchema);
+  try {
+    return ok(await updateDraft(identity, id, input), { requestId });
+  } catch (error) {
+    if (error instanceof PrescriptionFlowError) return flowFailure(error, requestId);
+    throw error;
+  }
+});
+
+// DELETE /api/prescriptions/[id] — discard a draft. A sent one is cancelled.
+export const DELETE = withAuth<Ctx>({ roles: ["SUPER_ADMIN", "OPERATIONS", "DOCTOR"] }, async (req, { params }, identity) => {
+  const requestId = req.headers.get("x-request-id") ?? undefined;
+  const { id } = await params;
+  try {
+    await discardDraft(identity, id);
+    return ok({ deleted: true }, { requestId });
+  } catch (error) {
+    if (error instanceof PrescriptionFlowError) return flowFailure(error, requestId);
+    throw error;
+  }
 });
 
 // PATCH /api/prescriptions/[id] — Update a prescription.
@@ -104,9 +167,9 @@ export const PATCH = withAuth<Ctx>({ roles: PRESCRIPTION_ROLES }, async (req, { 
   const { id } = await params;
   const input = await parseBody(req, updatePrescriptionSchema);
 
-  const existing = await prisma.prescription.findUnique({
-    where: { id },
-    select: { id: true, doctorId: true, pharmacyId: true, status: true, expiresAt: true },
+  const existing = await prisma.prescription.findFirst({
+    where: { id, deletedAt: null },
+    select: { id: true, doctorId: true, pharmacyId: true, status: true, expiresAt: true, kind: true },
   });
   if (!existing) {
     return fail(ErrorCode.NOT_FOUND, 404, "غير موجود", { requestId });
@@ -116,9 +179,35 @@ export const PATCH = withAuth<Ctx>({ roles: PRESCRIPTION_ROLES }, async (req, { 
   // prescription is a patient-safety issue, not just a data one.
   assertPrescriptionAccess(identity, existing);
 
-  // Routing a prescription to a pharmacy belongs to the prescribing doctor or
-  // the platform. A pharmacy must not be able to reassign the work it holds.
-  const mayRoute = isPlatformRole(identity.role) || identity.role === "DOCTOR";
+  // #25: «لا يمكن التعديل بعد الإرسال؛ يُسمح للطبيب بالإلغاء فقط». This PATCH
+  // let the prescribing doctor rewrite the drugs on a prescription the
+  // pharmacy was already preparing. A draft is edited through PUT; a sent one
+  // can only be cancelled.
+  if (identity.role === "DOCTOR") {
+    return fail(
+      ErrorCode.INVALID_STATE_TRANSITION,
+      409,
+      existing.status === "draft"
+        ? "عدّل المسودة من نموذج الوصفة"
+        : "لا يمكن تعديل الوصفة بعد إرسالها — يمكنك إلغاؤها فقط",
+      { requestId }
+    );
+  }
+  // A draft has not been sent and a cancelled one was withdrawn: neither is
+  // anyone's to move along the dispensing ladder.
+  if (existing.status === "draft" || existing.status === "cancelled") {
+    return fail(ErrorCode.INVALID_STATE_TRANSITION, 409, "هذه الوصفة ليست قيد التنفيذ", { requestId });
+  }
+  // `pharmacyId` routes a PHARMACY prescription. A lab or radiology request is
+  // routed through /route, which writes the column its kind is held by.
+  if (input.pharmacyId !== undefined && existing.kind !== "PHARMACY") {
+    return fail(ErrorCode.BUSINESS_RULE_VIOLATION, 422, "هذا الطلب ليس وصفة صيدلية", { requestId });
+  }
+
+  // Routing a prescription to a pharmacy belongs to the platform now that the
+  // doctor's own edits stop at sending (above). A pharmacy must not be able to
+  // reassign the work it holds.
+  const mayRoute = isPlatformRole(identity.role);
 
   // The DRUGS are the prescriber's. The route's own comment says a forged
   // dosage is a patient-safety issue, but `medications` was written from the
@@ -150,11 +239,6 @@ export const PATCH = withAuth<Ctx>({ roles: PRESCRIPTION_ROLES }, async (req, { 
       "انتهت صلاحية الوصفة — يلزم إصدار وصفة جديدة",
       { requestId }
     );
-  }
-
-  // Naming the pharmacist is the pharmacy's act, not the doctor's.
-  if (input.pharmacistName !== undefined && identity.role === "DOCTOR") {
-    return fail(ErrorCode.FORBIDDEN, 403, "اسم الصيدلي يُسجّل من الصيدلية", { requestId });
   }
 
   // Stamped here, from the status — the moment the record says it was handed

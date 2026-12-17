@@ -6,7 +6,7 @@ import Image from 'next/image';
 import { signOut } from 'next-auth/react';
 import {
   Heart, LogOut, ChevronLeft, ShieldQuestion, UserCog, KeyRound,
-  Wallet, ReceiptText, Info, User, Loader2,
+  Wallet, ReceiptText, Info, User, Loader2, FileText,
 } from 'lucide-react';
 import { FlexibleHeader } from '@/components/shared/flexible-header';
 import { useMe } from '@/hooks/use-me';
@@ -50,6 +50,8 @@ const MENU: MenuItem[] = [
   // same href, so one of them was a duplicate.
   { id: 3, title: 'المحفظة', icon: Wallet, color: 'text-emerald-600', bg: 'bg-emerald-100', href: '/wallet' },
   { id: 4, title: 'عضوياتي', icon: ReceiptText, color: 'text-blue-600', bg: 'bg-blue-100', href: '/memberships' },
+  // #23 — the patient's copy of every document a doctor sends.
+  { id: 8, title: 'وصفاتي', icon: FileText, color: 'text-teal-600', bg: 'bg-teal-100', href: '/prescriptions' },
   { id: 5, title: 'المفضلات', icon: Heart, color: 'text-rose-600', bg: 'bg-rose-100', soon: true },
   { id: 6, title: 'مركز المساعدة', icon: ShieldQuestion, color: 'text-green-600', bg: 'bg-green-100', href: 'https://wa.me/9647701234567', external: true },
   { id: 7, title: 'حول التطبيق', icon: Info, color: 'text-amber-600', bg: 'bg-amber-100', soon: true },

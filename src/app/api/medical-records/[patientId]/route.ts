@@ -62,7 +62,9 @@ export const GET = withAuth<Ctx>(
     const [record, prescriptions, labs, radiology] = await Promise.all([
       prisma.patientMedicalRecord.findUnique({ where: { patientId } }),
       prisma.prescription.findMany({
-        where: { patientId },
+        // الوصفات السابقة means medicines actually prescribed: not a draft, not
+        // a lab or radiology request from the five-kind form, not a deleted row.
+        where: { patientId, kind: "PHARMACY", deletedAt: null, status: { notIn: ["draft"] } },
         orderBy: { createdAt: "desc" },
         take: 5,
         select: { id: true, medications: true, notes: true, status: true, createdAt: true },

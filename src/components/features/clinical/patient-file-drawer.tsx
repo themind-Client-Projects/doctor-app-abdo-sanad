@@ -15,6 +15,12 @@ import {
   labelOf,
 } from "@/lib/labels";
 import { formatDate, formatNumber } from "@/lib/format";
+import {
+  PRESCRIPTION_KIND_TITLES,
+  readBody,
+  summaryOf,
+  type PrescriptionKind,
+} from "@/server/services/prescription-docs";
 
 // ─────────────────────────────────────────────────────────────
 // ملف المريض — the records attached to a person, each section seeing its own.
@@ -39,6 +45,8 @@ type PatientFile = {
   prescriptions:
     | {
         id: string;
+        kind: string;
+        details: unknown;
         medications: unknown;
         notes: string | null;
         status: string;
@@ -143,7 +151,11 @@ export function PatientFileDrawer({
         rows: data.prescriptions.map((p) => (
           <Row
             key={p.id}
-            title={medicationNames(p.medications)}
+            title={
+              p.kind && p.kind !== "PHARMACY"
+                ? `${PRESCRIPTION_KIND_TITLES[p.kind as PrescriptionKind] ?? "طلب"} — ${summaryOf(readBody(p.kind, p.medications, p.details))}`
+                : medicationNames(p.medications)
+            }
             status={labelOf(PRESCRIPTION_STATUS_LABELS, p.status)}
             tone={TONE[p.status]}
             date={p.createdAt}

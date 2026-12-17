@@ -850,8 +850,42 @@ model Prescription {
   /// and duration are all required. It used to accept any array of objects, so
   /// a prescription with no dose reached the pharmacy and had to be phoned in.
   medications Json      @default("[]")
-  status      String    @default("new") // new, preparing, ready, delivered, returned
+  /// draft → new → preparing → ready → delivered | returned, or cancelled.
+  ///
+  /// `draft` (the owner's «حفظ كمسودة», answer #18) is the doctor's alone: no
+  /// section, no patient and no count sees it. `cancelled` is the doctor's
+  /// withdrawal, allowed only before the recipient pressed «استلمت» (#25).
+  status      String    @default("new")
   notes       String?   @db.Text
+
+  // ── One form, five documents (answers #20–#24) ──────────────────────────
+  /// PHARMACY | LAB | RADIOLOGY | DOCTOR | OTHER — `PRESCRIPTION_KINDS`.
+  ///
+  /// The owner asked for one form whose content changes with the choice. One
+  /// table, not five: they share the doctor, the patient, the 30-day validity,
+  /// the print sheet and the patient's copy, and diverge only in their body.
+  kind        String    @default("PHARMACY")
+  /// The body of every kind but PHARMACY, whose medicines stay in
+  /// `medications` — that column has readers in the pharmacy screens, the
+  /// patient file and the print sheet. Validated per kind on write.
+  details     Json      @default("{}")
+  /// The lab or radiology centre a LAB / RADIOLOGY request was sent to. A
+  /// PHARMACY one uses `pharmacyId`, which predates this and which every
+  /// pharmacy count and queue is keyed on.
+  recipientId String?
+  /// How it travels once sent — `PRESCRIPTION_ROUTES`: DIRECT to a named
+  /// section, CALL_CENTRE («توجيه عام عبر التطبيق», #23), PATIENT (no pharmacy
+  /// named — the patient picks one, #24), or NONE (a paper for the patient
+  /// only). Null on rows written before the form had a choice.
+  routeVia    String?
+  /// The recipient a DRAFT will go to. Copied to `pharmacyId` / `recipientId`
+  /// only when it is sent, so no section's queue or count ever sees a draft.
+  plannedRecipientId String?
+  sentAt      DateTime?
+  cancelledAt DateTime?
+  /// When the call centre routed (or otherwise dealt with) a CALL_CENTRE one.
+  routedAt    DateTime?
+  routedById  String?
 
   // ── The pharmacy's half of the printed form ─────────────────────────────
   /// اسم الصيدلي وتاريخ الصرف — "تم صرف الأدوية" is a box someone signs, so it
@@ -869,6 +903,8 @@ model Prescription {
   order  Order?        @relation("OrderPrescriptions", fields: [orderId], references: [id])
 
   @@index([pharmacyId, status])
+  @@index([recipientId, status])
+  @@index([routeVia, routedAt])
   @@index([doctorId, createdAt(sort: Desc)])
   @@index([patientId, createdAt(sort: Desc)])
   @@index([status, createdAt])

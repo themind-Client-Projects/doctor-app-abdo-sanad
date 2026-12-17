@@ -1,0 +1,235 @@
+'use client';
+
+import { useCallback, useState } from 'react';
+import { FileText, Truck, Store, Printer } from 'lucide-react';
+import { FlexibleHeader } from '@/components/shared/flexible-header';
+import { useDashboardData } from '@/hooks/use-dashboard-data';
+import { apiFetch, useMutation } from '@/hooks/use-mutation';
+import { formatDate } from '@/lib/format';
+import { MEDICATION_FORM_LABELS, RADIOLOGY_EXAM_LABELS } from '@/server/services/referral-forms';
+import type { DocumentBody } from '@/server/services/prescription-docs';
+
+/**
+ * وصفاتي — every document a doctor sent me (owner's answers #23–#24).
+ *
+ * #23: «للمريض: تظهر نسخة الوصفة في حساب المريض داخل التطبيق». All five
+ * kinds, because a lab request or a referral letter is the patient's paper as
+ * much as a prescription is — each with the doctor's number, since every call
+ * in this product is an ordinary phone call (#46).
+ *
+ * #24: a prescription the doctor sent with no pharmacy named waits here for
+ * the patient to choose one, or to ask the app to deliver it — which hands it
+ * to the call centre. Nothing is paid here: online payment is parked.
+ */
+
+type Doc = {
+  id: string;
+  kind: string;
+  title: string;
+  body: DocumentBody;
+  notes: string | null;
+  status: string;
+  state: string | null;
+  doctor: { name: string | null; phone: string | null };
+  recipient: string | null;
+  route: string | null;
+  sentAt: string;
+  expiresAt: string | null;
+  expired: boolean;
+  awaitingPharmacy: boolean;
+};
+
+type Pharmacy = { id: string; name: string; location: string };
+
+const STATE_LABEL: Record<string, string> = {
+  cancelled: 'ألغاها الطبيب',
+  awaiting: 'بانتظار التوجيه',
+  new: 'وصلت الجهة',
+  received: 'قيد التجهيز',
+  prepared: 'جاهزة',
+  sent: 'مكتملة',
+  rejected: 'اعتذرت الجهة — تابع مع طبيبك',
+};
+
+export default function MyPrescriptionsPage() {
+  const { data, isLoading, error, refetch } = useDashboardData<Doc[]>({ url: '/api/v1/me/prescriptions' });
+  const refresh = useCallback(() => void refetch(), [refetch]);
+  const [choosing, setChoosing] = useState<string | null>(null);
+
+  return (
+    <div className="flex min-h-screen flex-col bg-gray-50/50 pb-24 font-sans">
+      <FlexibleHeader title="وصفاتي" subtitle="ما أرسله أطباؤك إليك" icon={<FileText className="h-6 w-6" />} />
+
+      <main className="mx-auto w-full max-w-2xl space-y-3 px-4 py-4">
+        {isLoading ? (
+          <p className="py-12 text-center text-sm text-gray-500">جارِ التحميل...</p>
+        ) : error ? (
+          // Not an empty state: a failed request says nothing about whether
+          // the patient has prescriptions.
+          <div className="rounded-2xl border border-red-100 bg-red-50 p-4 text-center text-sm text-red-700">
+            تعذّر تحميل وصفاتك.{' '}
+            <button type="button" onClick={refresh} className="font-bold underline">
+              إعادة المحاولة
+            </button>
+          </div>
+        ) : !data || data.length === 0 ? (
+          <p className="py-12 text-center text-sm text-gray-500">لا وصفات بعد</p>
+        ) : (
+          data.map((d) => (
+            <article key={d.id} className="rounded-3xl border border-gray-100 bg-white p-4 shadow-sm">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-gray-900">{d.title}</p>
+                  <p className="mt-0.5 text-xs text-gray-500">
+                    {d.doctor.name ?? 'طبيبك'} · {formatDate(d.sentAt)}
+                  </p>
+                </div>
+                <span className="shrink-0 rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-bold text-gray-600">
+                  {d.expired ? 'منتهية الصلاحية' : (STATE_LABEL[d.state ?? ''] ?? '—')}
+                </span>
+              </div>
+
+              <Body body={d.body} />
+              {d.notes ? <p className="mt-2 whitespace-pre-line text-xs text-gray-600">{d.notes}</p> : null}
+
+              <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-gray-500">
+                {d.recipient ? <span>الجهة: {d.recipient}</span> : d.route ? <span>{d.route}</span> : null}
+                {d.doctor.phone ? (
+                  <a href={`tel:${d.doctor.phone}`} className="font-bold text-emerald-700" dir="ltr">
+                    {d.doctor.phone}
+                  </a>
+                ) : null}
+                <a
+                  href={`/prescriptions/${d.id}/print`}
+                  target="_blank"
+                  rel="noopener"
+                  className="mr-auto flex items-center gap-1 font-bold text-gray-700"
+                >
+                  <Printer className="h-3.5 w-3.5" /> عرض / طباعة
+                </a>
+              </div>
+
+              {d.awaitingPharmacy ? (
+                choosing === d.id ? (
+                  <ChoosePharmacy
+                    id={d.id}
+                    onDone={() => {
+                      setChoosing(null);
+                      refresh();
+                    }}
+                    onCancel={() => setChoosing(null)}
+                  />
+                ) : (
+                  <AwaitingActions id={d.id} onChoose={() => setChoosing(d.id)} onDone={refresh} />
+                )
+              ) : null}
+            </article>
+          ))
+        )}
+      </main>
+    </div>
+  );
+}
+
+function Body({ body }: { body: DocumentBody }) {
+  const list = (items: string[]) => (
+    <ul className="mt-2 list-disc space-y-0.5 pr-5 text-sm text-gray-800">
+      {items.map((t, i) => (
+        <li key={i}>{t}</li>
+      ))}
+    </ul>
+  );
+  switch (body.kind) {
+    case 'PHARMACY':
+      return list(
+        body.medications.map((m) =>
+          [m.name, m.dose, m.form ? MEDICATION_FORM_LABELS[m.form] : null, m.route, m.duration].filter(Boolean).join(' — ')
+        )
+      );
+    case 'LAB':
+      return list(body.details.tests);
+    case 'RADIOLOGY':
+      return list(body.details.exams.map((e) => [RADIOLOGY_EXAM_LABELS[e.exam] ?? e.exam, e.region].filter(Boolean).join(' — ')));
+    case 'DOCTOR':
+      return list([body.details.specialty, body.details.targetName, body.details.reason].filter(Boolean) as string[]);
+    case 'OTHER':
+      return list([body.details.title, body.details.instructions].filter(Boolean) as string[]);
+  }
+}
+
+/** #24's two choices, shown on a prescription no pharmacy holds yet. */
+function AwaitingActions({ id, onChoose, onDone }: { id: string; onChoose: () => void; onDone: () => void }) {
+  const { mutate: deliver, isPending } = useMutation(
+    async () => apiFetch(`/api/v1/me/prescriptions/${id}/pharmacy`, { method: 'POST', body: JSON.stringify({ delivery: true }) }),
+    { successMessage: 'أُرسل طلب التوصيل — سيتواصل معك مركز الاتصال', onSuccess: onDone }
+  );
+  return (
+    <div className="mt-3 rounded-2xl bg-amber-50 p-3">
+      <p className="text-xs font-bold text-amber-800">لم يحدد الطبيب صيدلية — اختر أنت:</p>
+      <div className="mt-2 flex gap-2">
+        <button
+          type="button"
+          onClick={onChoose}
+          className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-white py-2 text-xs font-bold text-gray-800 shadow-sm"
+        >
+          <Store className="h-4 w-4" /> اختر صيدلية
+        </button>
+        <button
+          type="button"
+          disabled={isPending}
+          onClick={() => void deliver()}
+          className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 py-2 text-xs font-bold text-white disabled:opacity-60"
+        >
+          <Truck className="h-4 w-4" /> اطلب التوصيل عبر التطبيق
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function ChoosePharmacy({ id, onDone, onCancel }: { id: string; onDone: () => void; onCancel: () => void }) {
+  const { data, isLoading, error } = useDashboardData<Pharmacy[]>({
+    url: '/api/public/partners',
+    params: { type: 'PHARMACY', limit: '100' },
+  });
+  const [pharmacyId, setPharmacyId] = useState('');
+  const { mutate: choose, isPending } = useMutation(
+    async () => apiFetch(`/api/v1/me/prescriptions/${id}/pharmacy`, { method: 'POST', body: JSON.stringify({ pharmacyId }) }),
+    { successMessage: 'أُرسلت الوصفة إلى الصيدلية', onSuccess: onDone }
+  );
+  return (
+    <div className="mt-3 space-y-2 rounded-2xl bg-gray-50 p-3">
+      <label htmlFor={`ph-${id}`} className="text-xs font-bold text-gray-700">
+        الصيدلية
+      </label>
+      <select
+        id={`ph-${id}`}
+        className="h-10 w-full rounded-xl border border-gray-200 bg-white px-3 text-sm"
+        value={pharmacyId}
+        disabled={isLoading || Boolean(error)}
+        onChange={(e) => setPharmacyId(e.target.value)}
+      >
+        <option value="">{isLoading ? 'جارِ التحميل...' : error ? 'تعذّر تحميل الصيدليات' : '— اختر —'}</option>
+        {(data ?? []).map((p) => (
+          <option key={p.id} value={p.id}>
+            {p.name}
+            {p.location ? ` — ${p.location}` : ''}
+          </option>
+        ))}
+      </select>
+      <div className="flex gap-2">
+        <button
+          type="button"
+          disabled={!pharmacyId || isPending}
+          onClick={() => void choose()}
+          className="flex-1 rounded-xl bg-emerald-600 py-2 text-xs font-bold text-white disabled:opacity-60"
+        >
+          إرسال إلى الصيدلية
+        </button>
+        <button type="button" onClick={onCancel} className="rounded-xl border border-gray-200 px-4 py-2 text-xs font-bold text-gray-700">
+          رجوع
+        </button>
+      </div>
+    </div>
+  );
+}

@@ -63,6 +63,8 @@ export const patientPrivateRoutes = [
   "/bookings",
   "/notifications",
   "/profile",
+  // وصفاتي (#23) — and the printed sheet under it, which checks its own reader.
+  "/prescriptions",
   // Onboarding: reachable only with a session, since it edits one.
   "/complete-profile",
 ] as const;

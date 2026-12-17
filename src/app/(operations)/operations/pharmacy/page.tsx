@@ -63,7 +63,9 @@ const medicationCount = (meds: unknown) => (Array.isArray(meds) ? meds.length : 
 export default function PharmacyPage() {
   const { data, isLoading, error, refetch } = useDashboardData<Prescription[]>({
     url: "/api/prescriptions",
-    params: { limit: "100" },
+    // Medicines only: the doctor's form also writes lab, radiology and other
+    // requests into this table (#20), and those are not a pharmacy's to route.
+    params: { limit: "100", kind: "PHARMACY" },
     refreshInterval: 30_000,
   });
 

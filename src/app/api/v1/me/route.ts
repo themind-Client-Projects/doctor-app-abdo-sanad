@@ -50,7 +50,10 @@ export const GET = withMaybeAuth(async (req, _ctx, identity) => {
     prisma.appointment.count({
       where: { patientId: identity.userId, status: "completed", deletedAt: null },
     }),
-    prisma.prescription.count({ where: { patientId: identity.userId } }),
+    // A doctor's unsent draft is not the patient's yet (#18).
+    prisma.prescription.count({
+      where: { patientId: identity.userId, deletedAt: null, status: { not: "draft" } },
+    }),
     // `LabSample` has no patientId — it reaches the patient through its order,
     // so the count has to traverse the relation rather than assume a column.
     //

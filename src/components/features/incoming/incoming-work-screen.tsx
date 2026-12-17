@@ -149,6 +149,18 @@ export function IncomingWorkScreen({ mode }: { mode: "section" | "admin" }) {
                 {r.patient.phone}
               </a>
             ) : null}
+            {/* The row shows one line; a lab cannot draw for tests it cannot
+                read. The doctor's sheet opens for the section holding it. */}
+            {r.sourceType === "prescription" ? (
+              <a
+                href={`/prescriptions/${r.sourceId}/print`}
+                target="_blank"
+                rel="noopener"
+                className="block text-xs text-primary hover:underline"
+              >
+                عرض الطلب
+              </a>
+            ) : null}
           </div>
         ),
         sortValue: (r) => r.patient.name ?? "",

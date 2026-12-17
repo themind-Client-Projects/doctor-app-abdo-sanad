@@ -7,6 +7,7 @@ import { useDashboardData } from "@/hooks/use-dashboard-data";
 import { useStageMutation } from "@/hooks/use-stage-mutation";
 import { apiFetch, useMutation } from "@/hooks/use-mutation";
 import { useRole } from "@/hooks/use-role";
+import { DoctorDocuments } from "@/components/features/prescriptions/doctor-documents";
 import { DataTable, type Column } from "@/components/data/data-table";
 import { Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
 import { PageHeader } from "@/components/data/crud-kit";
@@ -38,21 +39,9 @@ import { formatDateTime, formatNumber } from "@/lib/format";
 //     server has taken `pharmacistName` all along and stamps `dispensedAt`
 //     from the status itself.
 //
-//   • الطبيب prescribes — and could not. Writing a prescription is a DOCTOR's
-//     act and the doctor's menu links here, but the page was the pharmacy
-//     queue: a doctor opening it saw an empty list and no way to write one.
-//
-// The patient picker is "مرضاي" (`/api/dashboard/patients`), which is derived
-// from exactly the sources `resolvePatientForCaller` accepts. That is
-// deliberate: the create endpoint refuses a patient the doctor has no booking,
-// appointment or referral with, so a picker fed from anywhere else would offer
-// people the server then rejects.
-//
-// Routing to a pharmacy is NOT offered here. `/api/partners` is
-// operations-only, and a doctor's prescription reaches a pharmacy either
-// through the referral flow inside a complex or through العمليات — adding a
-// partner directory to the doctor's screen would widen who can enumerate the
-// platform's partners just to fill a dropdown.
+//   • الطبيب writes — five kinds of document from one form (owner's answers
+//     #17–#25). That half is its own component, `DoctorDocuments`, because it
+//     shares nothing with the dispensing queue but the URL.
 // ─────────────────────────────────────────────────────────────
 
 const STAGES: readonly Stage[] = [
@@ -96,15 +85,20 @@ const isExpired = (p: Prescription) =>
 export default function PrescriptionsPage() {
   return (
     <Suspense fallback={null}>
-      <PrescriptionsScreen />
+      <ByRole />
     </Suspense>
   );
 }
 
-function PrescriptionsScreen() {
-  const { role, isLoading: roleLoading } = useRole();
+function ByRole() {
+  const { role, isLoading } = useRole();
   const openNew = useSearchParams().get("new") === "1";
-  const isDoctor = role === "DOCTOR";
+  if (isLoading) return null;
+  return role === "DOCTOR" ? <DoctorDocuments openNew={openNew} /> : <PrescriptionsScreen />;
+}
+
+/** The pharmacy's dispensing queue. */
+function PrescriptionsScreen() {
 
   const { data, isLoading, error, refetch } = useDashboardData<Prescription[]>({
     url: "/api/prescriptions",
@@ -113,7 +107,6 @@ function PrescriptionsScreen() {
   });
 
   const [stage, setStage] = useState<string | null>(null);
-  const [writing, setWriting] = useState(openNew);
   const [viewing, setViewing] = useState<Prescription | null>(null);
   const [dispensing, setDispensing] = useState<Prescription | null>(null);
 
@@ -196,14 +189,9 @@ function PrescriptionsScreen() {
   return (
     <div className="space-y-5">
       <PageHeader
-        title={isDoctor ? "وصفاتي" : "الوصفات"}
-        subtitle={
-          isDoctor
-            ? "الوصفات التي كتبتها — ومتابعة صرفها"
-            : "وصفات صيدليتك — من الاستلام حتى التوصيل"
-        }
+        title="الوصفات"
+        subtitle="وصفات صيدليتك — من الاستلام حتى التوصيل"
         icon={PillIcon}
-        action={isDoctor ? { label: "وصفة جديدة", onClick: () => setWriting(true) } : undefined}
       />
 
       <PipelineStrip stages={STAGES} counts={counts} active={stage} onSelect={setStage} />
@@ -211,18 +199,12 @@ function PrescriptionsScreen() {
       <DataTable
         rows={rows}
         columns={columns}
-        isLoading={isLoading || roleLoading}
+        isLoading={isLoading}
         error={error}
         onRetry={refetch}
         searchable={(r) => `${r.id} ${patientOf(r).name} ${r.notes ?? ""}`}
         searchPlaceholder="بحث برقم الوصفة أو المريض..."
-        emptyMessage={
-          stage
-            ? "لا وصفات في هذه المرحلة"
-            : isDoctor
-              ? "لم تكتب وصفات بعد"
-              : "لا وصفات بعد"
-        }
+        emptyMessage={stage ? "لا وصفات في هذه المرحلة" : "لا وصفات بعد"}
         actions={(r) => (
           <div className="flex items-center justify-end gap-1.5">
             <button
@@ -232,10 +214,7 @@ function PrescriptionsScreen() {
             >
               الأدوية
             </button>
-            {/* Moving a prescription along the dispensing ladder is the
-                pharmacy's act. A doctor watching their own prescription gets
-                no ladder at all rather than a row of buttons that answer 403. */}
-            {isDoctor ? null : r.status === "ready" ? (
+            {r.status === "ready" ? (
               // Handing the medicine over is not just the next rung: it records
               // WHO dispensed it. The generic advance would set the status and
               // leave the pharmacist unnamed.
@@ -259,16 +238,6 @@ function PrescriptionsScreen() {
         )}
       />
 
-      {writing ? (
-        <WriteDialog
-          onClose={() => setWriting(false)}
-          onDone={() => {
-            setWriting(false);
-            refresh();
-          }}
-        />
-      ) : null}
-
       <ViewDialog prescription={viewing} onClose={() => setViewing(null)} />
 
       {dispensing ? (
@@ -282,89 +251,6 @@ function PrescriptionsScreen() {
         />
       ) : null}
     </div>
-  );
-}
-
-/* ------------------------------ وصفة جديدة -------------------------------- */
-
-function WriteDialog({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
-  const { doctorProfileId } = useRole();
-  const [patientId, setPatientId] = useState("");
-  const [meds, setMeds] = useState<Medication[]>([{ ...BLANK_MEDICATION }]);
-  const [notes, setNotes] = useState("");
-
-  const { data: patients, isLoading: patientsLoading } = useDashboardData<MyPatient[]>({
-    url: "/api/dashboard/patients",
-  });
-
-  const options = useMemo(
-    () =>
-      (patients ?? []).map((p) => ({
-        value: p.id,
-        label: p.name ?? "مريض بلا اسم",
-        hint: p.phone ?? undefined,
-      })),
-    [patients]
-  );
-
-  const { mutate: create, isPending } = useMutation(
-    async () =>
-      apiFetch("/api/prescriptions", {
-        method: "POST",
-        body: JSON.stringify({
-          // The server overrides this with the session's own doctor profile —
-          // it is sent because the schema requires the field, never trusted.
-          doctorId: doctorProfileId ?? "",
-          patientId,
-          medications: normalizeMedications(meds),
-          ...(notes.trim() ? { notes: notes.trim() } : {}),
-        }),
-      }),
-    { successMessage: "تم إصدار الوصفة", onSuccess: onDone }
-  );
-
-  const ready = patientId !== "" && medicationsComplete(meds);
-
-  return (
-    <FormDialog
-      open
-      title="وصفة جديدة"
-      description="صالحة ٣٠ يوماً من تاريخ الإصدار"
-      onClose={onClose}
-      onSubmit={() => void create()}
-      isPending={isPending}
-      submitDisabled={!ready}
-      submitLabel="إصدار الوصفة"
-    >
-      <Field
-        label="المريض"
-        htmlFor="rx-patient"
-        hint="من مرضاك — حجز أو موعد أو إحالة معك"
-      >
-        <SearchableSelect
-          id="rx-patient"
-          value={patientId}
-          options={options}
-          onChange={setPatientId}
-          placeholder={patientsLoading ? "جارِ التحميل..." : "— اختر مريضاً —"}
-          searchPlaceholder="ابحث بالاسم أو الهاتف..."
-          emptyMessage="لا مرضى مرتبطين بك بعد"
-          disabled={patientsLoading}
-        />
-      </Field>
-
-      <MedicationRows value={meds} onChange={setMeds} disabled={isPending} />
-
-      <Field label="ملاحظات" htmlFor="rx-notes" hint="اختياري — تُطبع على الوصفة">
-        <textarea
-          id="rx-notes"
-          className={`${fieldClass} h-20 py-2.5`}
-          value={notes}
-          onChange={(e) => setNotes(e.target.value)}
-          maxLength={1000}
-        />
-      </Field>
-    </FormDialog>
   );
 }
 

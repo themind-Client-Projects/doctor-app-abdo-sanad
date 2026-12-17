@@ -71,6 +71,10 @@ const PRESCRIPTION_STAGE: Record<string, IncomingStage | null> = {
   ready: "prepared",
   delivered: "sent",
   returned: "sent",
+  // Never a section's work: a draft has not been sent, a cancelled one was
+  // withdrawn by the doctor (#25).
+  draft: null,
+  cancelled: null,
 };
 
 const REFERRAL_STAGE: Record<string, IncomingStage | null> = {

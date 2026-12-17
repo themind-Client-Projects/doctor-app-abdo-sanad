@@ -92,11 +92,20 @@ export const GET = withAuth<Ctx>(
               // The pharmacy sees what was routed to it. The doctor sees the
               // patient's prescriptions whoever dispenses them.
               ...(identity.role === "PHARMACY" && !platform ? { pharmacyId: me } : {}),
+              // A pharmacy's view is «الوصفات الدوائية» (#5): medicines only.
+              // The doctor's is every document they sent — #23: «تُحفظ نسخة في
+              // جدول الوصفات وملف المريض لدى الطبيب» — lab, radiology, referral
+              // and «أخرى» included.
+              ...(identity.role === "PHARMACY" && !platform ? { kind: "PHARMACY" } : {}),
+              // Another doctor's unsent draft is nobody's record yet.
+              OR: [{ status: { not: "draft" } }, { doctorId: identity.doctorProfileId ?? "__none__" }],
             },
             orderBy: { createdAt: "desc" },
             take: 20,
             select: {
               id: true,
+              kind: true,
+              details: true,
               medications: true,
               notes: true,
               status: true,

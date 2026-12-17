@@ -12,6 +12,7 @@ import {
   FlaskConical,
   ScanLine,
   Pill,
+  FileText,
 } from "lucide-react";
 import { OpsSidebarFooter } from "@/components/operations/ops-sidebar-footer";
 
@@ -27,6 +28,7 @@ const opsMenu = [
   { label: "المختبر", icon: <FlaskConical size={18} />, href: "/operations/lab" },
   { label: "الأشعة", icon: <ScanLine size={18} />, href: "/operations/radiology" },
   { label: "الصيدليات", icon: <Pill size={18} />, href: "/operations/pharmacy" },
+  { label: "طلبات الأطباء", icon: <FileText size={18} />, href: "/operations/doctor-requests" },
 ];
 
 export default function OperationsLayout({

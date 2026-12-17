@@ -48,7 +48,8 @@ export const GET = withAuth({ roles: ROLES.STAFF }, async (req, _ctx, identity) 
     case "PHARMACY":
       rows = await withPatients(
         await prisma.prescription.findMany({
-          where: { status: { not: "delivered" }, pharmacyId: scopeId },
+          // A cancelled prescription (#25) is no longer a task.
+          where: { status: { notIn: ["delivered", "cancelled"] }, pharmacyId: scopeId },
           // The order carries the contact details as given at booking; a
           // prescription written in clinic has no order, hence `withPatients`.
           include: { order: { select: { orderNumber: true, patientName: true } } },

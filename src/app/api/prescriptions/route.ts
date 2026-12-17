@@ -1,12 +1,17 @@
 import { z } from "zod";
 import type { Prisma, UserRole } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { resolvePatientForCaller } from "@/server/services/patient-access";
 import { withPatients } from "@/server/services/patient-contacts";
 import { AuthError, isPlatformRole, partnerScope, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, keysetArgs, ok, okList, toPage } from "@/lib/api-response";
 import { nonEmpty, paginationSchema, parseBody, parseQuery } from "@/lib/validation";
-import { medicationSchema, prescriptionExpiry } from "@/server/services/referral-forms";
+import { PRESCRIPTION_KINDS } from "@/server/services/prescription-docs";
+import {
+  PrescriptionFlowError,
+  createDocument,
+  documentInputSchema,
+  progressOf,
+} from "@/server/services/prescription-flow";
 
 // A prescription concerns exactly two partners: the doctor who wrote it and the
 // pharmacy dispensing it. LAB / NURSE / RADIOLOGY were in ROLES.CLINICAL and so
@@ -20,22 +25,10 @@ const PRESCRIPTION_ROLES = [
 
 // Prescription.status is a free-text `String` column. Vocabulary from
 // prisma/schema.prisma (Prescription).
-const prescriptionStatus = z.enum(["new", "preparing", "ready", "delivered", "returned"], {
-  message: "حالة غير صالحة",
-});
-
-/**
- * `medications` is the core clinical payload — and it is now a table, not a bag.
- *
- * This was `z.array(z.record(z.string(), z.unknown()))`: ANY array of objects.
- * A prescription with no dose and no duration was accepted, stored, and handed
- * to a pharmacy that then had to telephone the doctor to learn what to dispense.
- * The client's printed form has a column for each of these, so each is required.
- */
-const medications = z
-  .array(medicationSchema, { message: "الأدوية غير صالحة" })
-  .min(1, { message: "أضف دواءً واحداً على الأقل" })
-  .max(30);
+const prescriptionStatus = z.enum(
+  ["draft", "new", "preparing", "ready", "delivered", "returned", "cancelled"],
+  { message: "حالة غير صالحة" }
+);
 
 /** `?status=` with no value means "no filter", as it did before. */
 const emptyToUndefined = (value: unknown) => (value === "" ? undefined : value);
@@ -47,36 +40,38 @@ const listQuerySchema = paginationSchema.extend({
   doctorId: z.preprocess(emptyToUndefined, nonEmpty.optional()),
   pharmacyId: z.preprocess(emptyToUndefined, nonEmpty.optional()),
   status: z.preprocess(emptyToUndefined, prescriptionStatus.optional()),
+  kind: z.preprocess(emptyToUndefined, z.enum(PRESCRIPTION_KINDS).optional()),
+  /** `awaiting=routing` — the call centre's queue (#23, #24). Platform only. */
+  awaiting: z.preprocess(emptyToUndefined, z.literal("routing").optional()),
   cursor: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(100).optional(),
 });
 
-// `.strict()` so an unexpected key is a 400 rather than being silently written —
-// the body used to be spread straight into prisma.prescription.create.
-const createPrescriptionSchema = z
-  .object({
-    doctorId: z.string({ message: "الطبيب مطلوب" }).trim().min(1, { message: "الطبيب مطلوب" }),
-    patientId: z.string({ message: "المريض مطلوب" }).trim().min(1, { message: "المريض مطلوب" }),
-    pharmacyId: nonEmpty.optional(),
-    orderId: nonEmpty.optional(),
-    medications,
-    status: prescriptionStatus.default("new"),
-    notes: z.string().optional(),
-  })
-  .strict();
+/**
+ * The five-kind document (owner's answers #20–#24) — see `documentInputSchema`.
+ * Kept under its old name: `scripts/generate-openapi.ts` publishes it, and
+ * every body the old contract accepted is still accepted.
+ */
+const createPrescriptionSchema = documentInputSchema;
 
 // GET /api/prescriptions — List prescriptions.
 // Previously took no filters at all, so a pharmacy had to page through every
 // prescription in the system to find its own.
 export const GET = withAuth({ roles: PRESCRIPTION_ROLES }, async (req, _ctx, identity) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
-  const { page, pageSize, patientId, doctorId, pharmacyId, status, cursor, limit } = parseQuery(
+  const { page, pageSize, patientId, doctorId, pharmacyId, status, kind, awaiting, cursor, limit } = parseQuery(
     req.nextUrl.searchParams,
     listQuerySchema
   );
 
-  const where: Prisma.PrescriptionWhereInput = {};
+  const where: Prisma.PrescriptionWhereInput = { deletedAt: null };
   if (patientId) where.patientId = patientId;
+  if (kind) where.kind = kind;
+  if (awaiting === "routing") {
+    // «توجيه عام عبر التطبيق», or a patient asking for delivery: sent, held by
+    // nobody, and not yet dealt with.
+    Object.assign(where, { routeVia: "CALL_CENTRE", status: "new", routedAt: null });
+  }
   if (doctorId) where.doctorId = doctorId;
   if (pharmacyId) where.pharmacyId = pharmacyId;
   if (status) where.status = status;
@@ -85,9 +80,17 @@ export const GET = withAuth({ roles: PRESCRIPTION_ROLES }, async (req, _ctx, ide
   // those may only narrow within the caller's own slice, never widen past it.
   // A platform role gets `{}` and still sees everything.
   if (identity.role === "PHARMACY") {
-    Object.assign(where, partnerScope(identity, "pharmacyId"));
+    // `pharmacyId` is only ever written on a SENT pharmacy prescription, so
+    // this already excludes drafts and other kinds — stated anyway, because
+    // the pharmacy's queue must not depend on how another screen writes.
+    Object.assign(where, partnerScope(identity, "pharmacyId"), { kind: "PHARMACY" });
+    where.status = status && status !== "draft" ? status : { not: "draft" };
   } else if (identity.role === "DOCTOR") {
     Object.assign(where, { doctorId: identity.doctorProfileId ?? "" });
+  } else if (isPlatformRole(identity.role)) {
+    // A doctor's unsent draft is not the platform's work queue — only asked
+    // for by name.
+    if (!status) where.status = { not: "draft" };
   } else if (!isPlatformRole(identity.role)) {
     // Unreachable while PRESCRIPTION_ROLES holds, but keeps the default at
     // "match nothing" if a role is ever added to the list without a scope.
@@ -103,6 +106,7 @@ export const GET = withAuth({ roles: PRESCRIPTION_ROLES }, async (req, _ctx, ide
     order: {
       select: { id: true, orderNumber: true, patientName: true, patientPhone: true },
     },
+    doctor: { select: { user: { select: { name: true } } } },
   } as const;
 
   // Keyset paging — preferred. Offset paging over `createdAt desc` duplicates
@@ -119,7 +123,7 @@ export const GET = withAuth({ roles: PRESCRIPTION_ROLES }, async (req, _ctx, ide
     });
 
     const { items, page: pageMeta } = toPage(rows, take);
-    return okList(await withPatients(items), pageMeta, { requestId });
+    return okList(await decorate(items), pageMeta, { requestId });
   }
 
   // Legacy offset mode — response shape unchanged for existing callers.
@@ -135,82 +139,75 @@ export const GET = withAuth({ roles: PRESCRIPTION_ROLES }, async (req, _ctx, ide
   ]);
 
   return okList(
-    await withPatients(data),
+    await decorate(data),
     { nextCursor: null, hasMore: page * pageSize < total, limit: pageSize },
     { requestId, legacy: { total, page, pageSize } }
   );
 });
 
-// POST /api/prescriptions — Create a prescription.
+/**
+ * Patient, recipient and progress for each row — what the doctor's table shows
+ * in «الاسم · الجهة المُرسَل إليها · الحالة» (#17).
+ */
+async function decorate<
+  T extends {
+    id: string;
+    patientId: string;
+    status: string;
+    pharmacyId: string | null;
+    recipientId: string | null;
+    plannedRecipientId: string | null;
+  },
+>(rows: T[]) {
+  const partnerIds = [
+    ...new Set(rows.flatMap((r) => [r.pharmacyId, r.recipientId, r.plannedRecipientId]).filter(Boolean)),
+  ] as string[];
+  const [withPeople, progress, partners] = await Promise.all([
+    withPatients(rows),
+    progressOf(rows),
+    prisma.partner.findMany({ where: { id: { in: partnerIds } }, select: { id: true, name: true } }),
+  ]);
+  const names = new Map(partners.map((p) => [p.id, p.name]));
+  return withPeople.map((r) => {
+    const holder = r.pharmacyId ?? r.recipientId ?? r.plannedRecipientId;
+    return {
+      ...r,
+      recipient: holder ? { id: holder, name: names.get(holder) ?? null } : null,
+      progress: progress.get(r.id) ?? null,
+    };
+  });
+}
+
+// POST /api/prescriptions — write a document: saved as a draft, or sent.
+//
+// A PHARMACY must not write prescriptions. It was in this route's role list
+// with the body's `doctorId` trusted, so a pharmacy could mint a prescription
+// under any doctor's name, routed to itself — and then "dispense" it.
+// Prescribing is the doctor's act; `prescription-flow.ts` takes the doctor
+// from the session and refuses a patient the doctor is not treating.
 export const POST = withAuth({ roles: PRESCRIPTION_ROLES }, async (req, _ctx, identity) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
   const input = await parseBody(req, createPrescriptionSchema);
 
-  // A PHARMACY must not write prescriptions.
-  //
-  // It was in this route's role list with the body's `doctorId` trusted, so a
-  // pharmacy could mint a prescription under any doctor's name, for any
-  // patient, routed to itself — and then "dispense" it. Prescribing is the
-  // doctor's act; the pharmacy's half of this record is the dispensing fields
-  // on PATCH.
   if (identity.role === "PHARMACY") {
     throw new AuthError(403, "الوصفة يكتبها الطبيب — الصيدلية تسجّل الصرف فقط");
   }
 
-  // A doctor prescribes as themselves — the body's `doctorId` is not trusted,
-  // otherwise a prescription could be written under another doctor's name.
-  //
-  // `doctorProfileId`, NOT `partnerId`: `Prescription.doctorId` is a foreign
-  // key to `DoctorProfile.id`, and a Partner id there failed the constraint on
-  // every insert. A doctor could not write a single prescription — the request
-  // came back 409 "مرجع غير صالح" every time.
-  let doctorId = input.doctorId;
-  if (identity.role === "DOCTOR") {
-    if (!identity.doctorProfileId) {
-      throw new AuthError(403, "لا يوجد ملف طبيب مرتبط بحسابك");
+  try {
+    return ok(await createDocument(identity, input), { status: 201, requestId });
+  } catch (error) {
+    if (error instanceof PrescriptionFlowError) {
+      const code = {
+        400: ErrorCode.VALIDATION_FAILED,
+        403: ErrorCode.FORBIDDEN,
+        404: ErrorCode.NOT_FOUND,
+        409: ErrorCode.INVALID_STATE_TRANSITION,
+        422: ErrorCode.BUSINESS_RULE_VIOLATION,
+      }[error.status];
+      return fail(code, error.status, error.message, { requestId });
     }
-    doctorId = identity.doctorProfileId;
-
-    // Prescribing for someone you are not treating would make this an oracle
-    // over the patient table, and a prescription nobody asked for.
-    const patient = await resolvePatientForCaller(identity, input.patientId);
-    if (!patient) {
-      return fail(
-        ErrorCode.BUSINESS_RULE_VIOLATION,
-        422,
-        "لا يمكن وصف دواء لمريض ليس لديك معه حجز أو موعد أو إحالة",
-        { requestId }
-      );
-    }
-  } else {
-    // Operations writing one on a doctor's behalf: the id must name a real
-    // doctor, or the insert fails the same foreign key with a 409 the caller
-    // cannot act on.
-    const exists = await prisma.doctorProfile.findUnique({
-      where: { id: doctorId },
-      select: { id: true },
-    });
-    if (!exists) {
-      return fail(ErrorCode.INVALID_REFERENCE, 422, "الطبيب غير موجود", { requestId });
-    }
+    throw error;
   }
-
-  const data = await prisma.prescription.create({
-    data: {
-      doctorId,
-      patientId: input.patientId,
-      pharmacyId: input.pharmacyId ?? null,
-      orderId: input.orderId ?? null,
-      medications: input.medications as Prisma.InputJsonValue,
-      status: input.status,
-      notes: input.notes ?? null,
-      // "صالحة لمدة 30 يوماً من تاريخ الإصدار" — printed on the form, and
-      // enforced when a pharmacy tries to mark it dispensed.
-      expiresAt: prescriptionExpiry(),
-    },
-  });
-
-  return ok(data, { status: 201, requestId });
 });
 
 /**

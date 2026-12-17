@@ -67,6 +67,13 @@ export function prescriptionScopeFor(
   if (identity.role === "DOCTOR" && identity.doctorProfileId) {
     return { doctorId: identity.doctorProfileId, deletedAt: null };
   }
+  // A lab or radiology request from the doctor's five-kind form (#20) is held
+  // through `recipientId`. That makes its patient one the section is treating,
+  // exactly as an assigned order does. Only once sent — `recipientId` is never
+  // written on a draft.
+  if ((identity.role === "LAB" || identity.role === "RADIOLOGY") && identity.partnerId) {
+    return { recipientId: identity.partnerId, kind: identity.role, deletedAt: null };
+  }
   return null;
 }
 

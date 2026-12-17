@@ -26,6 +26,7 @@ export function FormDialog({
   isPending,
   submitDisabled,
   readOnly = false,
+  extraActions,
   children,
 }: {
   open: boolean;
@@ -53,6 +54,12 @@ export function FormDialog({
    * where React bubbles the inner submit up to the outer handler.
    */
   readOnly?: boolean;
+  /**
+   * More buttons for the footer, beside submit — «حفظ كمسودة · طباعة · إرسال»
+   * (owner's answer #18) is three actions on one form. Each must be
+   * `type="button"`, or it would submit the form.
+   */
+  extraActions?: React.ReactNode;
   children?: React.ReactNode;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
@@ -174,6 +181,7 @@ export function FormDialog({
             >
               {isPending ? <Loader2 size={16} className="animate-spin" /> : submitLabel}
             </button>
+            {extraActions}
             <button
               type="button"
               onClick={onClose}

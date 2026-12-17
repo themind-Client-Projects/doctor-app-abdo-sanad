@@ -10,6 +10,7 @@ import {
   type IncomingRejectReason,
 } from "@/lib/labels";
 import { patientHomeAddresses } from "@/server/services/patient-contacts";
+import { PRESCRIPTION_KIND_TITLES, readBody, summaryOf, type PrescriptionKind } from "@/server/services/prescription-docs";
 import {
   ACTION_FOR_STAGE,
   OPEN_STAGES,
@@ -180,15 +181,27 @@ const PRESCRIPTION_SELECT = {
   id: true,
   patientId: true,
   pharmacyId: true,
+  recipientId: true,
+  kind: true,
   orderId: true,
   status: true,
   medications: true,
+  details: true,
   createdAt: true,
   updatedAt: true,
   doctor: { select: { user: { select: { name: true } } } },
 } satisfies Prisma.PrescriptionSelect;
 
 type PrescriptionRecord = Prisma.PrescriptionGetPayload<{ select: typeof PRESCRIPTION_SELECT }>;
+
+/**
+ * The section holding a prescription. A PHARMACY one is held through
+ * `pharmacyId`, which every pharmacy count and queue is keyed on; a LAB or
+ * RADIOLOGY request from the five-kind form (#20) through `recipientId`.
+ */
+function holderOf(p: { kind: string; pharmacyId: string | null; recipientId: string | null }): string | null {
+  return p.kind === "PHARMACY" ? p.pharmacyId : p.recipientId;
+}
 
 const REFERRAL_SELECT = {
   id: true,
@@ -304,13 +317,14 @@ async function prescriptionCandidates(pairs: Pair<PrescriptionRecord>[]): Promis
 
   return pairs.map(({ record: p, partnerId }) => {
     const person = byId.get(p.patientId);
-    const drugs = Array.isArray(p.medications) ? p.medications.length : 0;
+    const body = readBody(p.kind, p.medications, p.details);
+    const heading = PRESCRIPTION_KIND_TITLES[p.kind as PrescriptionKind] ?? "وصفة طبية";
     return {
         sourceType: "prescription" as const,
         sourceId: p.id,
         partnerId,
         reference: p.id.slice(-8),
-        title: drugs > 0 ? `وصفة — ${drugs} ${drugs === 1 ? "صنف" : "أصناف"}` : "وصفة طبية",
+        title: `${heading} — ${summaryOf(body)}`,
         patient: { id: p.patientId, name: person?.name ?? null, phone: person?.phone ?? null },
         address: homes.get(p.patientId) ?? null,
         sender: { kind: "referrer" as const, label: "الطبيب المُحيل", name: p.doctor.user.name },
@@ -446,8 +460,12 @@ function orderWhere(scope: Scope): Prisma.OrderWhereInput {
 }
 
 function prescriptionWhere(scope: Scope): Prisma.PrescriptionWhereInput | null {
-  if (scope.kind === "admin") return { pharmacyId: { not: null } };
-  return scope.role === "PHARMACY" ? { pharmacyId: scope.partnerId } : null;
+  if (scope.kind === "admin") {
+    return { OR: [{ kind: "PHARMACY", pharmacyId: { not: null } }, { kind: { not: "PHARMACY" }, recipientId: { not: null } }] };
+  }
+  return scope.role === "PHARMACY"
+    ? { kind: "PHARMACY", pharmacyId: scope.partnerId }
+    : { kind: scope.role, recipientId: scope.partnerId };
 }
 
 function referralWhere(scope: Scope): Prisma.ComplexReferralWhereInput {
@@ -500,9 +518,12 @@ async function listCurrent(scope: Scope, now: Date): Promise<IncomingRow[]> {
   const heldOrders = new Set(orderRows.map((c) => keyOf(c.partnerId, "order", c.sourceId)));
   const rxRows = await prescriptionCandidates(
     prescriptions.flatMap((p) =>
-      p.pharmacyId && !(p.orderId && heldOrders.has(keyOf(p.pharmacyId, "order", p.orderId)))
-        ? [{ record: p, partnerId: p.pharmacyId }]
-        : []
+      {
+        const holder = holderOf(p);
+        return holder && !(p.orderId && heldOrders.has(keyOf(holder, "order", p.orderId)))
+          ? [{ record: p, partnerId: holder }]
+          : [];
+      }
     )
   );
   const refRows = await referralCandidates(referrals.map((r) => ({ record: r, partnerId: r.toPartnerId })));
@@ -603,7 +624,10 @@ async function listArchive(scope: Scope, now: Date): Promise<IncomingRow[]> {
   const finishedElsewhere = [
     ...(await orderCandidates(orderPairs(doneOrders, scope))),
     ...(await prescriptionCandidates(
-      doneRx.flatMap((p) => (p.pharmacyId ? [{ record: p, partnerId: p.pharmacyId }] : []))
+      doneRx.flatMap((p) => {
+        const holder = holderOf(p);
+        return holder ? [{ record: p, partnerId: holder }] : [];
+      })
     )),
     ...(await referralCandidates(doneRefs.map((r) => ({ record: r, partnerId: r.toPartnerId })))),
   ].filter((c) => !sentHere.has(keyOf(c.partnerId, c.sourceType, c.sourceId)));
@@ -702,7 +726,7 @@ async function loadSource(
         type,
         record: { ...p, doctorUserId: p.doctor.userId },
         status: p.status,
-        pointsHere: p.pharmacyId === partnerId,
+        pointsHere: holderOf(p) === partnerId,
       };
     }
     case "referral": {
@@ -893,7 +917,10 @@ async function syncForward(
       where: { id: source.record.id, status: source.status },
       data: {
         status: PRESCRIPTION_STATUS_AT[target],
-        ...(target === "sent" ? { dispensedAt: now, dispensedById: identity.userId } : {}),
+        // Dispensing is a pharmacy's act; a lab sending its result is not.
+        ...(target === "sent" && source.record.kind === "PHARMACY"
+          ? { dispensedAt: now, dispensedById: identity.userId }
+          : {}),
       },
     });
     if (n.count === 0) raced();
@@ -1019,18 +1046,23 @@ async function reject(ctx: {
         return;
       }
       case "prescription": {
-        // Back to the doctor — and, by answer #24, a prescription with no
-        // pharmacy on it is one the patient picks a pharmacy for.
+        // Back to the doctor. A prescription with no pharmacy on it is, by
+        // answer #24, one the patient picks a pharmacy for — so it is handed to
+        // the patient too. A lab or radiology request has no such fallback: it
+        // waits for the doctor, who can cancel it and send it elsewhere.
+        const isPharmacy = source.record.kind === "PHARMACY";
         const n = await tx.prescription.updateMany({
-          where: { id: source.record.id, pharmacyId: partnerId, status: "new" },
-          data: { pharmacyId: null },
+          where: isPharmacy
+            ? { id: source.record.id, pharmacyId: partnerId, status: "new" }
+            : { id: source.record.id, recipientId: partnerId, status: "new" },
+          data: isPharmacy ? { pharmacyId: null, routeVia: "PATIENT" } : { recipientId: null },
         });
         if (n.count === 0) raced();
         const me = await tx.partner.findUnique({ where: { id: partnerId }, select: { name: true } });
         await tx.notification.create({
           data: {
             userId: source.record.doctorUserId,
-            title: "رُفضت وصفة",
+            title: isPharmacy ? "رُفضت وصفة" : `رُفض ${PRESCRIPTION_KIND_TITLES[source.record.kind as PrescriptionKind] ?? "طلب"}`,
             body: `${me?.name ?? "الصيدلية"} — ${reasonText}`,
             type: "prescription_update",
           },
