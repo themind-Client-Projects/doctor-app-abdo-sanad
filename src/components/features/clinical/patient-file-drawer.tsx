@@ -1,0 +1,331 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { ClipboardList, FlaskConical, Scan, Send } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import { useDashboardData } from "@/hooks/use-dashboard-data";
+import { FormDialog } from "@/components/data/form-dialog";
+import { Pill, type PillTone } from "@/components/data/crud-kit";
+import {
+  LAB_SAMPLE_STATUS_LABELS,
+  PARTNER_TYPE_LABELS,
+  PRESCRIPTION_STATUS_LABELS,
+  RADIOLOGY_STATUS_LABELS,
+  REFERRAL_STATUS_LABELS,
+  labelOf,
+} from "@/lib/labels";
+import { formatDate, formatNumber } from "@/lib/format";
+
+// ─────────────────────────────────────────────────────────────
+// ملف المريض — the records attached to a person, each section seeing its own.
+//
+// Distinct from «الملف الطبي المختصر», which is the summary a treating
+// clinician AUTHORS (history, allergies, medications). This is the derived
+// half: the prescriptions, lab work, imaging and referrals that already exist
+// as rows.
+//
+// The server decides what comes back — a pharmacy is sent `labs: null`, not an
+// empty array — so this file renders what it is given and never has to hold a
+// second copy of the rule. A section that is null is not rendered at all; a
+// section that is an empty array says so. The difference matters: "you may not
+// see this" and "there is nothing here" are not the same sentence.
+// ─────────────────────────────────────────────────────────────
+
+type Medication = { name?: string; dose?: string; form?: string };
+
+type PatientFile = {
+  patientId: string;
+  sections: string[];
+  prescriptions:
+    | {
+        id: string;
+        medications: unknown;
+        notes: string | null;
+        status: string;
+        createdAt: string;
+        dispensedAt: string | null;
+        pharmacistName: string | null;
+      }[]
+    | null;
+  labs:
+    | { id: string; sampleType: string; status: string; results: unknown; createdAt: string }[]
+    | null;
+  radiology:
+    | {
+        id: string;
+        requestType: string;
+        status: string;
+        report: string | null;
+        images: unknown;
+        appointmentDate: string | null;
+        createdAt: string;
+      }[]
+    | null;
+  referrals:
+    | {
+        id: string;
+        number: string;
+        title: string;
+        status: string;
+        resultSummary: string | null;
+        createdAt: string;
+        fromPartner: { name: string; type: string } | null;
+        toPartner: { name: string; type: string } | null;
+      }[]
+    | null;
+  can: Record<string, boolean>;
+};
+
+const TONE: Record<string, PillTone> = {
+  new: "info",
+  received: "info",
+  scheduled: "info",
+  imaged: "info",
+  sent: "info",
+  preparing: "warning",
+  testing: "warning",
+  report_ready: "warning",
+  in_progress: "warning",
+  in_lab: "info",
+  ready: "positive",
+  delivered: "positive",
+  completed: "positive",
+  images_attached: "positive",
+  sent_to_doctor: "positive",
+  sent_to_patient: "positive",
+  returned: "danger",
+  cancelled: "danger",
+};
+
+function medicationNames(value: unknown): string {
+  if (!Array.isArray(value)) return "—";
+  const names = (value as Medication[])
+    .map((m) => [m?.name, m?.dose].filter(Boolean).join(" "))
+    .filter((n) => n.trim() !== "");
+  return names.length > 0 ? names.join(" · ") : "—";
+}
+
+/** How many measurements a result carries, without pretending to read them. */
+function resultCount(value: unknown): number | null {
+  if (Array.isArray(value)) return value.length;
+  if (value && typeof value === "object") return Object.keys(value).length;
+  return null;
+}
+
+function imageCount(value: unknown): number {
+  return Array.isArray(value) ? value.length : 0;
+}
+
+export function PatientFileDrawer({
+  patientId,
+  patientName,
+  onClose,
+}: {
+  patientId: string | null;
+  patientName: string;
+  onClose: () => void;
+}) {
+  const open = patientId !== null;
+  const { data, isLoading, error } = useDashboardData<PatientFile>({
+    url: patientId ? `/api/patients/${patientId}/file` : "",
+    enabled: open,
+  });
+
+  const groups = useMemo(() => {
+    if (!data) return [];
+    const out: { key: string; label: string; icon: LucideIcon; rows: React.ReactNode[] }[] = [];
+
+    if (data.prescriptions) {
+      out.push({
+        key: "prescriptions",
+        label: "الوصفات",
+        icon: ClipboardList,
+        rows: data.prescriptions.map((p) => (
+          <Row
+            key={p.id}
+            title={medicationNames(p.medications)}
+            status={labelOf(PRESCRIPTION_STATUS_LABELS, p.status)}
+            tone={TONE[p.status]}
+            date={p.createdAt}
+            note={
+              p.dispensedAt
+                ? `صُرفت ${formatDate(p.dispensedAt)}${p.pharmacistName ? ` — ${p.pharmacistName}` : ""}`
+                : (p.notes ?? null)
+            }
+          />
+        )),
+      });
+    }
+
+    if (data.labs) {
+      out.push({
+        key: "labs",
+        label: "التحاليل",
+        icon: FlaskConical,
+        rows: data.labs.map((l) => {
+          const n = resultCount(l.results);
+          return (
+            <Row
+              key={l.id}
+              title={l.sampleType}
+              status={labelOf(LAB_SAMPLE_STATUS_LABELS, l.status)}
+              tone={TONE[l.status]}
+              date={l.createdAt}
+              note={n !== null ? `${formatNumber(n)} نتيجة مسجّلة` : "لا نتيجة بعد"}
+            />
+          );
+        }),
+      });
+    }
+
+    if (data.radiology) {
+      out.push({
+        key: "radiology",
+        label: "الأشعة والتقارير",
+        icon: Scan,
+        rows: data.radiology.map((r) => (
+          <Row
+            key={r.id}
+            title={r.requestType}
+            status={labelOf(RADIOLOGY_STATUS_LABELS, r.status)}
+            tone={TONE[r.status]}
+            date={r.createdAt}
+            note={
+              r.report ??
+              (imageCount(r.images) > 0
+                ? `${formatNumber(imageCount(r.images))} صورة مرفقة`
+                : "لا تقرير بعد")
+            }
+          />
+        )),
+      });
+    }
+
+    if (data.referrals) {
+      out.push({
+        key: "referrals",
+        label: "الإحالات",
+        icon: Send,
+        rows: data.referrals.map((r) => (
+          <Row
+            key={r.id}
+            title={r.title}
+            status={labelOf(REFERRAL_STATUS_LABELS, r.status)}
+            tone={TONE[r.status]}
+            date={r.createdAt}
+            note={[
+              r.number,
+              r.fromPartner
+                ? `من ${r.fromPartner.name} (${labelOf(PARTNER_TYPE_LABELS, r.fromPartner.type)})`
+                : null,
+              r.toPartner ? `إلى ${r.toPartner.name}` : null,
+              r.resultSummary,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          />
+        )),
+      });
+    }
+
+    return out;
+  }, [data]);
+
+  const [tab, setTab] = useState<string | null>(null);
+  const active = groups.find((g) => g.key === tab) ?? groups[0] ?? null;
+
+  return (
+    <FormDialog
+      open={open}
+      title={`ملف المريض — ${patientName}`}
+      description="السجلات المرتبطة بهذا المريض، كل قسم يرى ما يخصه"
+      readOnly
+      onClose={onClose}
+      onSubmit={onClose}
+    >
+      {isLoading ? (
+        <p className="py-8 text-center text-sm text-muted-foreground">جارٍ التحميل…</p>
+      ) : error ? (
+        // Never an empty state on an error: "لا سجلات" would be a claim about
+        // this patient that the failed request cannot support.
+        <p className="py-8 text-center text-sm text-destructive">
+          تعذّر فتح الملف — حدّث الصفحة وحاول مرة أخرى
+        </p>
+      ) : !data || groups.length === 0 ? (
+        <p className="py-8 text-center text-sm text-muted-foreground">
+          لا توجد سجلات في هذا الملف بعد
+        </p>
+      ) : (
+        <div className="space-y-4">
+          <div role="tablist" className="flex flex-wrap gap-1 rounded-xl border border-border bg-card p-1">
+            {groups.map((g) => {
+              const Icon = g.icon;
+              const on = active?.key === g.key;
+              return (
+                <button
+                  key={g.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={on}
+                  onClick={() => setTab(g.key)}
+                  className={`inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${
+                    on
+                      ? "bg-[hsl(var(--primary))] text-primary-foreground"
+                      : "text-muted-foreground hover:bg-muted"
+                  }`}
+                >
+                  <Icon size={13} aria-hidden />
+                  {g.label}
+                  <span className="tabular-nums opacity-70">({formatNumber(g.rows.length)})</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {active && active.rows.length > 0 ? (
+            <ul className="space-y-2">{active.rows}</ul>
+          ) : (
+            <p className="py-6 text-center text-sm text-muted-foreground">
+              لا توجد سجلات في «{active?.label}» لهذا المريض
+            </p>
+          )}
+        </div>
+      )}
+    </FormDialog>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+
+function Row({
+  title,
+  status,
+  tone,
+  date,
+  note,
+}: {
+  title: string;
+  status: string;
+  tone?: PillTone;
+  date: string;
+  note?: string | null;
+}) {
+  return (
+    <li className="rounded-xl border border-border bg-card p-3">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-medium text-foreground">{title}</p>
+          {note ? (
+            <p className="mt-0.5 whitespace-pre-line text-xs text-muted-foreground">{note}</p>
+          ) : null}
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <Pill tone={tone ?? "neutral"}>{status}</Pill>
+          <span className="whitespace-nowrap text-xs text-muted-foreground">
+            {formatDate(date)}
+          </span>
+        </div>
+      </div>
+    </li>
+  );
+}

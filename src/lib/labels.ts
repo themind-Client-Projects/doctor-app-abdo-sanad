@@ -209,6 +209,51 @@ export const WALLET_REASON_LABELS = {
   REWARD: "مكافأة",
 } as const;
 
+/**
+ * The four record vocabularies «ملف المريض» renders.
+ *
+ * Each of these words is already spelled out in the screen that owns the
+ * record — `dashboard/prescriptions`, `samples`, `imaging`, `referrals` — as
+ * part of a `STAGES` array that also carries a tone and the pipeline order.
+ * Those arrays stay where they are; these are the plain label halves, so a
+ * reader of the patient file sees the same word for a status as the section
+ * that set it. A file calling a sample «قيد الفحص» while the lab's own screen
+ * calls it something else is how two screens start describing one row
+ * differently.
+ */
+export const PRESCRIPTION_STATUS_LABELS = {
+  new: "الوصفة استلمت",
+  preparing: "قيد التجهيز",
+  ready: "جاهزة للتوصيل",
+  delivered: "تم التوصيل",
+  returned: "المرتجعات",
+} as const;
+
+export const LAB_SAMPLE_STATUS_LABELS = {
+  received: "استلمت",
+  in_lab: "وصلت المختبر",
+  testing: "قيد الفحص",
+  ready: "النتيجة جاهزة",
+  sent_to_doctor: "أُرسلت للطبيب",
+  sent_to_patient: "أُرسلت للمريض",
+} as const;
+
+export const RADIOLOGY_STATUS_LABELS = {
+  scheduled: "الموعد",
+  imaged: "تم التصوير",
+  report_ready: "التقرير الطبي",
+  images_attached: "الصور المرفقة",
+  sent_to_doctor: "أُرسلت للطبيب",
+} as const;
+
+export const REFERRAL_STATUS_LABELS = {
+  sent: "مُرسلة",
+  received: "تم الاستلام",
+  in_progress: "قيد التنفيذ",
+  completed: "مكتملة",
+  cancelled: "ملغاة",
+} as const;
+
 /** `SettlementParty` — who takes a cut of an order. */
 export const SETTLEMENT_PARTY_LABELS = {
   PARTNER: "الشريك",

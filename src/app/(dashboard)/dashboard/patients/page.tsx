@@ -2,9 +2,10 @@
 
 import { Suspense, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { HeartPulse, Users } from "lucide-react";
+import { FolderOpen, HeartPulse, Users } from "lucide-react";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
 import { MedicalRecordDrawer } from "@/components/features/clinical/medical-record-drawer";
+import { PatientFileDrawer } from "@/components/features/clinical/patient-file-drawer";
 import { useRole } from "@/hooks/use-role";
 import { DataTable, type Column } from "@/components/data/data-table";
 import { PageHeader } from "@/components/data/crud-kit";
@@ -79,6 +80,10 @@ function PatientsTable() {
   // a dispensing pharmacy must not be able to rewrite a patient's allergies.
   const canEditRecord = role === "DOCTOR" || role === "NURSE" || role === "SUPER_ADMIN";
   const [recordFor, setRecordFor] = useState<Patient | null>(null);
+  // «ملف المريض» — the seventh column the owner asked for. Open to every
+  // clinical role: the endpoint decides which sections each one is sent, so a
+  // pharmacy opening it sees prescriptions and no lab results.
+  const [fileFor, setFileFor] = useState<Patient | null>(null);
 
   const columns: Column<Patient>[] = useMemo(
     () => [
@@ -158,6 +163,20 @@ function PatientsTable() {
             sortValue: (r: Patient) =>
               r.lastOrderAt ? new Date(r.lastOrderAt).getTime() : 0,
           },
+      {
+        key: "file",
+        header: "ملف المريض",
+        render: (r) => (
+          <button
+            type="button"
+            onClick={() => setFileFor(r)}
+            className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg bg-muted px-2.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-muted/70"
+          >
+            <FolderOpen size={12} aria-hidden />
+            فتح
+          </button>
+        ),
+      },
     ],
     [hasAppointments]
   );
@@ -216,6 +235,12 @@ function PatientsTable() {
         patientId={recordFor?.id ?? null}
         patientName={recordFor?.name ?? "المريض"}
         onClose={() => setRecordFor(null)}
+      />
+
+      <PatientFileDrawer
+        patientId={fileFor?.id ?? null}
+        patientName={fileFor?.name ?? "المريض"}
+        onClose={() => setFileFor(null)}
       />
     </div>
   );
