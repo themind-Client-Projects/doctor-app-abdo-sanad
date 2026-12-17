@@ -72,7 +72,19 @@ export const GET = withAuth({ roles: ROLES.CLINICAL }, async (req, _ctx, identit
       : Promise.resolve([]),
     prisma.order.findMany({
       where: { deletedAt: null, ...orderScopeFor(identity) },
-      select: { patientId: true, patientName: true, patientPhone: true, createdAt: true, status: true },
+      select: {
+        patientId: true,
+        patientName: true,
+        patientPhone: true,
+        createdAt: true,
+        status: true,
+        // العنوان — the owner's answer #3: every section sees it, because a
+        // lab calling about a result or a pharmacy delivering medicine needs
+        // to know where the person is.
+        governorate: { select: { name: true } },
+        area: true,
+        address: true,
+      },
     }),
     ctx
       ? prisma.complexReferral.findMany({
@@ -93,7 +105,7 @@ export const GET = withAuth({ roles: ROLES.CLINICAL }, async (req, _ctx, identit
           where: prescriptionScope,
           // No denormalised contact details on this model — names are filled in
           // from the account below, the same way appointments are.
-          select: { patientId: true, dispensedAt: true, status: true },
+          select: { patientId: true, dispensedAt: true, status: true, createdAt: true },
         })
       : Promise.resolve([]),
   ]);
@@ -102,7 +114,17 @@ export const GET = withAuth({ roles: ROLES.CLINICAL }, async (req, _ctx, identit
     id: string;
     name: string | null;
     phone: string | null;
+    address: string | null;
     lastVisit: Date | null;
+    /**
+     * The most recent REQUEST, whatever became of it.
+     *
+     * Not `lastVisit`, which only counts work that completed. A lab or a
+     * pharmacy holds no appointments, so «الموعد القادم» is empty for them on
+     * every row; the owner asked (answer #4) that those sections show the date
+     * of the last request instead, which is a figure they actually have.
+     */
+    lastOrderAt: Date | null;
     nextAppointment: Date | null;
     totalVisits: number;
   };
@@ -111,7 +133,16 @@ export const GET = withAuth({ roles: ROLES.CLINICAL }, async (req, _ctx, identit
   const touch = (id: string): Row => {
     let row = byPatient.get(id);
     if (!row) {
-      row = { id, name: null, phone: null, lastVisit: null, nextAppointment: null, totalVisits: 0 };
+      row = {
+        id,
+        name: null,
+        phone: null,
+        address: null,
+        lastVisit: null,
+        lastOrderAt: null,
+        nextAppointment: null,
+        totalVisits: 0,
+      };
       byPatient.set(id, row);
     }
     return row;
@@ -123,10 +154,16 @@ export const GET = withAuth({ roles: ROLES.CLINICAL }, async (req, _ctx, identit
     // reliable contact details we hold for this person.
     row.name ??= o.patientName;
     row.phone ??= o.patientPhone;
+    // Built from the most specific parts the order carries. Joined rather than
+    // picking one, because «المنصور» alone is not an address a driver or a
+    // pharmacy can act on.
+    row.address ??=
+      [o.governorate?.name, o.area, o.address].filter(Boolean).join(" · ") || null;
     row.totalVisits += 1;
     if (o.status === "COMPLETED" && (!row.lastVisit || o.createdAt > row.lastVisit)) {
       row.lastVisit = o.createdAt;
     }
+    if (!row.lastOrderAt || o.createdAt > row.lastOrderAt) row.lastOrderAt = o.createdAt;
   }
 
   for (const r of referrals) {
@@ -139,6 +176,7 @@ export const GET = withAuth({ roles: ROLES.CLINICAL }, async (req, _ctx, identit
     if (r.status === "completed" && (!row.lastVisit || r.createdAt > row.lastVisit)) {
       row.lastVisit = r.createdAt;
     }
+    if (!row.lastOrderAt || r.createdAt > row.lastOrderAt) row.lastOrderAt = r.createdAt;
   }
 
   for (const p of prescriptions) {
@@ -151,6 +189,9 @@ export const GET = withAuth({ roles: ROLES.CLINICAL }, async (req, _ctx, identit
     if (p.dispensedAt && (!row.lastVisit || p.dispensedAt > row.lastVisit)) {
       row.lastVisit = p.dispensedAt;
     }
+    // The date it was WRITTEN — a prescription waiting to be collected is
+    // exactly the kind of outstanding request this column exists to surface.
+    if (!row.lastOrderAt || p.createdAt > row.lastOrderAt) row.lastOrderAt = p.createdAt;
   }
 
   for (const a of appointments) {
@@ -175,13 +216,41 @@ export const GET = withAuth({ roles: ROLES.CLINICAL }, async (req, _ctx, identit
   if (missing.length > 0) {
     const users = await prisma.user.findMany({
       where: { id: { in: missing } },
-      select: { id: true, name: true, phone: true },
+      select: {
+        id: true,
+        name: true,
+        phone: true,
+        area: true,
+        governorate: { select: { name: true } },
+        // `User` holds no address column — addresses are their own rows, and
+        // the default one is the person's home.
+        addresses: {
+          where: { isDefault: true, deletedAt: null },
+          take: 1,
+          select: {
+            street: true,
+            landmark: true,
+            area: true,
+            governorate: { select: { name: true } },
+          },
+        },
+      },
     });
     for (const u of users) {
       const row = byPatient.get(u.id);
       if (!row) continue;
       row.name = u.name;
       row.phone = u.phone;
+      const home = u.addresses[0];
+      row.address ??=
+        [
+          home?.governorate?.name ?? u.governorate?.name,
+          home?.area ?? u.area,
+          home?.street,
+          home?.landmark,
+        ]
+          .filter(Boolean)
+          .join(" · ") || null;
     }
   }
 

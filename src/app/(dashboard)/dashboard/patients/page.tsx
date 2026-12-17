@@ -7,7 +7,7 @@ import { useDashboardData } from "@/hooks/use-dashboard-data";
 import { MedicalRecordDrawer } from "@/components/features/clinical/medical-record-drawer";
 import { useRole } from "@/hooks/use-role";
 import { DataTable, type Column } from "@/components/data/data-table";
-import { PageHeader, Pill } from "@/components/data/crud-kit";
+import { PageHeader } from "@/components/data/crud-kit";
 import { formatDate, formatNumber } from "@/lib/format";
 
 // ─────────────────────────────────────────────────────────────
@@ -30,16 +30,12 @@ type Patient = {
   id: string;
   name: string | null;
   phone: string | null;
+  address: string | null;
   lastVisit: string | null;
+  lastOrderAt: string | null;
   nextAppointment: string | null;
   totalVisits: number;
   status: "scheduled" | "past" | "new";
-};
-
-const STATUS_LABELS: Record<string, string> = {
-  scheduled: "لديه موعد قادم",
-  past: "زيارة سابقة",
-  new: "جديد",
 };
 
 /** Where this role's patients actually come from — said accurately, per role. */
@@ -108,6 +104,16 @@ function PatientsTable() {
         sortValue: (r) => r.name ?? "",
       },
       {
+        key: "address",
+        header: "العنوان",
+        render: (r) => (
+          <span className="block max-w-[220px] truncate text-xs text-muted-foreground">
+            {r.address ?? "—"}
+          </span>
+        ),
+        sortValue: (r) => r.address ?? "",
+      },
+      {
         key: "totalVisits",
         header: "عدد الزيارات",
         align: "end",
@@ -126,30 +132,32 @@ function PatientsTable() {
         ),
         sortValue: (r) => (r.lastVisit ? new Date(r.lastVisit).getTime() : 0),
       },
-      ...(hasAppointments
-        ? [
-            {
-              key: "nextAppointment",
-              header: "الموعد القادم",
-              render: (r: Patient) => (
-                <span className="whitespace-nowrap text-xs text-muted-foreground">
-                  {r.nextAppointment ? formatDate(r.nextAppointment) : "—"}
-                </span>
-              ),
-              sortValue: (r: Patient) =>
-                r.nextAppointment ? new Date(r.nextAppointment).getTime() : 0,
-            },
-          ]
-        : []),
-      {
-        key: "status",
-        header: "الحالة",
-        render: (r) => (
-          <Pill tone={r.status === "scheduled" ? "positive" : "neutral"}>
-            {STATUS_LABELS[r.status] ?? r.status}
-          </Pill>
-        ),
-      },
+      hasAppointments
+        ? {
+            key: "nextAppointment",
+            header: "الموعد القادم",
+            render: (r: Patient) => (
+              <span className="whitespace-nowrap text-xs text-muted-foreground">
+                {r.nextAppointment ? formatDate(r.nextAppointment) : "—"}
+              </span>
+            ),
+            sortValue: (r: Patient) =>
+              r.nextAppointment ? new Date(r.nextAppointment).getTime() : 0,
+          }
+        : {
+            // A lab, a pharmacy or a radiology centre holds no appointments, so
+            // this column was a dash on every row for them. The date of the last
+            // request is a figure they actually have.
+            key: "lastOrderAt",
+            header: "تاريخ آخر طلب",
+            render: (r: Patient) => (
+              <span className="whitespace-nowrap text-xs text-muted-foreground">
+                {r.lastOrderAt ? formatDate(r.lastOrderAt) : "—"}
+              </span>
+            ),
+            sortValue: (r: Patient) =>
+              r.lastOrderAt ? new Date(r.lastOrderAt).getTime() : 0,
+          },
     ],
     [hasAppointments]
   );
@@ -170,8 +178,8 @@ function PatientsTable() {
         isLoading={isLoading}
         error={error}
         onRetry={refetch}
-        searchable={(r) => `${r.name ?? ""} ${r.phone ?? ""}`}
-        searchPlaceholder="بحث بالاسم أو الهاتف..."
+        searchable={(r) => `${r.name ?? ""} ${r.phone ?? ""} ${r.address ?? ""}`}
+        searchPlaceholder="بحث بالاسم أو الهاتف أو العنوان..."
         initialQuery={initialQuery}
         filters={[
           {
