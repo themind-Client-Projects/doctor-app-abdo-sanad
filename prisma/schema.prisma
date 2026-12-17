@@ -1738,6 +1738,10 @@ model Banner {
   /// Which storefront shows it. NULL means every channel — the main home and
   /// the Sanad home run different promos, so this is normally set.
   channel   OrderSource?
+  /// Where the banner shows: HOME (the patient home carousel) or HOMECARE
+  /// (the رعاية منزلية page — owner's answer #47, «تغيير صورة البانر», set by
+  /// the admin since the owner supplied no image). `BANNER_PLACEMENTS`.
+  placement String       @default("HOME")
   isActive  Boolean      @default(true)
   sortOrder Int          @default(0)
   /// Optional flight window. Null on either side means "no bound" — a banner

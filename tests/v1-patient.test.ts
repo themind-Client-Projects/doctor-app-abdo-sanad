@@ -10,7 +10,8 @@ import { prisma } from "@/lib/prisma";
 describe("catalogue is in the database, not a frontend file", () => {
   it("exposes every specialty with a stable slug", async () => {
     const specialties = await prisma.specialty.findMany({ where: { isActive: true } });
-    expect(specialties.length).toBeGreaterThanOrEqual(13);
+    // The owner's twelve (answer #50); anything beyond them is deactivated.
+    expect(specialties.length).toBe(12);
     // Clients branch on slug; name is Arabic display text that will change.
     expect(specialties.every((s) => /^[a-z-]+$/.test(s.slug))).toBe(true);
     expect(new Set(specialties.map((s) => s.slug)).size).toBe(specialties.length);

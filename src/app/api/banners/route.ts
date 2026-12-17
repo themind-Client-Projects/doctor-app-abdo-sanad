@@ -11,6 +11,8 @@ import { parseBody, safeUrl } from "@/lib/validation";
  * from a `[1,2,3].map`, so running an actual campaign meant a code deploy.
  */
 
+export const BANNER_PLACEMENTS = ["HOME", "HOMECARE"] as const;
+
 export const bannerFields = z.object({
   title: z.string().trim().min(2, { message: "عنوان الإعلان مطلوب" }).max(80),
   subtitle: z.string().trim().max(160).nullable().optional(),
@@ -19,6 +21,14 @@ export const bannerFields = z.object({
   /** Where the banner leads. Rendered into a <Link> on the patient home, so a
    *  `javascript:` value here would be stored XSS against every visitor. */
   href: safeUrl.nullable().optional(),
+  /**
+   * Which storefront shows it. The admin screen has always sent this, and the
+   * strict schema had no such key — so every save from الإعلانات was a 400 and
+   * no banner could be created or edited from the app.
+   */
+  channel: z.enum(["DIRECT", "SANAD", "COMPLEX"]).nullable().optional(),
+  /** #47 — HOME carousel, or the رعاية منزلية page's banner. */
+  placement: z.enum(BANNER_PLACEMENTS).default("HOME"),
   isActive: z.boolean().default(true),
   sortOrder: z.number().int().min(0).max(999).default(0),
   startsAt: z.coerce.date().nullable().optional(),
@@ -58,6 +68,8 @@ export const POST = withAuth({ roles: ROLES.ADMIN }, async (req) => {
       subtitle: input.subtitle ?? null,
       imageUrl: input.imageUrl,
       href: input.href ?? null,
+      channel: input.channel ?? null,
+      placement: input.placement,
       isActive: input.isActive,
       sortOrder: input.sortOrder,
       startsAt: input.startsAt ?? null,

@@ -36,6 +36,8 @@ export const GET = withPublic(async (req) => {
     prisma.banner.findMany({
       where: {
         isActive: true,
+        // The home carousel only — a رعاية منزلية banner (#47) shows there.
+        placement: "HOME",
         // A flight window is optional on both sides: null means "no bound".
         AND: [
           inChannel,

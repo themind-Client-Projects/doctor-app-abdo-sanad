@@ -39,7 +39,12 @@ import { LoadError, loadFailed } from '@/components/shared/load-error';
 // silently reassigned the buildings. `MedicalComplex` has no image column at
 // all, so there is nothing to show; a gradient says nothing false.
 
-type ComplexAd = { id: string; name: string; complex: { id: string; name: string } | null };
+type ComplexAd = {
+  id: string;
+  name: string;
+  location?: string;
+  complex: { id: string; name: string } | null;
+};
 
 export function DoctorsBrowse({ channel = 'DIRECT' }: { channel?: Channel }) {
   // "زر تفعيل خدمات سند داخل اوبشن حجز الأطباء بالاعلى" — a switch at the top
@@ -50,6 +55,10 @@ export function DoctorsBrowse({ channel = 'DIRECT' }: { channel?: Channel }) {
   const { isEnabled } = useFeatureFlags();
   const canOfferSanad = isEnabled('sanad.in_doctor_booking') && channel === 'DIRECT';
   const [sanadOn, setSanadOn] = useState(false);
+  // #48 — «يُعرضان كـ تبويبين منفصلين في أعلى الصفحة: التبويب الأول (المراكز
+  // والمجمعات المشتركة)، والتبويب الثاني (الأطباء حسب الاختصاص)». In the
+  // owner's order, the first tab first.
+  const [tab, setTab] = useState<'complexes' | 'doctors'>('complexes');
 
   // The switch changes the CHANNEL, so the pool and the quoted price move
   // together — showing Sanad prices against non-Sanad doctors would advertise
@@ -63,9 +72,16 @@ export function DoctorsBrowse({ channel = 'DIRECT' }: { channel?: Channel }) {
   const failed = loadFailed(error, allDoctors.length);
   const { storefront } = useStorefront(activeChannel);
   // Real complexes, scoped to the same storefront the visitor is browsing.
-  const { data: complexAds } = useDashboardData<ComplexAd[]>({
+  // #49 — «المراكز المشتركة»: the medical complexes registered and approved on
+  // وريد. The tab lists them all, not a strip of ten.
+  const {
+    data: complexAds,
+    isLoading: complexesLoading,
+    error: complexesError,
+    refetch: refetchComplexes,
+  } = useDashboardData<ComplexAd[]>({
     url: '/api/public/partners',
-    params: { channel: activeChannel, complexesOnly: 'true', limit: '10' },
+    params: { channel: activeChannel, complexesOnly: 'true', limit: '50' },
   });
   const { drawerOpen, setDrawerOpen, selectedDoctor, openBooking } = useBookingDrawer();
   const { selectedCity } = useLocationStore();
@@ -125,22 +141,57 @@ export function DoctorsBrowse({ channel = 'DIRECT' }: { channel?: Channel }) {
           </section>
         ) : null}
 
-        {/* Clinics Ads — hidden entirely when this storefront has no complexes,
-            rather than leaving an empty titled strip. */}
-        <section className={(complexAds ?? []).length === 0 ? 'hidden' : undefined}>
-          <div className="px-4 flex justify-between items-center mb-4">
-            <h2 className="text-base font-bold text-gray-800">إعلانات المجمعات</h2>
-          </div>
-          <div className="flex gap-4 overflow-x-auto hide-scrollbar snap-x px-4 pb-2">
-            {(complexAds ?? []).map((complex, i) => (
-              <Link key={complex.id} href={`/complexes/${complex.complex?.id ?? complex.id}`} className="min-w-[240px] h-36 relative rounded-[2rem] shadow-sm snap-center overflow-hidden flex flex-col items-center justify-end p-5 group active:scale-95 transition-transform">
-                <div className="absolute inset-0 bg-gradient-to-br from-primary/80 via-primary/60 to-emerald-500/60" />
-                <div className="absolute inset-0 bg-gradient-to-t from-gray-900/90 via-gray-900/40 to-transparent" />
-                <h3 className="relative z-10 font-bold text-lg text-white drop-shadow-lg tracking-wide">{complex.complex?.name ?? complex.name}</h3>
-              </Link>
-            ))}
-          </div>
-        </section>
+        <div role="tablist" aria-label="خدمات العيادات" className="mx-4 flex gap-1 rounded-2xl border border-gray-100 bg-white p-1">
+          {(
+            [
+              ['complexes', 'المراكز والمجمعات المشتركة'],
+              ['doctors', 'الأطباء حسب الاختصاص'],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={tab === key}
+              onClick={() => setTab(key)}
+              className={`flex-1 rounded-xl px-3 py-2.5 text-sm font-bold transition-colors ${
+                tab === key ? 'bg-primary text-white' : 'text-gray-500 hover:bg-gray-50'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {tab === 'complexes' ? (
+          <section className="px-4 space-y-3">
+            {complexesError ? (
+              <LoadError message="تعذّر تحميل المراكز" onRetry={() => void refetchComplexes()} />
+            ) : complexesLoading ? (
+              [1, 2, 3].map((i) => <div key={i} className="h-24 rounded-3xl bg-white border border-gray-100 animate-pulse" />)
+            ) : (complexAds ?? []).length === 0 ? (
+              <p className="rounded-3xl border border-dashed border-gray-200 bg-white p-8 text-center text-sm text-gray-500">
+                لا مراكز مشتركة في هذا القسم بعد
+              </p>
+            ) : (
+              (complexAds ?? []).map((complex) => (
+                <Link
+                  key={complex.id}
+                  href={`/complexes/${complex.complex?.id ?? complex.id}`}
+                  className="relative flex h-24 items-end overflow-hidden rounded-3xl p-5 shadow-sm active:scale-[0.99] transition-transform"
+                >
+                  <div className="absolute inset-0 bg-gradient-to-br from-primary/80 via-primary/60 to-emerald-500/60" />
+                  <div className="absolute inset-0 bg-gradient-to-t from-gray-900/80 via-gray-900/30 to-transparent" />
+                  <div className="relative z-10">
+                    <h3 className="text-lg font-bold text-white drop-shadow">{complex.complex?.name ?? complex.name}</h3>
+                    {complex.location ? <p className="text-xs text-white/85">{complex.location}</p> : null}
+                  </div>
+                </Link>
+              ))
+            )}
+          </section>
+        ) : (
+          <>
         {/* Specialties Filter */}
         <section>
           <div className="px-4 mb-4">
@@ -192,6 +243,8 @@ export function DoctorsBrowse({ channel = 'DIRECT' }: { channel?: Channel }) {
           {/* Pagination */}
           <Pagination totalItems={totalCount} itemsPerPage={itemsPerPage} />
         </section>
+          </>
+        )}
       </main>
 
       {/* ── Booking Drawer ── */}

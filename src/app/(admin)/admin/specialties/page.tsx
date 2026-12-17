@@ -16,9 +16,9 @@ import { formatNumber } from "@/lib/format";
 // GLOBAL, like the plans: a cardiologist is a cardiologist in سند and outside
 // it. Only the doctor POOL is channel-scoped, not the specialty list.
 //
-// The frontend filter row reads a hardcoded `SPECIALIZATIONS` constant while
-// `DoctorProfile.specialtyId` points at these rows — so the filter could offer
-// a specialty no doctor was keyed to, and hide one that several were.
+// The patient app's filter rows read THIS table (active rows, in sortOrder) —
+// a hard-coded list used to sit beside it and drift. The owner's twelve
+// (answer #50) are set here; the icon is the only thing kept in code.
 // ─────────────────────────────────────────────────────────────
 
 type Specialty = {

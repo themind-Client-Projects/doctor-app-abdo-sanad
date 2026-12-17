@@ -30,9 +30,11 @@ import { formatNumber } from '@/lib/format';
 // a SURGERY row (500,000, or 400,000 in سند) — and `Order` can carry a SURGERY
 // request for the team to arrange.
 //
-// So the drawer now states the real indicative price and records a real
-// request. When no provider is configured for SURGERY it says so, rather than
-// offering three hospitals that are not there.
+// So the drawer states the real indicative price and records a real request —
+// to the call centre, with the patient's governorate and area (owner's answer
+// #51), for a person to direct them to the nearest contracted hospital. It
+// used to book the first SURGERY provider the list returned, wherever the
+// patient lived.
 // ─────────────────────────────────────────────────────────────────────────
 
 interface SurgeryBookingDrawerProps {
@@ -42,6 +44,16 @@ interface SurgeryBookingDrawerProps {
 
 export function SurgeryBookingDrawer({ open, onOpenChange }: SurgeryBookingDrawerProps) {
   const [notes, setNotes] = useState('');
+  // #51 — «حقل نصي يحدد فيه المريض (المحافظة والمنطقة) لتوجيهه إلى أقرب مستشفى أو
+  // مركز جراحي متعاقد». Text, never a map; "nearest" is the call centre's
+  // judgement from it.
+  const [governorateId, setGovernorateId] = useState('');
+  const [area, setArea] = useState('');
+  const { data: governorates } = useDashboardData<{ id: string; name: string }[]>({
+    url: '/api/governorates',
+    staleTime: 10 * 60_000,
+    enabled: open,
+  });
   const [reference, setReference] = useState<string | null>(null);
   const { ensureSignedIn } = useAuthGuard();
 
@@ -50,25 +62,19 @@ export function SurgeryBookingDrawer({ open, onOpenChange }: SurgeryBookingDrawe
     params: { service: 'SURGERY', channel: 'DIRECT' },
     enabled: open,
   });
-  const { data: providers, isLoading: providersLoading } = useDashboardData<{ id: string; name: string }[]>({
-    url: '/api/public/partners',
-    params: { service: 'SURGERY', channel: 'DIRECT', limit: '1' },
-    enabled: open,
-  });
-
   const price = priceRow?.price ?? null;
-  const provider = providers?.[0] ?? null;
 
   const { mutate: submitRequest, isPending } = useMutation<{ orderNumber: string }>(
     async () => {
-      if (!provider) throw new Error('خدمة العمليات غير متاحة حالياً');
-      return apiFetch('/api/v1/me/bookings', {
+      // To the CALL CENTRE, not to a provider. This booked the FIRST surgery
+      // provider the list returned — `limit: 1` — whatever the patient's city:
+      // the "nearest hospital" of #51 was whichever row sorted first.
+      return apiFetch('/api/v1/me/requests', {
         method: 'POST',
         body: JSON.stringify({
           serviceType: 'SURGERY',
-          providerId: provider.id,
-          source: 'DIRECT',
-          payFromWallet: false,
+          governorateId,
+          area: area.trim(),
           notes: notes.trim() || undefined,
         }),
       });
@@ -136,6 +142,39 @@ export function SurgeryBookingDrawer({ open, onOpenChange }: SurgeryBookingDrawe
                   </p>
                 </div>
 
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label htmlFor="surgery-gov" className="block text-xs font-black text-gray-800 mb-2">
+                      المحافظة
+                    </label>
+                    <select
+                      id="surgery-gov"
+                      value={governorateId}
+                      onChange={(e) => setGovernorateId(e.target.value)}
+                      className="h-11 w-full rounded-2xl border border-gray-200 bg-white px-3 text-sm"
+                    >
+                      <option value="">— اختر —</option>
+                      {(governorates ?? []).map((g) => (
+                        <option key={g.id} value={g.id}>
+                          {g.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="surgery-area" className="block text-xs font-black text-gray-800 mb-2">
+                      المنطقة
+                    </label>
+                    <input
+                      id="surgery-area"
+                      value={area}
+                      onChange={(e) => setArea(e.target.value)}
+                      maxLength={120}
+                      className="h-11 w-full rounded-2xl border border-gray-200 bg-white px-3 text-sm"
+                    />
+                  </div>
+                </div>
+
                 <div>
                   <label htmlFor="surgery-notes" className="block text-xs font-black text-gray-800 mb-2">
                     صف حالتك أو العملية المطلوبة
@@ -151,15 +190,6 @@ export function SurgeryBookingDrawer({ open, onOpenChange }: SurgeryBookingDrawe
                   />
                 </div>
 
-                {!providersLoading && !provider ? (
-                  <div className="flex items-start gap-2 rounded-2xl border border-amber-100 bg-amber-50 p-3">
-                    <Info className="w-4 h-4 text-amber-600 flex-shrink-0 mt-0.5" aria-hidden />
-                    <p className="text-xs font-bold text-amber-700 leading-relaxed">
-                      خدمة العمليات غير مفعّلة حالياً لدى أي جهة على المنصة. تواصل مع
-                      الدعم أو حاول لاحقاً.
-                    </p>
-                  </div>
-                ) : null}
               </>
             )}
           </div>
@@ -173,7 +203,7 @@ export function SurgeryBookingDrawer({ open, onOpenChange }: SurgeryBookingDrawe
               <>
                 <Button
                   className="w-full rounded-xl py-5 font-bold"
-                  disabled={isPending || providersLoading || !provider}
+                  disabled={isPending || !governorateId || !area.trim()}
                   onClick={() => ensureSignedIn(() => void submitRequest())}
                 >
                   {isPending ? 'جاري الإرسال...' : 'إرسال الطلب'}

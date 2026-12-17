@@ -14,7 +14,8 @@ import { DoctorCard } from '@/components/shared/doctor-card';
 import { useFilters } from '@/hooks/use-filters';
 import { useLocationStore } from '@/stores/patient/location.store';
 import { CitySelectorDrawer } from '@/components/features/patient/city-selector-drawer';
-import { SPECIALIZATIONS } from '@/lib/constants/specializations';
+import { withSpecialtyStyle } from '@/lib/constants/specializations';
+import { useStorefront } from '@/hooks/use-storefront';
 import { useDoctors } from '@/hooks/use-doctors';
 import { useBookingDrawer } from '@/hooks/use-booking-drawer';
 import { LoadError, loadFailed } from '@/components/shared/load-error';
@@ -41,6 +42,8 @@ function DoctorsContent() {
     { successMessage: 'أُرسل طلبك — سيتصل بك مركز الاتصال لترتيب المكالمة' }
   );
   const failed = loadFailed(error, allDoctors.length);
+  // #50 — the owner's specialty list, from the database the admin edits.
+  const { storefront } = useStorefront('DIRECT');
   const { drawerOpen, setDrawerOpen, selectedDoctor, openBooking } = useBookingDrawer();
 
   return (
@@ -96,7 +99,7 @@ function DoctorsContent() {
             <h2 className="text-base font-bold text-gray-800">فلترة التخصصات</h2>
           </div>
           <CategoryFilters 
-            categories={SPECIALIZATIONS}
+            categories={storefront.specialties.map(withSpecialtyStyle)}
             allLabel="جميع التخصصات"
           />
         </section>

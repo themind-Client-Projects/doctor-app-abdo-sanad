@@ -19,6 +19,35 @@ import {
 import { Input } from '@/components/shared/forms/input';
 import { Textarea } from '@/components/shared/forms/textarea';
 import { Select } from '@/components/shared/forms/select';
+import { apiFetch, useMutation } from '@/hooks/use-mutation';
+
+/** The form's service choice → the order's service type. */
+const SERVICE_FOR: Record<string, string> = {
+  general: 'NURSING',
+  iv: 'NURSING',
+  wound: 'NURSING',
+  physio: 'PHYSIOTHERAPY',
+  lab: 'HOME_BLOOD_DRAW',
+  gp: 'HOME_VISIT',
+  pediatric: 'HOME_VISIT',
+  ortho: 'HOME_VISIT',
+  cardio: 'HOME_VISIT',
+  neuro: 'HOME_VISIT',
+};
+
+/** The same choice in words, for the call centre reading the request. */
+const SERVICE_LABELS: Record<string, string> = {
+  general: 'عناية تمريضية عامة',
+  iv: 'تركيب مغذيات وزرق إبر',
+  wound: 'تضميد جروح وعناية',
+  physio: 'علاج طبيعي منزلي',
+  lab: 'سحب عينات دم للتحاليل',
+  gp: 'طبيب عام (باطنية)',
+  pediatric: 'طبيب أطفال',
+  ortho: 'طبيب عظام ومفاصل',
+  cardio: 'طبيب قلبية',
+  neuro: 'طبيب جملة عصبية',
+};
 
 const homecareSchema = z.object({
   fullName: z.string().min(3, { message: 'الاسم يجب أن يحتوي على 3 أحرف على الأقل' }),
@@ -26,6 +55,11 @@ const homecareSchema = z.object({
   serviceType: z.string().min(1, { message: 'يرجى اختيار نوع الخدمة' }),
   date: z.string().min(1, { message: 'يرجى تحديد التاريخ' }),
   address: z.string().min(5, { message: 'يرجى كتابة العنوان بالتفصيل' }),
+  // #47 — «استمارة بيانات وتقييم حالة المريض (تتضمن الحالة الصحية، الاحتياجات
+  // التمريضية/الطبية، العنوان، والملاحظات)» so the call centre can choose
+  // «الكادر المناسب».
+  healthStatus: z.string().trim().min(3, { message: 'صف حالة المريض الصحية' }),
+  careNeeds: z.string().trim().min(3, { message: 'اذكر الاحتياجات التمريضية أو الطبية' }),
   notes: z.string().optional(),
   additionalServices: z.array(z.string()).optional(),
 });
@@ -50,6 +84,8 @@ export function HomecareReservationForm({ centerName, type = 'nursing', onSucces
       serviceType: '',
       date: '',
       address: '',
+      healthStatus: '',
+      careNeeds: '',
       notes: '',
       additionalServices: [],
     },
@@ -57,15 +93,40 @@ export function HomecareReservationForm({ centerName, type = 'nursing', onSucces
 
   const { ensureSignedIn } = useAuthGuard();
 
+  // The submit was `setTimeout(1500)` and a success panel: nothing was saved,
+  // so every home-care request a patient sent went nowhere. It now reaches the
+  // call centre as a real request, with the assessment attached (#47).
+  const { mutate: send } = useMutation(
+    async (data: HomecareFormValues) =>
+      apiFetch('/api/v1/me/requests', {
+        method: 'POST',
+        body: JSON.stringify({
+          serviceType: SERVICE_FOR[data.serviceType] ?? (type === 'doctor' ? 'HOME_VISIT' : 'NURSING'),
+          address: data.address,
+          ...(data.notes?.trim() ? { notes: data.notes.trim() } : {}),
+          intake: {
+            healthStatus: data.healthStatus.trim(),
+            careNeeds: data.careNeeds.trim(),
+            preferredDate: data.date,
+            service: SERVICE_LABELS[data.serviceType] ?? data.serviceType,
+            contactName: data.fullName,
+            contactPhone: data.phone,
+            ...(data.additionalServices?.length ? { additionalServices: data.additionalServices } : {}),
+          },
+        }),
+      }),
+    { successMessage: null }
+  );
+
   const onSubmit = async (data: HomecareFormValues) => {
     // This form is rendered by BOTH /homecare and the /nursing drawer, so the
     // gate lives here as well as at the drawer — /homecare renders it inline
     // with no drawer to gate.
     if (!ensureSignedIn()) return;
     setIsSubmitting(true);
-    // Simulate API call
-    await new Promise((resolve) => setTimeout(resolve, 1500));
+    const sent = await send(data);
     setIsSubmitting(false);
+    if (sent === undefined) return; // the error toast has already said why
     setIsSuccess(true);
     
     setTimeout(() => {
@@ -174,6 +235,34 @@ export function HomecareReservationForm({ centerName, type = 'nursing', onSucces
               <FormLabel>العنوان بالتفصيل</FormLabel>
               <FormControl>
                 <Input placeholder="المنطقة، المحلة، الزقاق، الدار..." icon={<MapPin className="w-5 h-5" />} {...field} />
+              </FormControl>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+
+        <FormField
+          control={form.control}
+          name="healthStatus"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>الحالة الصحية للمريض</FormLabel>
+              <FormControl>
+                <Textarea placeholder="مثال: كبير في السن، طريح الفراش، مصاب بالسكري..." {...field} />
+              </FormControl>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+
+        <FormField
+          control={form.control}
+          name="careNeeds"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>الاحتياجات التمريضية / الطبية</FormLabel>
+              <FormControl>
+                <Textarea placeholder="مثال: تغيير ضماد يومي، قياس سكر، إعطاء حقن..." {...field} />
               </FormControl>
               <FormMessage />
             </FormItem>

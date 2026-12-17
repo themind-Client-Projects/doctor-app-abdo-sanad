@@ -49,6 +49,8 @@ export const PATCH = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params 
       subtitle: input.subtitle,
       imageUrl: input.imageUrl,
       href: input.href,
+      channel: input.channel,
+      placement: input.placement,
       isActive: input.isActive,
       sortOrder: input.sortOrder,
       startsAt: input.startsAt,

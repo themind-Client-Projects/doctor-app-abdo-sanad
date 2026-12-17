@@ -39,6 +39,12 @@ const schema = z
         specialty: z.string().trim().max(120).optional(),
         doctorName: z.string().trim().max(160).optional(),
         preferredDate: z.string().trim().max(40).optional(),
+        /** The service picked on the form, in the patient's words. */
+        service: z.string().trim().max(120).optional(),
+        /** Who to call — #47's form is often filled for a parent or a child. */
+        contactName: z.string().trim().max(120).optional(),
+        contactPhone: z.string().trim().max(20).optional(),
+        additionalServices: z.array(z.string().trim().max(60)).max(10).optional(),
         notes: z.string().trim().max(1000).optional(),
       })
       .strict()

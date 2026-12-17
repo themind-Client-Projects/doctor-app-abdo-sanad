@@ -7,7 +7,8 @@ import {
   Clock, X, PhoneCall, Copy, Check, Wallet
 } from 'lucide-react';
 import Image from 'next/image';
-import { SPECIALIZATIONS } from '@/lib/constants/specializations';
+import { withSpecialtyStyle } from '@/lib/constants/specializations';
+import { useStorefront } from '@/hooks/use-storefront';
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle, DrawerClose } from '@/components/ui/drawer';
 import { FlexibleHeader } from '@/components/shared/flexible-header';
 import type { Doctor } from '@/types/patient';
@@ -52,6 +53,9 @@ function DoctorsDirectoryContent() {
   const [showFilterDrawer, setShowFilterDrawer] = useState(false);
 
   const { allDoctors, error, refetch } = useDoctors();
+  // #50 — the owner's twelve, from the database, in his order.
+  const { storefront } = useStorefront('DIRECT');
+  const specialties = useMemo(() => storefront.specialties.map(withSpecialtyStyle), [storefront.specialties]);
   const failed = loadFailed(error, allDoctors.length);
 
   // Filter doctors list
@@ -194,7 +198,7 @@ function DoctorsDirectoryContent() {
             </button>
 
             {/* Specialty Cards */}
-            {SPECIALIZATIONS.map((spec) => {
+            {specialties.map((spec) => {
               const IconComponent = spec.icon;
               const isSelected = activeSpecialty === spec.id;
               

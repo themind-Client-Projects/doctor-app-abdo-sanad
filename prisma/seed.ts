@@ -557,25 +557,30 @@ async function main() {
   // 15. التخصصات الطبية — moved out of the frontend constants file so the
   //     mobile app can list them and DoctorProfile.specialtyId is a real FK
   // ═══════════════════════════════════════════════════════════
+  // The owner's twelve, in his order (answer #50). The three that are not on
+  // his list stay as rows — seeded doctors carry them — but inactive, so the
+  // patient app does not offer them.
   const specialties = [
-    { slug: "oncology", name: "أورام وأمراض دم", icon: "Droplet", color: "bg-rose-100 text-rose-600", sortOrder: 0 },
-    { slug: "gynecology", name: "أمراض نسائية", icon: "Users", color: "bg-fuchsia-100 text-fuchsia-600", sortOrder: 1 },
-    { slug: "urology", name: "مسالك بولية وأمراض الذكورة", icon: "Activity", color: "bg-blue-100 text-blue-600", sortOrder: 2 },
-    { slug: "pediatrics", name: "صحة الطفل", icon: "Baby", color: "bg-yellow-100 text-yellow-600", sortOrder: 3 },
-    { slug: "internal-medicine", name: "الباطنية والجهاز الهضمي والسكر", icon: "HeartPulse", color: "bg-emerald-100 text-emerald-600", sortOrder: 4 },
-    { slug: "nutrition", name: "التغذية", icon: "Salad", color: "bg-lime-100 text-lime-600", sortOrder: 5 },
-    { slug: "dermatology", name: "الجلدية والتجميل", icon: "Sparkles", color: "bg-pink-100 text-pink-600", sortOrder: 6 },
-    { slug: "palliative-care", name: "التلطيف", icon: "Leaf", color: "bg-teal-100 text-teal-600", sortOrder: 7 },
-    { slug: "dentistry", name: "الأسنان", icon: "Stethoscope", color: "bg-cyan-100 text-cyan-600", sortOrder: 8 },
-    { slug: "orthopedics", name: "المفاصل والكسور", icon: "Accessibility", color: "bg-orange-100 text-orange-600", sortOrder: 9 },
-    { slug: "mental-health", name: "الطب النفسي والإرشاد", icon: "Brain", color: "bg-indigo-100 text-indigo-600", sortOrder: 10 },
-    { slug: "ophthalmology", name: "طب العيون", icon: "Eye", color: "bg-sky-100 text-sky-600", sortOrder: 11 },
-    { slug: "ent", name: "الأنف والأذن والحنجرة", icon: "Ear", color: "bg-violet-100 text-violet-600", sortOrder: 12 },
+    { slug: "general-medicine", name: "طب عام", icon: "Stethoscope", color: "bg-emerald-100 text-emerald-600", sortOrder: 0, isActive: true },
+    { slug: "internal-medicine", name: "باطنية وقلبية", icon: "HeartPulse", color: "bg-rose-100 text-rose-600", sortOrder: 1, isActive: true },
+    { slug: "pediatrics", name: "أطفال", icon: "Baby", color: "bg-yellow-100 text-yellow-600", sortOrder: 2, isActive: true },
+    { slug: "gynecology", name: "نسائية وتوليد", icon: "Users", color: "bg-fuchsia-100 text-fuchsia-600", sortOrder: 3, isActive: true },
+    { slug: "general-surgery", name: "جراحة عامة", icon: "Scissors", color: "bg-slate-100 text-slate-600", sortOrder: 4, isActive: true },
+    { slug: "orthopedics", name: "عظام ومفاصل", icon: "Accessibility", color: "bg-orange-100 text-orange-600", sortOrder: 5, isActive: true },
+    { slug: "ophthalmology", name: "عيون", icon: "Eye", color: "bg-sky-100 text-sky-600", sortOrder: 6, isActive: true },
+    { slug: "ent", name: "أنف وأذن وحنجرة", icon: "Ear", color: "bg-violet-100 text-violet-600", sortOrder: 7, isActive: true },
+    { slug: "dermatology", name: "جلدية وتجميل", icon: "Sparkles", color: "bg-pink-100 text-pink-600", sortOrder: 8, isActive: true },
+    { slug: "dentistry", name: "أسنان", icon: "Stethoscope", color: "bg-cyan-100 text-cyan-600", sortOrder: 9, isActive: true },
+    { slug: "urology", name: "بولية", icon: "Activity", color: "bg-blue-100 text-blue-600", sortOrder: 10, isActive: true },
+    { slug: "mental-health", name: "نفسية وعصبية", icon: "Brain", color: "bg-indigo-100 text-indigo-600", sortOrder: 11, isActive: true },
+    { slug: "oncology", name: "أورام وأمراض دم", icon: "Droplet", color: "bg-rose-100 text-rose-600", sortOrder: 100, isActive: false },
+    { slug: "nutrition", name: "التغذية", icon: "Salad", color: "bg-lime-100 text-lime-600", sortOrder: 100, isActive: false },
+    { slug: "palliative-care", name: "التلطيف", icon: "Leaf", color: "bg-teal-100 text-teal-600", sortOrder: 100, isActive: false },
   ];
   for (const sp of specialties) {
     await prisma.specialty.upsert({
       where: { slug: sp.slug },
-      update: { name: sp.name, icon: sp.icon, color: sp.color, sortOrder: sp.sortOrder },
+      update: { name: sp.name, icon: sp.icon, color: sp.color, sortOrder: sp.sortOrder, isActive: sp.isActive },
       create: sp,
     });
   }

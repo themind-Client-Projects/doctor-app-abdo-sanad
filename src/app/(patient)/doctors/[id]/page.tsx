@@ -5,7 +5,7 @@ import { Filter, MapPin, Star, Phone, CalendarClock, Clock, Stethoscope, UserChe
 import { useRouter } from 'next/navigation';
 import Image from 'next/image';
 
-import { SPECIALIZATIONS } from '@/lib/constants/specializations';
+import { specialtyStyle } from '@/lib/constants/specializations';
 import { useAuthGuard } from '@/hooks/use-auth-guard';
 import { useDashboardData } from '@/hooks/use-dashboard-data';
 import { useStorefront } from '@/hooks/use-storefront';
@@ -26,14 +26,13 @@ export default function DoctorListingPage({ params }: { params: Promise<{ id: st
   // React component and cannot come over the wire — but the NAME and the doctor
   // list now come from the database, which is what makes this page agree with
   // the listing that linked to it.
-  const specConstant = SPECIALIZATIONS.find(s => s.id === id);
-  const SpecIcon = specConstant?.icon;
+  const SpecIcon = specialtyStyle(id).icon;
 
   const { storefront } = useStorefront('DIRECT');
   const specialization = useMemo(() => {
     const fromDb = storefront.specialties.find(s => s.slug === id);
-    return fromDb ? { id: fromDb.slug, name: fromDb.name } : specConstant;
-  }, [storefront.specialties, id, specConstant]);
+    return fromDb ? { id: fromDb.slug, name: fromDb.name } : undefined;
+  }, [storefront.specialties, id]);
 
   const { data: fetchedDoctors, isLoading, error, refetch } = useDashboardData<Doctor[]>({
     url: '/api/public/doctors',

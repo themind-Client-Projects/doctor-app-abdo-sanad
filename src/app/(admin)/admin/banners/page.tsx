@@ -27,6 +27,7 @@ type Banner = {
   imageUrl: string;
   href: string | null;
   channel: string | null;
+  placement: string;
   isActive: boolean;
   sortOrder: number;
   startsAt: string | null;
@@ -39,6 +40,7 @@ type FormState = {
   imageUrl: string;
   href: string;
   channel: string;
+  placement: string;
   isActive: boolean;
   sortOrder: string;
   startsAt: string;
@@ -51,6 +53,7 @@ const EMPTY: FormState = {
   imageUrl: "/ads/real_clinic_banner.png",
   href: "",
   channel: "",
+  placement: "HOME",
   isActive: true,
   sortOrder: "0",
   startsAt: "",
@@ -96,6 +99,7 @@ export default function BannersPage() {
         imageUrl: form.imageUrl,
         href: form.href.trim() || null,
         channel: form.channel === "" ? null : form.channel,
+        placement: form.placement,
         isActive: form.isActive,
         sortOrder: Number(form.sortOrder || 0),
         startsAt: toIso(form.startsAt),
@@ -228,6 +232,7 @@ export default function BannersPage() {
                 imageUrl: r.imageUrl,
                 href: r.href ?? "",
                 channel: r.channel ?? "",
+                placement: r.placement ?? "HOME",
                 isActive: r.isActive,
                 sortOrder: String(r.sortOrder),
                 startsAt: toDateInput(r.startsAt),
@@ -287,6 +292,18 @@ export default function BannersPage() {
               onChange={(e) => setForm((f) => ({ ...f, href: e.target.value }))}
               placeholder="/services/offers"
             />
+          </Field>
+          {/* #47 — the رعاية منزلية page's banner is set here too. */}
+          <Field label="مكان الظهور" htmlFor="b-placement">
+            <select
+              id="b-placement"
+              className={fieldClass}
+              value={form.placement}
+              onChange={(e) => setForm((f) => ({ ...f, placement: e.target.value }))}
+            >
+              <option value="HOME">الصفحة الرئيسية</option>
+              <option value="HOMECARE">صفحة الرعاية المنزلية</option>
+            </select>
           </Field>
           <Field label="الواجهة" htmlFor="b-channel">
             <select
