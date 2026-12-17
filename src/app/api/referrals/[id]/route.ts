@@ -10,6 +10,7 @@ import {
   attachmentsSchema,
   canTransition,
   complexContextFor,
+  isClosed,
   decorateReferral,
   directionFor,
   parseAttachments,
@@ -136,7 +137,7 @@ export const PATCH = withAuth<Ctx>({ roles: ROLES.CLINICAL }, async (req, { para
     return fail(
       ErrorCode.BUSINESS_RULE_VIOLATION,
       422,
-      current === "completed" || current === "cancelled"
+      isClosed(current)
         ? "الإحالة مغلقة ولا يمكن تعديلها"
         : "لا يمكن نقل الإحالة إلى هذه الحالة",
       { requestId }
@@ -158,7 +159,7 @@ export const PATCH = withAuth<Ctx>({ roles: ROLES.CLINICAL }, async (req, { para
   // result be rewritten after the fact.
   if (
     (input.resultSummary !== undefined || input.attachments !== undefined) &&
-    (current === "completed" || current === "cancelled")
+    (isClosed(current))
   ) {
     return fail(
       ErrorCode.BUSINESS_RULE_VIOLATION,
@@ -285,6 +286,7 @@ const STATUS_LABEL: Record<ReferralStatus, string> = {
   in_progress: "قيد التنفيذ",
   completed: "مكتملة",
   cancelled: "ملغاة",
+  rejected: "مرفوضة",
 };
 
 /**

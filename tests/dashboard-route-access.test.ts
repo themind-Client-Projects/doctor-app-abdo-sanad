@@ -49,3 +49,22 @@ describe("the patient directory is closed to the nurse and the driver", () => {
     expect(canAccess("NURSE", "/some/unprotected/path")).toBe(true);
   });
 });
+
+describe("جدول العمل الوارد is a section's table (owner's answer #9)", () => {
+  it("opens to the lab, pharmacy and radiology centre", () => {
+    for (const role of ["LAB", "PHARMACY", "RADIOLOGY"] as const) {
+      expect(canAccess(role, "/dashboard/incoming")).toBe(true);
+    }
+  });
+
+  it("is closed to the doctor and the field staff", () => {
+    for (const role of ["DOCTOR", "NURSE", "DRIVER"] as const) {
+      expect(canAccess(role, "/dashboard/incoming")).toBe(false);
+    }
+  });
+
+  it("gives the admin its own copy inside the admin portal", () => {
+    expect(canAccess("SUPER_ADMIN", "/admin/incoming")).toBe(true);
+    expect(canAccess("LAB", "/admin/incoming")).toBe(false);
+  });
+});

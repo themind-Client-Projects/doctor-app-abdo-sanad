@@ -153,7 +153,7 @@ export const GET = withAuth({ roles: ROLES.STAFF }, async (req, _ctx, identity) 
 });
 
 // POST /api/orders — Create a new order.
-export const POST = withAuth({ roles: ROLES.OPERATIONS }, async (req) => {
+export const POST = withAuth({ roles: ROLES.OPERATIONS }, async (req, _ctx, identity) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
   const input = await parseBody(req, createOrderSchema);
 
@@ -192,6 +192,9 @@ export const POST = withAuth({ roles: ROLES.OPERATIONS }, async (req) => {
           step: 1,
           title: "تم إنشاء الطلب",
           completedAt: new Date(),
+          // The call-centre employee who took the call — «المرسل» in the
+          // section's incoming table (answer #12).
+          completedBy: identity.userId,
         },
       },
     },

@@ -25,6 +25,7 @@ import {
   ArrowLeftRight,
   Crown,
   TicketPercent,
+  Inbox,
 } from "lucide-react";
 
 /**
@@ -62,6 +63,7 @@ export const ADMIN_NAV: AdminNavGroup[] = [
       { label: "العمولات والنسب", href: "/admin/commissions", icon: Percent, ready: true },
       { label: "المجمعات الطبية", href: "/admin/complexes", icon: Building2, ready: true },
       { label: "مصرف الدم", href: "/admin/blood-bank", icon: Droplet, ready: true },
+      { label: "العمل الوارد للأقسام", href: "/admin/incoming", icon: Inbox, ready: true },
     ],
   },
   {

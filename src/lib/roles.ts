@@ -37,6 +37,12 @@ export const roleRoutes: Record<string, readonly UserRole[]> = {
    * someone they are treating.
    */
   "/dashboard/patients": ["SUPER_ADMIN", "DOCTOR", "LAB", "PHARMACY", "RADIOLOGY"],
+  /**
+   * جدول العمل الوارد (answers #9–#16) is a SECTION's table: «جدول موحد في
+   * لوحة القسم». A doctor's incoming work is their appointments and referrals,
+   * which have their own screens. The admin's view is /admin/incoming.
+   */
+  "/dashboard/incoming": ["LAB", "PHARMACY", "RADIOLOGY"],
 };
 
 /**

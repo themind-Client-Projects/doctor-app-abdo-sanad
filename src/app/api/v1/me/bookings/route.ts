@@ -377,7 +377,14 @@ export const POST = withAuth({}, async (req, _ctx, identity) => {
       notes: input.notes ?? null,
       [slot]: provider.id,
       timeline: {
-        create: { step: 1, title: "تم إنشاء الطلب", completedAt: new Date() },
+        // Who raised it. «المرسل» in a section's incoming table (answer #12)
+        // reads this to say «طلب مباشر من المريض» rather than guessing.
+        create: {
+          step: 1,
+          title: "تم إنشاء الطلب",
+          completedAt: new Date(),
+          completedBy: identity.userId,
+        },
       },
     },
     select: { id: true, orderNumber: true },

@@ -51,6 +51,7 @@ const STAGES: readonly Stage[] = [
   { key: "in_progress", label: "قيد التنفيذ", tone: "warning" },
   { key: "completed", label: "مكتملة", tone: "positive" },
   { key: "cancelled", label: "ملغاة", tone: "danger" },
+  { key: "rejected", label: "مرفوضة", tone: "danger" },
 ];
 
 /** What the RECIPIENT may move a referral to. Mirrors the server's machine. */

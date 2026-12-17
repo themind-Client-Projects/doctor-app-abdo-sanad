@@ -21,6 +21,7 @@ import {
   Stethoscope,
   ScanLine,
   Share2,
+  Inbox,
 } from "lucide-react";
 import { usePartnerMe } from "@/hooks/use-partner-me";
 
@@ -44,6 +45,7 @@ const roleMenus: Record<string, { label: string; icon: React.ReactNode; href: st
   LAB: [
     { label: "الرئيسية", icon: <LayoutDashboard size={20} />, href: "/dashboard" },
     { label: "المرضى", icon: <Users size={20} />, href: "/dashboard/patients" },
+    { label: "الطلبات الواردة", icon: <Inbox size={20} />, href: "/dashboard/incoming" },
     { label: "العينات", icon: <FlaskConical size={20} />, href: "/dashboard/samples" },
     { label: "المالية", icon: <Wallet size={20} />, href: "/dashboard/finance" },
     { label: "الإشعارات", icon: <Bell size={20} />, href: "/dashboard/notifications" },
@@ -52,6 +54,7 @@ const roleMenus: Record<string, { label: string; icon: React.ReactNode; href: st
   PHARMACY: [
     { label: "الرئيسية", icon: <LayoutDashboard size={20} />, href: "/dashboard" },
     { label: "المرضى", icon: <Users size={20} />, href: "/dashboard/patients" },
+    { label: "الطلبات الواردة", icon: <Inbox size={20} />, href: "/dashboard/incoming" },
     { label: "الوصفات", icon: <Pill size={20} />, href: "/dashboard/prescriptions" },
     { label: "المالية", icon: <Wallet size={20} />, href: "/dashboard/finance" },
     { label: "الإشعارات", icon: <Bell size={20} />, href: "/dashboard/notifications" },
@@ -77,6 +80,7 @@ const roleMenus: Record<string, { label: string; icon: React.ReactNode; href: st
   RADIOLOGY: [
     { label: "الرئيسية", icon: <LayoutDashboard size={20} />, href: "/dashboard" },
     { label: "المرضى", icon: <Users size={20} />, href: "/dashboard/patients" },
+    { label: "الطلبات الواردة", icon: <Inbox size={20} />, href: "/dashboard/incoming" },
     { label: "طلبات الأشعة", icon: <ScanLine size={20} />, href: "/dashboard/imaging" },
     { label: "المالية", icon: <Wallet size={20} />, href: "/dashboard/finance" },
     { label: "الإشعارات", icon: <Bell size={20} />, href: "/dashboard/notifications" },

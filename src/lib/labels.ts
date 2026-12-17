@@ -252,7 +252,44 @@ export const REFERRAL_STATUS_LABELS = {
   in_progress: "قيد التنفيذ",
   completed: "مكتملة",
   cancelled: "ملغاة",
+  rejected: "مرفوضة",
 } as const;
+
+/**
+ * جدول العمل الوارد — «جديد · قيد التجهيز · جاهز · مكتمل/مُرسَل · مرفوض», the
+ * five states the owner listed in answer #13, keyed by `IncomingStage`.
+ */
+export const INCOMING_STAGE_LABELS = {
+  new: "جديد",
+  received: "قيد التجهيز",
+  prepared: "جاهز",
+  sent: "مكتمل/مُرسَل",
+  rejected: "مرفوض",
+} as const;
+
+/** Where each work item came from — shown under the patient's name. */
+export const INCOMING_SOURCE_LABELS = {
+  order: "طلب",
+  prescription: "وصفة",
+  referral: "إحالة",
+} as const;
+
+/**
+ * «يُطلب اختيار سبب سريع» — answer #15. The owner asked for a quick pick and did
+ * not list the reasons for sections (he did for the nurse and driver in #35:
+ * مشغول / خارج المنطقة / ظرف طارئ), so this list starts from those three and
+ * adds the one a lab or pharmacy most often has — not offering the test or the
+ * drug at all. «أخرى» requires a written note.
+ */
+export const INCOMING_REJECT_REASON_LABELS = {
+  not_available: "الخدمة أو الصنف غير متوفر لدينا",
+  busy: "مشغول — لا نستطيع التنفيذ الآن",
+  out_of_area: "خارج المنطقة",
+  emergency: "ظرف طارئ",
+  other: "أخرى",
+} as const;
+
+export type IncomingRejectReason = keyof typeof INCOMING_REJECT_REASON_LABELS;
 
 /** `SettlementParty` — who takes a cut of an order. */
 export const SETTLEMENT_PARTY_LABELS = {

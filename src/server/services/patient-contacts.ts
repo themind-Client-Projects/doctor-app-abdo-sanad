@@ -40,3 +40,52 @@ export async function withPatients<T extends { patientId: string }>(
   const byId = await patientSummaries(rows.map((r) => r.patientId));
   return rows.map((row) => ({ ...row, patient: byId.get(row.patientId) ?? null }));
 }
+
+/**
+ * Where does each patient live, as one line a driver can act on?
+ *
+ * For work that carries no address of its own — a prescription, a referral —
+ * which is most of what reaches a pharmacy. Same fallback as the patients
+ * table: the default `Address` row first, then the governorate and area on the
+ * account. `User` holds no address column; addresses are their own rows.
+ */
+export async function patientHomeAddresses(
+  patientIds: readonly string[]
+): Promise<Map<string, string | null>> {
+  const unique = [...new Set(patientIds.filter(Boolean))];
+  if (unique.length === 0) return new Map();
+
+  const users = await prisma.user.findMany({
+    where: { id: { in: unique } },
+    select: {
+      id: true,
+      area: true,
+      governorate: { select: { name: true } },
+      addresses: {
+        where: { isDefault: true, deletedAt: null },
+        take: 1,
+        select: {
+          street: true,
+          landmark: true,
+          area: true,
+          governorate: { select: { name: true } },
+        },
+      },
+    },
+  });
+
+  return new Map(
+    users.map((u) => {
+      const home = u.addresses[0];
+      const line = [
+        home?.governorate?.name ?? u.governorate?.name,
+        home?.area ?? u.area,
+        home?.street,
+        home?.landmark,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      return [u.id, line || null];
+    })
+  );
+}

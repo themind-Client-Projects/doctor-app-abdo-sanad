@@ -1,0 +1,1124 @@
+import type { IncomingWork, Prisma } from "@prisma/client";
+import { prisma } from "@/lib/prisma";
+import type { Identity } from "@/lib/api-auth";
+import { PROVIDER_SLOT, PROVIDER_SLOTS_IN_PRECEDENCE, type ProviderSlot } from "@/lib/order-slots";
+import {
+  INCOMING_REJECT_REASON_LABELS,
+  REFERRAL_STATUS_LABELS,
+  SERVICE_TYPE_LABELS,
+  labelOf,
+  type IncomingRejectReason,
+} from "@/lib/labels";
+import { patientHomeAddresses } from "@/server/services/patient-contacts";
+import {
+  ACTION_FOR_STAGE,
+  OPEN_STAGES,
+  PRESCRIPTION_STATUS_AT,
+  REFERRAL_STATUS_AT,
+  canReject,
+  combinedStage,
+  isForward,
+  nextAction,
+  previousStage,
+  stageFromSource,
+  undoVerdict,
+  type IncomingAction,
+  type IncomingSource,
+  type IncomingStage,
+  type Stamps,
+} from "@/server/services/incoming-rules";
+
+/**
+ * جدول العمل الوارد — the database half. Rules live in `incoming-rules.ts`.
+ *
+ * Owner's answers #9–#16, with four calls the user made where the owner's text
+ * did not decide (2026-12-17):
+ *  - the table carries orders, prescriptions AND referrals — «جميع الطلبات
+ *    الواردة» — not just call-centre orders;
+ *  - the existing العينات / الوصفات / طلبات الأشعة screens stay beside it;
+ *  - «أرسلت» records the work as done but does not complete or settle an
+ *    order: completion still belongs to operations, and the provider-confirms-
+ *    cash flow of answer #38 is its own piece of work;
+ *  - a rejected order goes back to the call centre (#15), but a rejected
+ *    prescription or referral goes back to the DOCTOR who wrote it — the call
+ *    centre never routed it and has no screen to route it from.
+ */
+
+export const SECTION_ROLES = ["LAB", "PHARMACY", "RADIOLOGY"] as const;
+export type SectionRole = (typeof SECTION_ROLES)[number];
+
+function isSectionRole(role: string): role is SectionRole {
+  return (SECTION_ROLES as readonly string[]).includes(role);
+}
+
+/** Which order column holds an assignment to each kind of section. */
+const SECTION_SLOT = {
+  LAB: PROVIDER_SLOT.LAB,
+  PHARMACY: PROVIDER_SLOT.PHARMACY,
+  RADIOLOGY: PROVIDER_SLOT.RADIOLOGY,
+} as const satisfies Record<SectionRole, ProviderSlot>;
+
+export class IncomingError extends Error {
+  constructor(
+    readonly status: 400 | 403 | 404 | 409 | 422,
+    message: string
+  ) {
+    super(message);
+    this.name = "IncomingError";
+  }
+}
+
+/**
+ * Whose work is this caller looking at?
+ *
+ * A section sees its own. SUPER_ADMIN sees every section's, because answer #11
+ * makes the admin the only one who can undo a step after five minutes — they
+ * need a place to find the row. OPERATIONS is not given it: they route work,
+ * they do not undo a section's record of doing it.
+ */
+type Scope = { kind: "section"; partnerId: string; role: SectionRole } | { kind: "admin" };
+
+export function scopeFor(identity: Identity): Scope {
+  if (identity.role === "SUPER_ADMIN") return { kind: "admin" };
+  if (isSectionRole(identity.role) && identity.partnerId) {
+    return { kind: "section", partnerId: identity.partnerId, role: identity.role };
+  }
+  // A section account with no partner row would otherwise match everything
+  // through an empty filter. Fails closed.
+  throw new IncomingError(403, "هذا الحساب غير مرتبط بقسم");
+}
+
+/* ------------------------------- the row ---------------------------------- */
+
+export type IncomingSender = {
+  /** «اسم الطبيب المُحيل» / «موظف مركز الاتصال» / «طلب مباشر من المريض» — #12. */
+  kind: "referrer" | "call_centre" | "patient";
+  label: string;
+  name: string | null;
+};
+
+export type IncomingRow = {
+  /** Unique per row on screen — an archived rejection and a later re-send of
+   *  the same order are two rows. */
+  key: string;
+  workId: string | null;
+  sourceType: IncomingSource;
+  sourceId: string;
+  partnerId: string;
+  /** Only filled for the admin, who sees every section's work at once. */
+  partnerName: string | null;
+  reference: string;
+  title: string;
+  patient: { id: string; name: string | null; phone: string | null };
+  address: string | null;
+  sender: IncomingSender;
+  arrivedAt: Date;
+  /** #14 — the full amount to collect, from the moment the work arrives.
+   *  `null` when nothing has priced it: a prescription or referral carries no
+   *  price, and an unpriced order has none yet. Never a guessed zero. */
+  amount: number | null;
+  currency: string;
+  stage: IncomingStage;
+  receivedAt: Date | null;
+  preparedAt: Date | null;
+  sentAt: Date | null;
+  rejectedAt: Date | null;
+  rejectReason: string | null;
+  next: "receive" | "prepare" | "send" | null;
+  canReject: boolean;
+  undo: { allowed: boolean; until: Date | null; reason: string | null };
+  /** Prescriptions folded into this order row — see `listIncoming`. */
+  linkedPrescriptions: number;
+};
+
+/** The source half of a row, before the section's presses are laid on it. */
+type Candidate = Omit<
+  IncomingRow,
+  | "key"
+  | "workId"
+  | "partnerName"
+  | "stage"
+  | "receivedAt"
+  | "preparedAt"
+  | "sentAt"
+  | "rejectedAt"
+  | "rejectReason"
+  | "next"
+  | "canReject"
+  | "undo"
+> & { status: string; touchedAt: Date };
+
+/* ------------------------------- loaders ---------------------------------- */
+
+const ORDER_SELECT = {
+  id: true,
+  orderNumber: true,
+  patientId: true,
+  patientName: true,
+  patientPhone: true,
+  serviceType: true,
+  status: true,
+  area: true,
+  address: true,
+  totalAmount: true,
+  currency: true,
+  createdAt: true,
+  updatedAt: true,
+  assignedLabId: true,
+  assignedPharmacyId: true,
+  assignedRadiologyId: true,
+  operationsEmployeeId: true,
+  governorate: { select: { name: true } },
+  referringPartner: { select: { name: true, type: true } },
+  timeline: { where: { step: 1 }, select: { completedBy: true } },
+  prescriptions: { where: { deletedAt: null }, select: { id: true, pharmacyId: true } },
+} satisfies Prisma.OrderSelect;
+
+type OrderRecord = Prisma.OrderGetPayload<{ select: typeof ORDER_SELECT }>;
+
+const PRESCRIPTION_SELECT = {
+  id: true,
+  patientId: true,
+  pharmacyId: true,
+  orderId: true,
+  status: true,
+  medications: true,
+  createdAt: true,
+  updatedAt: true,
+  doctor: { select: { user: { select: { name: true } } } },
+} satisfies Prisma.PrescriptionSelect;
+
+type PrescriptionRecord = Prisma.PrescriptionGetPayload<{ select: typeof PRESCRIPTION_SELECT }>;
+
+const REFERRAL_SELECT = {
+  id: true,
+  seq: true,
+  title: true,
+  status: true,
+  toPartnerId: true,
+  patientId: true,
+  patientName: true,
+  patientPhone: true,
+  createdAt: true,
+  updatedAt: true,
+  fromPartner: { select: { name: true, type: true } },
+} satisfies Prisma.ComplexReferralSelect;
+
+type ReferralRecord = Prisma.ComplexReferralGetPayload<{ select: typeof REFERRAL_SELECT }>;
+
+/** The sections an order is assigned to — one row for each. */
+function orderPairs(orders: OrderRecord[], scope: Scope): Pair<OrderRecord>[] {
+  return orders.flatMap((o) => orderPartners(o, scope).map((partnerId) => ({ record: o, partnerId })));
+}
+
+function orderPartners(o: OrderRecord, scope: Scope): string[] {
+  if (scope.kind === "section") {
+    const held = o[SECTION_SLOT[scope.role]];
+    return held === scope.partnerId ? [scope.partnerId] : [];
+  }
+  return [o.assignedLabId, o.assignedPharmacyId, o.assignedRadiologyId].filter(
+    (id): id is string => Boolean(id)
+  );
+}
+
+/**
+ * «المرسل» — answer #12.
+ *
+ * A referring complex member is named first: that is the «الطبيب المُحيل». Then
+ * whoever RAISED the order, read from the creation step: an operations account
+ * is the call centre, a patient account is «طلب مباشر من المريض».
+ *
+ * Orders created before the creation step recorded its author fall back to the
+ * employee who accepted the order. That is the call centre when one handled it
+ * and the patient otherwise — the best the stored record can say, and the
+ * fallback stops mattering as those orders age out.
+ */
+function orderSender(
+  o: OrderRecord,
+  users: Map<string, { name: string | null; role: string }>
+): IncomingSender {
+  if (o.referringPartner) {
+    return {
+      kind: "referrer",
+      label: o.referringPartner.type === "DOCTOR" ? "الطبيب المُحيل" : "مُحيل",
+      name: o.referringPartner.name,
+    };
+  }
+  const creatorId = o.timeline[0]?.completedBy ?? null;
+  const creator = creatorId ? users.get(creatorId) : undefined;
+  if (creator) {
+    return creator.role === "PATIENT"
+      ? { kind: "patient", label: "طلب مباشر من المريض", name: null }
+      : { kind: "call_centre", label: "مركز الاتصال", name: creator.name };
+  }
+  const employee = o.operationsEmployeeId ? users.get(o.operationsEmployeeId) : undefined;
+  if (employee) return { kind: "call_centre", label: "مركز الاتصال", name: employee.name };
+  return { kind: "patient", label: "طلب مباشر من المريض", name: null };
+}
+
+/** A source record as seen by one section — one table row's worth. */
+type Pair<R> = { record: R; partnerId: string };
+
+async function orderCandidates(pairs: Pair<OrderRecord>[]): Promise<Candidate[]> {
+  const orders = pairs.map((p) => p.record);
+  const userIds = orders.flatMap((o) =>
+    [o.timeline[0]?.completedBy, o.operationsEmployeeId].filter((id): id is string => Boolean(id))
+  );
+  const users = new Map(
+    (
+      await prisma.user.findMany({
+        where: { id: { in: [...new Set(userIds)] } },
+        select: { id: true, name: true, role: true },
+      })
+    ).map((u) => [u.id, u])
+  );
+
+  return pairs.map(({ record: o, partnerId }) => ({
+      sourceType: "order" as const,
+      sourceId: o.id,
+      partnerId,
+      reference: `#${o.orderNumber.slice(-8)}`,
+      title: labelOf(SERVICE_TYPE_LABELS, o.serviceType),
+      patient: { id: o.patientId, name: o.patientName, phone: o.patientPhone },
+      address: [o.governorate?.name, o.area, o.address].filter(Boolean).join(" · ") || null,
+      sender: orderSender(o, users),
+      arrivedAt: o.createdAt,
+      amount: o.totalAmount === null ? null : Number(o.totalAmount),
+      currency: o.currency,
+      status: o.status,
+      touchedAt: o.updatedAt,
+      linkedPrescriptions: o.prescriptions.filter((p) => p.pharmacyId === partnerId).length,
+  }));
+}
+
+async function prescriptionCandidates(pairs: Pair<PrescriptionRecord>[]): Promise<Candidate[]> {
+  const ids = pairs.map((r) => r.record.patientId);
+  const [people, homes] = await Promise.all([
+    prisma.user.findMany({
+      where: { id: { in: [...new Set(ids)] } },
+      select: { id: true, name: true, phone: true },
+    }),
+    patientHomeAddresses(ids),
+  ]);
+  const byId = new Map(people.map((u) => [u.id, u]));
+
+  return pairs.map(({ record: p, partnerId }) => {
+    const person = byId.get(p.patientId);
+    const drugs = Array.isArray(p.medications) ? p.medications.length : 0;
+    return {
+        sourceType: "prescription" as const,
+        sourceId: p.id,
+        partnerId,
+        reference: p.id.slice(-8),
+        title: drugs > 0 ? `وصفة — ${drugs} ${drugs === 1 ? "صنف" : "أصناف"}` : "وصفة طبية",
+        patient: { id: p.patientId, name: person?.name ?? null, phone: person?.phone ?? null },
+        address: homes.get(p.patientId) ?? null,
+        sender: { kind: "referrer" as const, label: "الطبيب المُحيل", name: p.doctor.user.name },
+        arrivedAt: p.createdAt,
+        amount: null,
+        currency: "IQD",
+        status: p.status,
+        touchedAt: p.updatedAt,
+        linkedPrescriptions: 0,
+    };
+  });
+}
+
+async function referralCandidates(pairs: Pair<ReferralRecord>[]): Promise<Candidate[]> {
+  const homes = await patientHomeAddresses(pairs.map((r) => r.record.patientId));
+  return pairs.map(({ record: r, partnerId }) => ({
+    sourceType: "referral" as const,
+    sourceId: r.id,
+    partnerId,
+    reference: `REF-${r.seq}`,
+    title: r.title,
+    patient: { id: r.patientId, name: r.patientName, phone: r.patientPhone },
+    address: homes.get(r.patientId) ?? null,
+    sender: {
+      kind: "referrer" as const,
+      label: r.fromPartner.type === "DOCTOR" ? "الطبيب المُحيل" : "مُحيل",
+      name: r.fromPartner.name,
+    },
+    arrivedAt: r.createdAt,
+    amount: null,
+    currency: "IQD",
+    status: r.status,
+    touchedAt: r.updatedAt,
+    linkedPrescriptions: 0,
+  }));
+}
+
+/* ----------------------------- assembling --------------------------------- */
+
+const keyOf = (partnerId: string, type: string, id: string) => `${partnerId}:${type}:${id}`;
+
+function stampsOf(work: IncomingWork | null): Stamps | null {
+  if (!work) return null;
+  return {
+    receivedAt: work.receivedAt,
+    preparedAt: work.preparedAt,
+    sentAt: work.sentAt,
+    rejectedAt: work.rejectedAt,
+  };
+}
+
+function toRow(
+  c: Candidate,
+  work: IncomingWork | null,
+  opts: { isAdmin: boolean; now: Date; partnerNames: Map<string, string> }
+): IncomingRow {
+  const stamps = stampsOf(work);
+  const sourceStage = stageFromSource(c.sourceType, c.status);
+  const stage = combinedStage(stamps, sourceStage);
+  const verdict = undoVerdict({
+    stamps,
+    source: c.sourceType,
+    sourceStage,
+    isAdmin: opts.isAdmin,
+    now: opts.now,
+  });
+  // The admin may only undo. The presses are the section's own record of its
+  // own work; the admin recording them on its behalf would put a name on a
+  // step that person never took.
+  const next = opts.isAdmin ? null : nextAction(stage);
+
+  const { status: _status, touchedAt: _touchedAt, ...rest } = c;
+  void _status;
+  void _touchedAt;
+  return {
+    ...rest,
+    key: work ? `${work.id}` : keyOf(c.partnerId, c.sourceType, c.sourceId),
+    workId: work?.id ?? null,
+    partnerName: opts.isAdmin ? (opts.partnerNames.get(c.partnerId) ?? null) : null,
+    stage,
+    receivedAt: work?.receivedAt ?? null,
+    preparedAt: work?.preparedAt ?? null,
+    sentAt: work?.sentAt ?? null,
+    rejectedAt: work?.rejectedAt ?? null,
+    rejectReason: work?.rejectReason ?? null,
+    next,
+    canReject: !opts.isAdmin && canReject(stage),
+    undo: verdict.allowed
+      ? { allowed: true, until: verdict.until, reason: null }
+      : { allowed: false, until: null, reason: verdict.reason },
+  };
+}
+
+/** The open (not rejected) work row for each key — the newest if several. */
+async function openWork(keys: { partnerId: string; sourceType: string; sourceId: string }[]) {
+  if (keys.length === 0) return new Map<string, IncomingWork>();
+  const rows = await prisma.incomingWork.findMany({
+    where: {
+      rejectedAt: null,
+      OR: keys.map((k) => ({ partnerId: k.partnerId, sourceType: k.sourceType, sourceId: k.sourceId })),
+    },
+    orderBy: { createdAt: "desc" },
+  });
+  const map = new Map<string, IncomingWork>();
+  for (const w of rows) {
+    const k = keyOf(w.partnerId, w.sourceType, w.sourceId);
+    if (!map.has(k)) map.set(k, w);
+  }
+  return map;
+}
+
+async function partnerNames(ids: string[], isAdmin: boolean) {
+  if (!isAdmin || ids.length === 0) return new Map<string, string>();
+  const rows = await prisma.partner.findMany({
+    where: { id: { in: [...new Set(ids)] } },
+    select: { id: true, name: true },
+  });
+  return new Map(rows.map((p) => [p.id, p.name]));
+}
+
+/** Platform-wide, a «section» is any partner of the three section types. */
+const SECTION_PARTNER = { type: { in: [...SECTION_ROLES] } } satisfies Prisma.PartnerWhereInput;
+
+function orderWhere(scope: Scope): Prisma.OrderWhereInput {
+  if (scope.kind === "section") return { [SECTION_SLOT[scope.role]]: scope.partnerId };
+  return {
+    OR: [
+      { assignedLabId: { not: null } },
+      { assignedPharmacyId: { not: null } },
+      { assignedRadiologyId: { not: null } },
+    ],
+  };
+}
+
+function prescriptionWhere(scope: Scope): Prisma.PrescriptionWhereInput | null {
+  if (scope.kind === "admin") return { pharmacyId: { not: null } };
+  return scope.role === "PHARMACY" ? { pharmacyId: scope.partnerId } : null;
+}
+
+function referralWhere(scope: Scope): Prisma.ComplexReferralWhereInput {
+  return scope.kind === "section"
+    ? { toPartnerId: scope.partnerId }
+    : { toPartner: SECTION_PARTNER };
+}
+
+const LIMIT = 200;
+
+/**
+ * «الطلبات الجارية» — work still to do. Answer #16 moves a row out of here
+ * once it is sent; until then it stays, however old.
+ */
+async function listCurrent(scope: Scope, now: Date): Promise<IncomingRow[]> {
+  const rxWhere = prescriptionWhere(scope);
+  const [orders, prescriptions, referrals] = await Promise.all([
+    prisma.order.findMany({
+      where: {
+        AND: [orderWhere(scope), { deletedAt: null, status: { notIn: ["COMPLETED", "CANCELLED"] } }],
+      },
+      select: ORDER_SELECT,
+      orderBy: { createdAt: "desc" },
+      take: LIMIT,
+    }),
+    rxWhere
+      ? prisma.prescription.findMany({
+          where: { AND: [rxWhere, { deletedAt: null, status: { in: ["new", "preparing", "ready"] } }] },
+          select: PRESCRIPTION_SELECT,
+          orderBy: { createdAt: "desc" },
+          take: LIMIT,
+        })
+      : Promise.resolve([] as PrescriptionRecord[]),
+    prisma.complexReferral.findMany({
+      where: { AND: [referralWhere(scope), { status: { in: ["sent", "received", "in_progress"] } }] },
+      select: REFERRAL_SELECT,
+      orderBy: { createdAt: "desc" },
+      take: LIMIT,
+    }),
+  ]);
+
+  const orderRows = await orderCandidates(orderPairs(orders, scope));
+
+  // A medicine-delivery order and the prescription it carries are ONE piece of
+  // work for the pharmacy holding both. Listing both gave the pharmacy two
+  // rows to press through for one hand-over, and two amounts' worth of
+  // confusion, so the prescription folds into its order's row — which is the
+  // one with an address and an amount — and pressing the order's buttons
+  // moves the prescription with it.
+  const heldOrders = new Set(orderRows.map((c) => keyOf(c.partnerId, "order", c.sourceId)));
+  const rxRows = await prescriptionCandidates(
+    prescriptions.flatMap((p) =>
+      p.pharmacyId && !(p.orderId && heldOrders.has(keyOf(p.pharmacyId, "order", p.orderId)))
+        ? [{ record: p, partnerId: p.pharmacyId }]
+        : []
+    )
+  );
+  const refRows = await referralCandidates(referrals.map((r) => ({ record: r, partnerId: r.toPartnerId })));
+
+  const candidates = [...orderRows, ...rxRows, ...refRows];
+  const [work, names] = await Promise.all([
+    openWork(candidates),
+    partnerNames(
+      candidates.map((c) => c.partnerId),
+      scope.kind === "admin"
+    ),
+  ]);
+  const opts = { isAdmin: scope.kind === "admin", now, partnerNames: names };
+
+  return candidates
+    .map((c) => toRow(c, work.get(keyOf(c.partnerId, c.sourceType, c.sourceId)) ?? null, opts))
+    .filter((r) => OPEN_STAGES.includes(r.stage))
+    .sort((a, b) => b.arrivedAt.getTime() - a.arrivedAt.getTime());
+}
+
+/**
+ * «الطلبات المكتملة / الأرشيف» — answer #16: sent work leaves the running list
+ * but stays on record. Rejections live here too, with their reason.
+ *
+ * Two ways in, because two things finish work: a press of «أرسلت» or «رفض»
+ * here (an `IncomingWork` row), and the source reaching its own end on another
+ * screen (a prescription dispensed from الوصفات, an order completed by
+ * operations). A rejected order no longer points at the section at all — the
+ * slot was cleared when it went back — so the work row is the only thing that
+ * still knows the section ever had it.
+ */
+async function listArchive(scope: Scope, now: Date): Promise<IncomingRow[]> {
+  const partnerFilter: Prisma.IncomingWorkWhereInput =
+    scope.kind === "section" ? { partnerId: scope.partnerId } : {};
+  const rxWhere = prescriptionWhere(scope);
+
+  const [closedWork, doneOrders, doneRx, doneRefs] = await Promise.all([
+    prisma.incomingWork.findMany({
+      where: { ...partnerFilter, OR: [{ sentAt: { not: null } }, { rejectedAt: { not: null } }] },
+      orderBy: { updatedAt: "desc" },
+      take: LIMIT,
+    }),
+    prisma.order.findMany({
+      where: { AND: [orderWhere(scope), { deletedAt: null, status: "COMPLETED" }] },
+      select: ORDER_SELECT,
+      orderBy: { updatedAt: "desc" },
+      take: LIMIT,
+    }),
+    rxWhere
+      ? prisma.prescription.findMany({
+          where: { AND: [rxWhere, { deletedAt: null, status: { in: ["delivered", "returned"] } }] },
+          select: PRESCRIPTION_SELECT,
+          orderBy: { updatedAt: "desc" },
+          take: LIMIT,
+        })
+      : Promise.resolve([] as PrescriptionRecord[]),
+    prisma.complexReferral.findMany({
+      where: { AND: [referralWhere(scope), { status: { in: ["completed", "rejected"] } }] },
+      select: REFERRAL_SELECT,
+      orderBy: { updatedAt: "desc" },
+      take: LIMIT,
+    }),
+  ]);
+
+  const idsOf = (type: IncomingSource) =>
+    closedWork.filter((w) => w.sourceType === type).map((w) => w.sourceId);
+
+  // The sources behind closed work rows, fetched by id — wherever they now point.
+  const [wOrders, wRx, wRefs] = await Promise.all([
+    prisma.order.findMany({ where: { id: { in: idsOf("order") } }, select: ORDER_SELECT }),
+    prisma.prescription.findMany({ where: { id: { in: idsOf("prescription") } }, select: PRESCRIPTION_SELECT }),
+    prisma.complexReferral.findMany({ where: { id: { in: idsOf("referral") } }, select: REFERRAL_SELECT }),
+  ]);
+
+  // One candidate per closed work row, as seen by THAT row's section.
+  const pairsFor = <R extends { id: string }>(type: IncomingSource, records: R[]): Pair<R>[] => {
+    const byId = new Map(records.map((r) => [r.id, r]));
+    const seen = new Set<string>();
+    return closedWork.flatMap((w) => {
+      const record = w.sourceType === type ? byId.get(w.sourceId) : undefined;
+      const k = keyOf(w.partnerId, type, w.sourceId);
+      if (!record || seen.has(k)) return [];
+      seen.add(k);
+      return [{ record, partnerId: w.partnerId }];
+    });
+  };
+  const fromWork = [
+    ...(await orderCandidates(pairsFor("order", wOrders))),
+    ...(await prescriptionCandidates(pairsFor("prescription", wRx))),
+    ...(await referralCandidates(pairsFor("referral", wRefs))),
+  ];
+  const candidateFor = new Map(fromWork.map((c) => [keyOf(c.partnerId, c.sourceType, c.sourceId), c]));
+
+  // Work finished elsewhere, which no press here closed.
+  const sentHere = new Set(
+    closedWork.filter((w) => w.sentAt).map((w) => keyOf(w.partnerId, w.sourceType, w.sourceId))
+  );
+  const finishedElsewhere = [
+    ...(await orderCandidates(orderPairs(doneOrders, scope))),
+    ...(await prescriptionCandidates(
+      doneRx.flatMap((p) => (p.pharmacyId ? [{ record: p, partnerId: p.pharmacyId }] : []))
+    )),
+    ...(await referralCandidates(doneRefs.map((r) => ({ record: r, partnerId: r.toPartnerId })))),
+  ].filter((c) => !sentHere.has(keyOf(c.partnerId, c.sourceType, c.sourceId)));
+
+  const [open, names] = await Promise.all([
+    openWork(finishedElsewhere),
+    partnerNames(
+      [...closedWork.map((w) => w.partnerId), ...finishedElsewhere.map((c) => c.partnerId)],
+      scope.kind === "admin"
+    ),
+  ]);
+  const opts = { isAdmin: scope.kind === "admin", now, partnerNames: names };
+
+  const rows: { row: IncomingRow; at: Date }[] = [];
+  const seenRejectedReferral = new Set<string>();
+  for (const w of closedWork) {
+    const c = candidateFor.get(keyOf(w.partnerId, w.sourceType, w.sourceId));
+    if (!c) continue; // the source was hard-deleted; nothing left to show
+    rows.push({ row: toRow(c, w, opts), at: w.sentAt ?? w.rejectedAt ?? w.updatedAt });
+    if (w.rejectedAt && w.sourceType === "referral") {
+      seenRejectedReferral.add(keyOf(w.partnerId, w.sourceType, w.sourceId));
+    }
+  }
+  for (const c of finishedElsewhere) {
+    const k = keyOf(c.partnerId, c.sourceType, c.sourceId);
+    // A referral rejected HERE is already listed through its work row, with
+    // the reason; its own `rejected` status would list it a second time.
+    if (seenRejectedReferral.has(k)) continue;
+    rows.push({ row: toRow(c, open.get(k) ?? null, opts), at: c.touchedAt });
+  }
+
+  return rows
+    .sort((a, b) => b.at.getTime() - a.at.getTime())
+    .slice(0, LIMIT)
+    .map((r) => r.row);
+}
+
+export async function listIncoming(
+  identity: Identity,
+  tab: "current" | "archive",
+  now = new Date()
+): Promise<IncomingRow[]> {
+  const scope = scopeFor(identity);
+  return tab === "current" ? listCurrent(scope, now) : listArchive(scope, now);
+}
+
+/* ------------------------------- actions ---------------------------------- */
+
+const STAMP = {
+  received: { at: "receivedAt", by: "receivedById" },
+  prepared: { at: "preparedAt", by: "preparedById" },
+  sent: { at: "sentAt", by: "sentById" },
+} as const;
+
+const ACTION_LABEL: Record<"receive" | "prepare" | "send", string> = {
+  receive: "استلمت",
+  prepare: "جهزت",
+  send: "أرسلت",
+};
+
+type Loaded =
+  | { type: "order"; record: OrderRecord; status: string; pointsHere: boolean }
+  | {
+      type: "prescription";
+      record: PrescriptionRecord & { expiresAt: Date | null; doctorUserId: string };
+      status: string;
+      pointsHere: boolean;
+    }
+  | {
+      type: "referral";
+      record: ReferralRecord & { resultSummary: string | null; fromUserId: string | null };
+      status: string;
+      pointsHere: boolean;
+    };
+
+async function loadSource(
+  type: IncomingSource,
+  id: string,
+  partnerId: string,
+  role: SectionRole | null
+): Promise<Loaded> {
+  switch (type) {
+    case "order": {
+      const o = await prisma.order.findFirst({ where: { id, deletedAt: null }, select: ORDER_SELECT });
+      if (!o) break;
+      const slots = role ? [SECTION_SLOT[role]] : Object.values(SECTION_SLOT);
+      return { type, record: o, status: o.status, pointsHere: slots.some((s) => o[s] === partnerId) };
+    }
+    case "prescription": {
+      const p = await prisma.prescription.findFirst({
+        where: { id, deletedAt: null },
+        select: { ...PRESCRIPTION_SELECT, expiresAt: true, doctor: { select: { userId: true, user: { select: { name: true } } } } },
+      });
+      if (!p) break;
+      return {
+        type,
+        record: { ...p, doctorUserId: p.doctor.userId },
+        status: p.status,
+        pointsHere: p.pharmacyId === partnerId,
+      };
+    }
+    case "referral": {
+      const r = await prisma.complexReferral.findUnique({
+        where: { id },
+        select: {
+          ...REFERRAL_SELECT,
+          resultSummary: true,
+          fromPartner: { select: { name: true, type: true, userId: true } },
+        },
+      });
+      if (!r) break;
+      return {
+        type,
+        record: { ...r, fromUserId: r.fromPartner.userId },
+        status: r.status,
+        pointsHere: r.toPartnerId === partnerId,
+      };
+    }
+  }
+  throw new IncomingError(404, "الطلب غير موجود");
+}
+
+/** Raised inside a transaction when a guarded write found the row had moved. */
+class Raced extends Error {}
+
+function raced(): never {
+  throw new Raced();
+}
+
+export type ActInput = {
+  action: IncomingAction;
+  reason?: IncomingRejectReason;
+  note?: string;
+  /** The admin acts across sections, so must say whose work row it means. */
+  partnerId?: string;
+};
+
+/**
+ * Apply one press.
+ *
+ * Every write is guarded on the state it was decided against (`updateMany`
+ * with the old value in the `where`), so two presses landing together — the
+ * same button double-tapped, or the pharmacy's own screen moving the
+ * prescription at the same moment — produce one change and one 409, never two
+ * stamps or a status that skipped a rung.
+ */
+export async function actOnIncoming(
+  identity: Identity,
+  type: IncomingSource,
+  sourceId: string,
+  input: ActInput,
+  now = new Date()
+): Promise<void> {
+  const scope = scopeFor(identity);
+  const isAdmin = scope.kind === "admin";
+
+  if (isAdmin && input.action !== "undo") {
+    throw new IncomingError(403, "الأدمن يملك التراجع فقط — بقية الأزرار للقسم نفسه");
+  }
+  const partnerId = scope.kind === "section" ? scope.partnerId : input.partnerId;
+  if (!partnerId) throw new IncomingError(400, "حدّد القسم");
+  const role = scope.kind === "section" ? scope.role : null;
+
+  const source = await loadSource(type, sourceId, partnerId, role);
+
+  const work = await prisma.incomingWork.findFirst({
+    where: { partnerId, sourceType: type, sourceId, rejectedAt: null },
+    orderBy: { createdAt: "desc" },
+  });
+
+  // Pressing on work that is not yours — or no longer yours — is the same 404
+  // as work that does not exist, so ids cannot be probed. An undo is allowed
+  // on work that has since moved on, but only through a row this section wrote.
+  if (input.action === "undo" ? !work : !source.pointsHere) {
+    throw new IncomingError(404, "الطلب غير موجود");
+  }
+
+  const stamps = stampsOf(work);
+  const sourceStage = stageFromSource(type, source.status);
+  if (sourceStage === null) throw new IncomingError(409, "لم يعد هذا الطلب قائماً — أُلغي أو سُحب");
+  const stage = combinedStage(stamps, sourceStage);
+
+  try {
+    switch (input.action) {
+      case "receive":
+      case "prepare":
+      case "send":
+        await press(input.action, { source, work, stage, sourceStage, partnerId, identity, now });
+        return;
+      case "reject":
+        await reject({ source, work, stage, partnerId, identity, now, input, role: role! });
+        return;
+      case "undo":
+        await undo({ source, work: work!, sourceStage, partnerId, isAdmin, now, identity });
+        return;
+    }
+  } catch (error) {
+    if (error instanceof Raced) {
+      throw new IncomingError(409, "تغيّر هذا الطلب للتو — حدّث الصفحة وأعد المحاولة");
+    }
+    throw error;
+  }
+}
+
+async function press(
+  action: "receive" | "prepare" | "send",
+  ctx: {
+    source: Loaded;
+    work: IncomingWork | null;
+    stage: IncomingStage;
+    sourceStage: IncomingStage;
+    partnerId: string;
+    identity: Identity;
+    now: Date;
+  }
+) {
+  const { source, work, stage, sourceStage, partnerId, identity, now } = ctx;
+  const expected = nextAction(stage);
+  if (expected !== action) {
+    throw new IncomingError(
+      409,
+      expected
+        ? `الترتيب إجباري — الخطوة التالية «${ACTION_LABEL[expected]}»`
+        : "لا توجد خطوة تالية لهذا الطلب"
+    );
+  }
+  const target = (Object.keys(ACTION_FOR_STAGE) as (keyof typeof ACTION_FOR_STAGE)[]).find(
+    (s) => ACTION_FOR_STAGE[s] === action
+  )!;
+
+  if (action === "send" && source.type === "prescription") {
+    // "صالحة لمدة 30 يوماً" — the PATCH route refuses to dispense an expired
+    // prescription, and «أرسلت» dispenses it.
+    const expiresAt = source.record.expiresAt;
+    if (expiresAt && expiresAt.getTime() < now.getTime()) {
+      throw new IncomingError(422, "انتهت صلاحية الوصفة — يلزم إصدار وصفة جديدة");
+    }
+  }
+  if (action === "send" && source.type === "referral" && !source.record.resultSummary?.trim()) {
+    // A referral is only complete when it says what happened (referrals route).
+    // The result is written on the referrals screen, which is where decision
+    // #8 puts «إرفاق النتيجة».
+    throw new IncomingError(422, "اكتب نتيجة الإحالة من شاشة «الإحالات» قبل «أرسلت»");
+  }
+
+  const stamp = STAMP[target];
+  await prisma.$transaction(async (tx) => {
+    if (work) {
+      const n = await tx.incomingWork.updateMany({
+        where: { id: work.id, rejectedAt: null, [stamp.at]: null },
+        data: { [stamp.at]: now, [stamp.by]: identity.userId },
+      });
+      if (n.count === 0) raced();
+    } else {
+      await tx.incomingWork.create({
+        data: {
+          partnerId,
+          sourceType: source.type,
+          sourceId: source.record.id,
+          [stamp.at]: now,
+          [stamp.by]: identity.userId,
+        },
+      });
+    }
+    if (isForward(sourceStage, target)) {
+      await syncForward(tx, source, target, partnerId, identity, now);
+    }
+    // An order's own status is not moved: its ladder is the nurse's and the
+    // call centre's, and «أرسلت» deliberately does not complete it. But the
+    // prescription it carries is the pharmacy's to move.
+    if (source.type === "order") {
+      await syncLinkedPrescriptions(tx, source.record, partnerId, target, identity, now);
+    }
+  });
+}
+
+async function syncForward(
+  tx: Prisma.TransactionClient,
+  source: Loaded,
+  target: "received" | "prepared" | "sent",
+  partnerId: string,
+  identity: Identity,
+  now: Date
+) {
+  if (source.type === "prescription") {
+    const n = await tx.prescription.updateMany({
+      where: { id: source.record.id, status: source.status },
+      data: {
+        status: PRESCRIPTION_STATUS_AT[target],
+        ...(target === "sent" ? { dispensedAt: now, dispensedById: identity.userId } : {}),
+      },
+    });
+    if (n.count === 0) raced();
+    return;
+  }
+  if (source.type === "referral") {
+    const next = REFERRAL_STATUS_AT[target];
+    const n = await tx.complexReferral.updateMany({
+      where: { id: source.record.id, status: source.status },
+      data: {
+        status: next,
+        ...(target === "sent" ? { respondedAt: now, respondedById: identity.userId } : {}),
+      },
+    });
+    if (n.count === 0) raced();
+    await tx.referralEvent.create({
+      data: { referralId: source.record.id, status: next, byUserId: identity.userId },
+    });
+    await notifyReferralSender(tx, source.record, partnerId, labelOf(REFERRAL_STATUS_LABELS, next));
+  }
+}
+
+/** Move the prescriptions an order carries along with it — forward only. */
+async function syncLinkedPrescriptions(
+  tx: Prisma.TransactionClient,
+  order: OrderRecord,
+  partnerId: string,
+  target: "received" | "prepared" | "sent",
+  identity: Identity,
+  now: Date
+) {
+  const ids = order.prescriptions.filter((p) => p.pharmacyId === partnerId).map((p) => p.id);
+  if (ids.length === 0) return;
+  // Only those still BEHIND the target: one dispensed on the الوصفات screen
+  // already stays where it is.
+  const behind = (Object.entries(PRESCRIPTION_STATUS_AT) as [keyof typeof PRESCRIPTION_STATUS_AT, string][])
+    .filter(([stage]) => isForward(stage, target))
+    .map(([, status]) => status);
+  await tx.prescription.updateMany({
+    where: { id: { in: ids }, status: { in: behind } },
+    data: {
+      status: PRESCRIPTION_STATUS_AT[target],
+      ...(target === "sent" ? { dispensedAt: now, dispensedById: identity.userId } : {}),
+    },
+  });
+}
+
+async function notifyReferralSender(
+  tx: Prisma.TransactionClient,
+  referral: ReferralRecord & { fromUserId: string | null },
+  partnerId: string,
+  what: string,
+  title = "تحديث على إحالة"
+) {
+  if (!referral.fromUserId) return;
+  const me = await tx.partner.findUnique({ where: { id: partnerId }, select: { name: true } });
+  await tx.notification.create({
+    data: {
+      userId: referral.fromUserId,
+      title,
+      body: `${me?.name ?? "القسم"} — ${referral.patientName}: ${what}`,
+      type: "referral_update",
+    },
+  });
+}
+
+async function reject(ctx: {
+  source: Loaded;
+  work: IncomingWork | null;
+  stage: IncomingStage;
+  partnerId: string;
+  identity: Identity;
+  now: Date;
+  input: ActInput;
+  role: SectionRole;
+}) {
+  const { source, work, stage, partnerId, identity, now, input, role } = ctx;
+  if (!canReject(stage)) {
+    throw new IncomingError(409, "الرفض متاح للطلب الجديد فقط — قبل «استلمت»");
+  }
+  if (!input.reason) throw new IncomingError(400, "اختر سبب الرفض");
+  const note = input.note?.trim() || null;
+  if (input.reason === "other" && !note) throw new IncomingError(400, "اكتب سبب الرفض");
+  const reasonText = [INCOMING_REJECT_REASON_LABELS[input.reason], note].filter(Boolean).join(" — ");
+
+  await prisma.$transaction(async (tx) => {
+    const closing = { rejectedAt: now, rejectedById: identity.userId, rejectReason: reasonText };
+    if (work) {
+      const n = await tx.incomingWork.updateMany({
+        where: { id: work.id, rejectedAt: null, receivedAt: null },
+        data: closing,
+      });
+      if (n.count === 0) raced();
+    } else {
+      await tx.incomingWork.create({
+        data: { partnerId, sourceType: source.type, sourceId: source.record.id, ...closing },
+      });
+    }
+
+    switch (source.type) {
+      case "order": {
+        // «يعود الطلب لمركز الاتصال لتوجيهه لجهة أخرى». Clearing the slot is
+        // what returns it: the dispatch board lists ACCEPTED and ASSIGNED
+        // orders. If nobody else holds a part of it, ASSIGNED would now be a
+        // lie — it goes back to ACCEPTED, awaiting a provider. An order that
+        // still has (say) its nurse keeps its status.
+        const slot = SECTION_SLOT[role];
+        const othersHeld = await tx.order.findFirst({
+          where: {
+            id: source.record.id,
+            OR: PROVIDER_SLOTS_IN_PRECEDENCE.filter((s) => s !== slot).map((s) => ({ [s]: { not: null } })),
+          },
+          select: { id: true },
+        });
+        const n = await tx.order.updateMany({
+          where: { id: source.record.id, [slot]: partnerId },
+          data: {
+            [slot]: null,
+            ...(source.status === "ASSIGNED" && !othersHeld ? { status: "ACCEPTED" } : {}),
+          },
+        });
+        if (n.count === 0) raced();
+        return;
+      }
+      case "prescription": {
+        // Back to the doctor — and, by answer #24, a prescription with no
+        // pharmacy on it is one the patient picks a pharmacy for.
+        const n = await tx.prescription.updateMany({
+          where: { id: source.record.id, pharmacyId: partnerId, status: "new" },
+          data: { pharmacyId: null },
+        });
+        if (n.count === 0) raced();
+        const me = await tx.partner.findUnique({ where: { id: partnerId }, select: { name: true } });
+        await tx.notification.create({
+          data: {
+            userId: source.record.doctorUserId,
+            title: "رُفضت وصفة",
+            body: `${me?.name ?? "الصيدلية"} — ${reasonText}`,
+            type: "prescription_update",
+          },
+        });
+        return;
+      }
+      case "referral": {
+        const n = await tx.complexReferral.updateMany({
+          where: { id: source.record.id, toPartnerId: partnerId, status: "sent" },
+          data: { status: "rejected" },
+        });
+        if (n.count === 0) raced();
+        await tx.referralEvent.create({
+          data: { referralId: source.record.id, status: "rejected", byUserId: identity.userId, note: reasonText },
+        });
+        await notifyReferralSender(tx, source.record, partnerId, `رُفضت — ${reasonText}`, "رُفضت إحالة");
+        return;
+      }
+    }
+  });
+}
+
+async function undo(ctx: {
+  source: Loaded;
+  work: IncomingWork;
+  sourceStage: IncomingStage;
+  partnerId: string;
+  isAdmin: boolean;
+  now: Date;
+  identity: Identity;
+}) {
+  const { source, work, sourceStage, partnerId, isAdmin, now, identity } = ctx;
+  const verdict = undoVerdict({ stamps: stampsOf(work), source: source.type, sourceStage, isAdmin, now });
+  if (!verdict.allowed) throw new IncomingError(403, verdict.reason);
+
+  const step = verdict.stage;
+  const stamp = STAMP[step];
+  const back = previousStage(step);
+
+  await prisma.$transaction(async (tx) => {
+    // Back to «جديد» means no press at all — and «جديد» is the absence of a
+    // row, so the row goes rather than lingering with every stamp empty.
+    const guard = { id: work.id, rejectedAt: null, [stamp.at]: work[stamp.at] };
+    const n =
+      back === "new"
+        ? await tx.incomingWork.deleteMany({ where: guard })
+        : await tx.incomingWork.updateMany({ where: guard, data: { [stamp.at]: null, [stamp.by]: null } });
+    if (n.count === 0) raced();
+
+    // Put the source back only if it is still where THIS press put it. If the
+    // pharmacy has moved it on from its own screen since, that move stands.
+    if (source.type === "prescription" && source.status === PRESCRIPTION_STATUS_AT[step]) {
+      await tx.prescription.updateMany({
+        where: { id: source.record.id, status: source.status },
+        data: {
+          status: PRESCRIPTION_STATUS_AT[back],
+          ...(step === "sent" ? { dispensedAt: null, dispensedById: null } : {}),
+        },
+      });
+    }
+    if (source.type === "order") {
+      const ids = source.record.prescriptions.filter((p) => p.pharmacyId === partnerId).map((p) => p.id);
+      if (ids.length > 0) {
+        await tx.prescription.updateMany({
+          where: { id: { in: ids }, status: PRESCRIPTION_STATUS_AT[step] },
+          data: {
+            status: PRESCRIPTION_STATUS_AT[back],
+            ...(step === "sent" ? { dispensedAt: null, dispensedById: null } : {}),
+          },
+        });
+      }
+    }
+    if (source.type === "referral" && source.status === REFERRAL_STATUS_AT[step]) {
+      const prev = REFERRAL_STATUS_AT[back];
+      await tx.complexReferral.updateMany({
+        where: { id: source.record.id, status: source.status },
+        data: { status: prev },
+      });
+      // The track keeps both moves. Erasing the first would make the doctor's
+      // timeline disagree with the notification they already received.
+      await tx.referralEvent.create({
+        data: {
+          referralId: source.record.id,
+          status: prev,
+          byUserId: identity.userId,
+          note: "تراجع عن خطوة سُجّلت بالخطأ",
+        },
+      });
+    }
+  });
+}

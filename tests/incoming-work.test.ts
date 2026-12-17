@@ -1,0 +1,407 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { NextRequest } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { signAccessToken } from "@/lib/tokens";
+
+/**
+ * جدول العمل الوارد — owner's answers #9–#16, through the real handlers.
+ *
+ * Runs against the dev database on rows it creates and removes itself. Each
+ * block pins one sentence of the owner's: the forced order, reject-then-back-
+ * to-whoever-routed-it, the five-minute undo that only the admin outlives, and
+ * the archive tab that keeps sent and rejected work on record.
+ */
+
+type Who = { userId: string; partnerId: string | null; token: string };
+
+const started = new Date();
+const orderIds: string[] = [];
+const prescriptionIds: string[] = [];
+const referralIds: string[] = [];
+
+let lab: Who | null = null;
+let pharmacy: Who | null = null;
+let admin: Who | null = null;
+let otherLab: Who | null = null;
+let doctor: { userId: string; profileId: string; partnerId: string | null } | null = null;
+let patientId: string | null = null;
+
+async function who(where: object): Promise<Who | null> {
+  const u = await prisma.user.findFirst({
+    where: { deletedAt: null, isActive: true, ...where } as never,
+    select: { id: true, role: true, partner: { select: { id: true } }, doctorProfile: { select: { id: true } } },
+  });
+  if (!u) return null;
+  return {
+    userId: u.id,
+    partnerId: u.partner?.id ?? null,
+    token: await signAccessToken({
+      sub: u.id,
+      role: u.role,
+      partnerId: u.partner?.id ?? null,
+      doctorProfileId: u.doctorProfile?.id ?? null,
+    }),
+  };
+}
+
+function req(url: string, bearer: string, body?: unknown) {
+  return new NextRequest(`http://localhost${url}`, {
+    method: body === undefined ? "GET" : "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${bearer}` },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+}
+
+type Row = {
+  sourceType: string;
+  sourceId: string;
+  stage: string;
+  next: string | null;
+  canReject: boolean;
+  amount: number | null;
+  sender: { kind: string; label: string; name: string | null };
+  receivedAt: string | null;
+  rejectReason: string | null;
+  undo: { allowed: boolean };
+};
+
+async function list(bearer: string, tab: "current" | "archive" = "current"): Promise<Row[]> {
+  const { GET } = await import("@/app/api/incoming/route");
+  const res = await GET(req(`/api/incoming?tab=${tab}`, bearer), {} as never);
+  expect(res.status).toBe(200);
+  return (await res.json()).data;
+}
+
+async function press(bearer: string, source: string, id: string, body: Record<string, unknown>) {
+  const { POST } = await import("@/app/api/incoming/[source]/[id]/route");
+  return POST(req(`/api/incoming/${source}/${id}`, bearer, body), {
+    params: Promise.resolve({ source, id }),
+  } as never);
+}
+
+const find = (rows: Row[], id: string) => rows.find((r) => r.sourceId === id);
+
+async function makeOrder(extra: Record<string, unknown> = {}) {
+  const o = await prisma.order.create({
+    data: {
+      orderNumber: `TEST-IN-${Date.now()}-${Math.floor(Math.random() * 1e6)}`,
+      patientId: patientId ?? "test-patient",
+      patientName: "اختبار الوارد",
+      patientPhone: "9647700000001",
+      serviceType: "HOME_LAB_TEST",
+      status: "ASSIGNED",
+      source: "DIRECT",
+      area: "المنصور",
+      address: "زقاق 3",
+      totalAmount: 25000,
+      assignedLabId: lab!.partnerId,
+      ...extra,
+    } as never,
+  });
+  orderIds.push(o.id);
+  return o;
+}
+
+async function makePrescription(extra: Record<string, unknown> = {}) {
+  const p = await prisma.prescription.create({
+    data: {
+      doctorId: doctor!.profileId,
+      patientId: patientId!,
+      pharmacyId: pharmacy!.partnerId,
+      medications: [{ name: "باراسيتامول", form: "حبوب", dose: "500mg", route: "فموي", duration: "3 أيام" }],
+      expiresAt: new Date(Date.now() + 30 * 86_400_000),
+      ...extra,
+    } as never,
+  });
+  prescriptionIds.push(p.id);
+  return p;
+}
+
+beforeAll(async () => {
+  lab = await who({ role: "LAB", partner: { isNot: null } });
+  pharmacy = await who({ role: "PHARMACY", partner: { isNot: null } });
+  admin = await who({ role: "SUPER_ADMIN" });
+  otherLab = lab?.partnerId
+    ? await who({ role: "LAB", partner: { is: { id: { not: lab.partnerId } } } })
+    : null;
+  const d = await prisma.doctorProfile.findFirst({
+    where: { user: { deletedAt: null, isActive: true } },
+    select: { id: true, userId: true, user: { select: { partner: { select: { id: true } } } } },
+  });
+  doctor = d ? { userId: d.userId, profileId: d.id, partnerId: d.user.partner?.id ?? null } : null;
+  const p = await prisma.user.findFirst({ where: { role: "PATIENT", deletedAt: null }, select: { id: true } });
+  patientId = p?.id ?? null;
+});
+
+afterAll(async () => {
+  const ids = [...orderIds, ...prescriptionIds, ...referralIds];
+  await prisma.incomingWork.deleteMany({ where: { sourceId: { in: ids } } });
+  await prisma.order.deleteMany({ where: { id: { in: orderIds } } });
+  await prisma.prescription.deleteMany({ where: { id: { in: prescriptionIds } } });
+  await prisma.complexReferral.deleteMany({ where: { id: { in: referralIds } } });
+  // The notices these presses wrote to the doctor's الإشعارات feed.
+  await prisma.notification.deleteMany({
+    where: {
+      createdAt: { gte: started },
+      type: { in: ["prescription_update", "referral_update"] },
+      body: { contains: "اختبار" },
+    },
+  });
+  if (doctor) {
+    await prisma.notification.deleteMany({
+      where: { userId: doctor.userId, createdAt: { gte: started }, title: "رُفضت وصفة" },
+    });
+  }
+});
+
+describe("an order assigned to a lab (#9–#14)", () => {
+  it("arrives as «جديد», priced, with «استلمت» and «رفض» on it", async () => {
+    if (!lab?.partnerId) return console.warn("SKIP: no LAB partner");
+    const o = await makeOrder();
+    const row = find(await list(lab.token), o.id);
+    expect(row).toBeDefined();
+    expect(row!.stage).toBe("new");
+    expect(row!.next).toBe("receive");
+    expect(row!.canReject).toBe(true);
+    // #14 — the amount shows from the moment the work arrives.
+    expect(row!.amount).toBe(25000);
+    // #12 — no referrer and no recorded author: the patient raised it.
+    expect(row!.sender.kind).toBe("patient");
+  });
+
+  it("names the call-centre employee who created the order (#12)", async () => {
+    if (!lab?.partnerId || !admin) return console.warn("SKIP: no LAB partner or admin");
+    const o = await makeOrder({
+      timeline: { create: { step: 1, title: "تم إنشاء الطلب", completedAt: new Date(), completedBy: admin.userId } },
+    });
+    const row = find(await list(lab.token), o.id)!;
+    expect(row.sender.kind).toBe("call_centre");
+    expect(row.sender.label).toBe("مركز الاتصال");
+  });
+
+  it("refuses «جهزت» before «استلمت» — the order is forced (#11)", async () => {
+    if (!lab?.partnerId) return console.warn("SKIP: no LAB partner");
+    const o = await makeOrder();
+    const res = await press(lab.token, "order", o.id, { action: "prepare" });
+    expect(res.status).toBe(409);
+    expect(await prisma.incomingWork.count({ where: { sourceId: o.id } })).toBe(0);
+  });
+
+  it("stamps each press once, and a double tap is a 409, not a second stamp", async () => {
+    if (!lab?.partnerId) return console.warn("SKIP: no LAB partner");
+    const o = await makeOrder();
+    expect((await press(lab.token, "order", o.id, { action: "receive" })).status).toBe(200);
+    expect((await press(lab.token, "order", o.id, { action: "receive" })).status).toBe(409);
+
+    const row = find(await list(lab.token), o.id)!;
+    expect(row.stage).toBe("received");
+    expect(row.receivedAt).not.toBeNull();
+    expect(row.canReject).toBe(false);
+    expect(row.undo.allowed).toBe(true);
+  });
+
+  it("lets the section undo one step inside five minutes, and not after (#11)", async () => {
+    if (!lab?.partnerId) return console.warn("SKIP: no LAB partner");
+    const o = await makeOrder();
+    await press(lab.token, "order", o.id, { action: "receive" });
+    expect((await press(lab.token, "order", o.id, { action: "undo" })).status).toBe(200);
+    expect(find(await list(lab.token), o.id)!.stage).toBe("new");
+    // «جديد» is the absence of a row — none is left behind with empty stamps.
+    expect(await prisma.incomingWork.count({ where: { sourceId: o.id } })).toBe(0);
+
+    await press(lab.token, "order", o.id, { action: "receive" });
+    // Six minutes ago, as far as the record is concerned.
+    await prisma.incomingWork.updateMany({
+      where: { sourceId: o.id, rejectedAt: null },
+      data: { receivedAt: new Date(Date.now() - 6 * 60_000) },
+    });
+    expect((await press(lab.token, "order", o.id, { action: "undo" })).status).toBe(403);
+  });
+
+  it("moves sent work to the archive; only the admin can take «أرسلت» back (#11, #16)", async () => {
+    if (!lab?.partnerId || !admin) return console.warn("SKIP: no LAB partner or admin");
+    const o = await makeOrder();
+    for (const action of ["receive", "prepare", "send"]) {
+      expect((await press(lab.token, "order", o.id, { action })).status).toBe(200);
+    }
+    expect(find(await list(lab.token), o.id)).toBeUndefined();
+    expect(find(await list(lab.token, "archive"), o.id)!.stage).toBe("sent");
+
+    // «أرسلت» does not complete the order — completion and settlement stay
+    // with operations.
+    expect((await prisma.order.findUniqueOrThrow({ where: { id: o.id } })).status).toBe("ASSIGNED");
+
+    expect((await press(lab.token, "order", o.id, { action: "undo" })).status).toBe(403);
+    // The admin must say which section's row it means.
+    expect((await press(admin.token, "order", o.id, { action: "undo" })).status).toBe(400);
+    expect(
+      (await press(admin.token, "order", o.id, { action: "undo", partnerId: lab.partnerId })).status
+    ).toBe(200);
+    expect(find(await list(lab.token), o.id)!.stage).toBe("prepared");
+    // And the admin can only undo — never press on a section's behalf.
+    expect(
+      (await press(admin.token, "order", o.id, { action: "send", partnerId: lab.partnerId })).status
+    ).toBe(403);
+  });
+
+  it("returns a rejected order to the call centre, with its reason on record (#15)", async () => {
+    if (!lab?.partnerId) return console.warn("SKIP: no LAB partner");
+    const o = await makeOrder();
+    expect((await press(lab.token, "order", o.id, { action: "reject" })).status).toBe(400);
+    expect((await press(lab.token, "order", o.id, { action: "reject", reason: "other" })).status).toBe(400);
+    expect((await press(lab.token, "order", o.id, { action: "reject", reason: "busy" })).status).toBe(200);
+
+    const after = await prisma.order.findUniqueOrThrow({ where: { id: o.id } });
+    expect(after.assignedLabId).toBeNull();
+    // Nobody else holds a part of it, so it is back awaiting a provider.
+    expect(after.status).toBe("ACCEPTED");
+
+    expect(find(await list(lab.token), o.id)).toBeUndefined();
+    const archived = find(await list(lab.token, "archive"), o.id)!;
+    expect(archived.stage).toBe("rejected");
+    expect(archived.rejectReason).toContain("مشغول");
+  });
+
+  it("refuses to reject work already received (#15)", async () => {
+    if (!lab?.partnerId) return console.warn("SKIP: no LAB partner");
+    const o = await makeOrder();
+    await press(lab.token, "order", o.id, { action: "receive" });
+    expect((await press(lab.token, "order", o.id, { action: "reject", reason: "busy" })).status).toBe(409);
+  });
+
+  it("is invisible and untouchable to another lab", async () => {
+    if (!lab?.partnerId || !otherLab?.partnerId) return console.warn("SKIP: needs two labs");
+    const o = await makeOrder();
+    expect(find(await list(otherLab.token), o.id)).toBeUndefined();
+    expect((await press(otherLab.token, "order", o.id, { action: "receive" })).status).toBe(404);
+  });
+});
+
+describe("a prescription sent to a pharmacy", () => {
+  it("moves the prescription itself with each press, and dispenses on «أرسلت»", async () => {
+    if (!pharmacy?.partnerId || !doctor || !patientId) return console.warn("SKIP: fixtures missing");
+    const p = await makePrescription();
+    const row = find(await list(pharmacy.token), p.id)!;
+    expect(row.stage).toBe("new");
+    // No price on a prescription — «—», never a made-up zero.
+    expect(row.amount).toBeNull();
+
+    await press(pharmacy.token, "prescription", p.id, { action: "receive" });
+    expect((await prisma.prescription.findUniqueOrThrow({ where: { id: p.id } })).status).toBe("preparing");
+    await press(pharmacy.token, "prescription", p.id, { action: "prepare" });
+    await press(pharmacy.token, "prescription", p.id, { action: "send" });
+    const done = await prisma.prescription.findUniqueOrThrow({ where: { id: p.id } });
+    expect(done.status).toBe("delivered");
+    expect(done.dispensedAt).not.toBeNull();
+    expect(done.dispensedById).toBe(pharmacy.userId);
+  });
+
+  it("will not dispense an expired prescription", async () => {
+    if (!pharmacy?.partnerId || !doctor || !patientId) return console.warn("SKIP: fixtures missing");
+    const p = await makePrescription({ status: "ready", expiresAt: new Date(Date.now() - 86_400_000) });
+    const res = await press(pharmacy.token, "prescription", p.id, { action: "send" });
+    expect(res.status).toBe(422);
+  });
+
+  it("hands a rejected prescription back to the doctor and tells them why", async () => {
+    if (!pharmacy?.partnerId || !doctor || !patientId) return console.warn("SKIP: fixtures missing");
+    const p = await makePrescription();
+    const res = await press(pharmacy.token, "prescription", p.id, {
+      action: "reject",
+      reason: "not_available",
+    });
+    expect(res.status).toBe(200);
+    // Unrouted again — by answer #24 the patient may now pick a pharmacy.
+    expect((await prisma.prescription.findUniqueOrThrow({ where: { id: p.id } })).pharmacyId).toBeNull();
+    const notice = await prisma.notification.findFirst({
+      where: { userId: doctor.userId, title: "رُفضت وصفة", createdAt: { gte: started } },
+    });
+    expect(notice?.body).toContain("غير متوفر");
+  });
+
+  it("is not a lab's to see", async () => {
+    if (!pharmacy?.partnerId || !lab || !doctor || !patientId) return console.warn("SKIP: fixtures missing");
+    const p = await makePrescription();
+    expect(find(await list(lab.token), p.id)).toBeUndefined();
+  });
+});
+
+describe("a referral addressed to a lab", () => {
+  /** A lab and a doctor in the same complex — the only pair a referral joins. */
+  async function complexPair() {
+    const labs = await prisma.partner.findMany({
+      where: { type: "LAB", deletedAt: null, complexId: { not: null }, user: { isActive: true, deletedAt: null } },
+      select: { id: true, complexId: true, userId: true },
+    });
+    for (const l of labs) {
+      const from = await prisma.partner.findFirst({
+        where: { complexId: l.complexId, type: "DOCTOR", deletedAt: null },
+        select: { id: true },
+      });
+      if (from) return { lab: l, fromId: from.id, bearer: (await who({ id: l.userId }))! };
+    }
+    return null;
+  }
+
+  async function makeReferral(pair: NonNullable<Awaited<ReturnType<typeof complexPair>>>) {
+    const r = await prisma.complexReferral.create({
+      data: {
+        complexId: pair.lab.complexId!,
+        fromPartnerId: pair.fromId,
+        toPartnerId: pair.lab.id,
+        patientId: patientId!,
+        patientName: "اختبار الوارد",
+        patientPhone: "9647700000001",
+        kind: "LAB",
+        title: "CBC — اختبار",
+      },
+    });
+    referralIds.push(r.id);
+    return r;
+  }
+
+  it("needs a written result before «أرسلت», and a rejection is «مرفوضة», not «ملغاة»", async () => {
+    if (!patientId) return console.warn("SKIP: no patient");
+    const pair = await complexPair();
+    if (!pair) return console.warn("SKIP: no lab shares a complex with a doctor");
+    const token = pair.bearer.token;
+
+    const r = await makeReferral(pair);
+    expect(find(await list(token), r.id)!.stage).toBe("new");
+    await press(token, "referral", r.id, { action: "receive" });
+    expect((await prisma.complexReferral.findUniqueOrThrow({ where: { id: r.id } })).status).toBe("received");
+    await press(token, "referral", r.id, { action: "prepare" });
+    expect((await prisma.complexReferral.findUniqueOrThrow({ where: { id: r.id } })).status).toBe("in_progress");
+    // A referral is only complete when it says what happened.
+    expect((await press(token, "referral", r.id, { action: "send" })).status).toBe(422);
+    await prisma.complexReferral.update({ where: { id: r.id }, data: { resultSummary: "Hb 13.5 — طبيعي" } });
+    expect((await press(token, "referral", r.id, { action: "send" })).status).toBe(200);
+    expect((await prisma.complexReferral.findUniqueOrThrow({ where: { id: r.id } })).status).toBe("completed");
+
+    const r2 = await makeReferral(pair);
+    const res = await press(token, "referral", r2.id, { action: "reject", reason: "out_of_area" });
+    expect(res.status).toBe(200);
+    const after = await prisma.complexReferral.findUniqueOrThrow({
+      where: { id: r2.id },
+      include: { events: true },
+    });
+    expect(after.status).toBe("rejected");
+    expect(after.events.some((e) => e.status === "rejected" && e.note?.includes("خارج المنطقة"))).toBe(true);
+
+    // Listed once in the archive — through the rejection, with its reason —
+    // not a second time through the referral's own «rejected» status.
+    const archived = (await list(token, "archive")).filter((x) => x.sourceId === r2.id);
+    expect(archived).toHaveLength(1);
+    expect(archived[0].rejectReason).toContain("خارج المنطقة");
+  });
+});
+
+describe("who may open the table", () => {
+  it("refuses a doctor — it is a section's table", async () => {
+    const d = await who({ role: "DOCTOR" });
+    if (!d) return console.warn("SKIP: no DOCTOR");
+    const { GET } = await import("@/app/api/incoming/route");
+    const res = await GET(req("/api/incoming", d.token), {} as never);
+    expect(res.status).toBe(403);
+  });
+});

@@ -521,6 +521,7 @@ model Partner {
   ordersReferred    Order[]   @relation("ReferringPartner")
   referralsSent     ComplexReferral[] @relation("ReferralsSent")
   referralsReceived ComplexReferral[] @relation("ReferralsReceived")
+  incomingWork      IncomingWork[]
   products          Product[]
 
   @@index([type, status])
@@ -1300,6 +1301,49 @@ model OrderSettlement {
 
   @@index([status, settledAt(sort: Desc)])
   @@index([settledAt(sort: Desc)])
+}
+
+/// One section's progress on one piece of work sent to it — the owner's
+/// «استلمت ← جهزت ← أرسلت» (answers #9–#16).
+///
+/// Work reaches a lab, pharmacy or radiology centre three ways — an order the
+/// call centre or the app assigned, a prescription a doctor addressed to a
+/// pharmacy, a referral from a complex member — and the three carry three
+/// incompatible status vocabularies. The owner asked for ONE table with ONE set
+/// of buttons, so the presses live here, keyed to whichever record the work is,
+/// instead of a fourth status column bolted onto each source.
+///
+/// A row is written on the first press, so «جديد» is the absence of one. A
+/// rejection CLOSES the row rather than deleting it: the work goes back to
+/// whoever routes it, and if it is ever sent here again it arrives as a new
+/// row, while the rejection — and its reason — stays on record.
+model IncomingWork {
+  id           String    @id @default(cuid())
+  /// The section doing the work. Also how the archive finds a rejected item
+  /// after its source has stopped pointing here.
+  partnerId    String
+  /// `order` | `prescription` | `referral` — `INCOMING_SOURCES`.
+  sourceType   String
+  sourceId     String
+
+  receivedAt   DateTime?
+  receivedById String?
+  preparedAt   DateTime?
+  preparedById String?
+  sentAt       DateTime?
+  sentById     String?
+
+  rejectedAt   DateTime?
+  rejectedById String?
+  rejectReason String?
+
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  partner Partner @relation(fields: [partnerId], references: [id], onDelete: Cascade)
+
+  @@index([partnerId, sourceType, sourceId])
+  @@index([partnerId, updatedAt(sort: Desc)])
 }
 
 /// One party's slice of a settlement. Sums to exactly the order total.

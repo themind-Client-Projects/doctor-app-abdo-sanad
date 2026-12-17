@@ -15,7 +15,16 @@ import { nonEmpty, safeUrl } from "@/lib/validation";
 /* ------------------------------- vocabulary ------------------------------- */
 
 /**
- * sent → received → in_progress → completed, or cancelled by the sender.
+ * sent → received → in_progress → completed, or cancelled by the sender, or
+ * rejected by the recipient.
+ *
+ * `rejected` is not `cancelled`. «سُحبت» says the doctor withdrew the document;
+ * a lab refusing it (the owner's answer #15) leaves the document standing and
+ * hands it back to the doctor to send elsewhere — which is why re-referral
+ * from a rejected referral stays open while re-referral from a cancelled one
+ * does not. Reached only through the incoming-work table, which insists on a
+ * reason: the generic PATCH below does not offer it, so a rejection can never
+ * be recorded without saying why.
  *
  * A plain `String` column rather than a Prisma enum, matching `Prescription`
  * and `Order`'s own status columns; the vocabulary is enforced here and by the
@@ -27,6 +36,7 @@ export const REFERRAL_STATUSES = [
   "in_progress",
   "completed",
   "cancelled",
+  "rejected",
 ] as const;
 
 export type ReferralStatus = (typeof REFERRAL_STATUSES)[number];
@@ -56,6 +66,7 @@ export const REFERRAL_EVENT_LABELS: Record<ReferralEventStatus, string> = {
   in_progress: "قيد التنفيذ",
   completed: "عُولجت",
   cancelled: "سُحبت",
+  rejected: "رُفضت",
   re_referred: "أُعيدت الإحالة",
 };
 
@@ -68,6 +79,7 @@ const RECIPIENT_TRANSITIONS: Record<ReferralStatus, readonly ReferralStatus[]> =
   // a result be rewritten after the fact with nothing recording that it changed.
   completed: [],
   cancelled: [],
+  rejected: [],
 };
 
 /**
@@ -82,9 +94,19 @@ const SENDER_TRANSITIONS: Record<ReferralStatus, readonly ReferralStatus[]> = {
   in_progress: [],
   completed: [],
   cancelled: [],
+  rejected: [],
 };
 
 export type ReferralActor = "sender" | "recipient";
+
+/**
+ * Has this referral stopped accepting changes? One predicate, because the
+ * terminal set grew from two to three and each hand-written `a || b` check
+ * would have silently kept treating a rejected referral as open.
+ */
+export function isClosed(status: ReferralStatus): boolean {
+  return status === "completed" || status === "cancelled" || status === "rejected";
+}
 
 export function canTransition(
   from: ReferralStatus,

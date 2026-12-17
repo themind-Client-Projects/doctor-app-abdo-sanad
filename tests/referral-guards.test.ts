@@ -49,8 +49,14 @@ describe("terminal referrals are terminal for the whole payload", () => {
     const guard = src.slice(src.indexOf("TERMINAL MEANS TERMINAL"));
     expect(guard).toContain("input.resultSummary !== undefined");
     expect(guard).toContain("input.attachments !== undefined");
-    expect(guard).toContain('current === "completed"');
-    expect(guard).toContain('current === "cancelled"');
+    // One predicate now, since `rejected` joined the closed states — and a
+    // hand-written `a || b` would have kept treating it as open.
+    expect(guard).toContain("isClosed(current)");
+    const { isClosed } = await import("@/server/services/referral-rules");
+    expect(isClosed("completed")).toBe(true);
+    expect(isClosed("cancelled")).toBe(true);
+    expect(isClosed("rejected")).toBe(true);
+    expect(isClosed("in_progress")).toBe(false);
     // And it must come BEFORE the update payload is assembled.
     expect(src.indexOf("TERMINAL MEANS TERMINAL")).toBeLessThan(
       src.indexOf("const data: Prisma.ComplexReferralUpdateInput")
