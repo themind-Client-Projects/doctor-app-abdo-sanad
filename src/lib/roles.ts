@@ -23,6 +23,20 @@ export const roleRoutes: Record<string, readonly UserRole[]> = {
    * and the summary endpoint's shared branch is reached from there already.
    */
   "/dashboard": ["SUPER_ADMIN", "DOCTOR", "LAB", "PHARMACY", "NURSE", "DRIVER", "RADIOLOGY"],
+  /**
+   * «خانة المرضى تُحذف نهائياً من لوحتي السائق والممرض ولا تظهر لهما أبداً
+   * حفاظاً على خصوصية المرضى» — the owner's answer #32.
+   *
+   * Removing the sidebar link is not enough: the URL stays typable, so the
+   * rule lives here, where the proxy enforces it before the page renders.
+   *
+   * `/api/dashboard/patients` deliberately stays open to a nurse. It only ever
+   * returns the caller's OWN patients, and it is also the picker behind the
+   * prescription and referral forms — what the owner ruled out is a browsable
+   * patient directory on those two dashboards, not a nurse seeing the name of
+   * someone they are treating.
+   */
+  "/dashboard/patients": ["SUPER_ADMIN", "DOCTOR", "LAB", "PHARMACY", "RADIOLOGY"],
 };
 
 /**
@@ -76,10 +90,22 @@ export function matchesRoute(pathname: string, route: string): boolean {
   return pathname === route || pathname.startsWith(`${route}/`);
 }
 
-/** Is this role permitted to open this path? */
+/**
+ * Is this role permitted to open this path?
+ *
+ * The MOST SPECIFIC rule wins. `find()` took whichever key happened to come
+ * first, so a per-page rule like `/dashboard/patients` would have been
+ * shadowed by `/dashboard` purely because of where it sat in the object — a
+ * silent, order-dependent hole the moment the table grew past one level.
+ */
 export function canAccess(role: UserRole, pathname: string): boolean {
-  const matched = Object.keys(roleRoutes).find((route) => matchesRoute(pathname, route));
-  if (!matched) return true; // unprotected path
+  let matched: string | null = null;
+  for (const route of Object.keys(roleRoutes)) {
+    if (matchesRoute(pathname, route) && (matched === null || route.length > matched.length)) {
+      matched = route;
+    }
+  }
+  if (matched === null) return true; // unprotected path
   return roleRoutes[matched].includes(role);
 }
 

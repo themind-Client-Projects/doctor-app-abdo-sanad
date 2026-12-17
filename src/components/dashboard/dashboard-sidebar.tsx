@@ -59,7 +59,9 @@ const roleMenus: Record<string, { label: string; icon: React.ReactNode; href: st
   ],
   NURSE: [
     { label: "الرئيسية", icon: <LayoutDashboard size={20} />, href: "/dashboard" },
-    { label: "المرضى", icon: <Users size={20} />, href: "/dashboard/patients" },
+    // No «المرضى» — the owner's answer #32 removes the patient directory from
+    // the nurse's and the driver's dashboards for privacy. The nurse still
+    // sees the patient of each visit they accepted, on الزيارات.
     { label: "الزيارات", icon: <Stethoscope size={20} />, href: "/dashboard/visits" },
     { label: "المالية", icon: <Wallet size={20} />, href: "/dashboard/finance" },
     { label: "الإشعارات", icon: <Bell size={20} />, href: "/dashboard/notifications" },
