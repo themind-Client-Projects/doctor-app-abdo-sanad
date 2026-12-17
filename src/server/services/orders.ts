@@ -43,6 +43,20 @@ export type TimelineStepCode = (typeof TIMELINE_STEPS)[number]["code"];
  * assigning it (dispatch), telling the patient it is done, and completing it
  * (which settles the money). Those stay with operations.
  */
+/**
+ * The nurse's and driver's ladder — owner's answer #37, word for word:
+ * «مقبول ← في الطريق ← وصلت ← قيد التنفيذ ← مكتمل». «مقبول» is the provider's
+ * own «موافق» (#33), recorded in `IncomingWork`, not on the order's timeline;
+ * «مكتمل» is `completeByProvider` in `field-work.ts`, which confirms the cash.
+ */
+export const FIELD_STEPS = ["IN_TRANSIT", "ARRIVED", "STARTED"] as const satisfies readonly TimelineStepCode[];
+
+/**
+ * Steps a nurse or driver never takes: «تم التواصل», and the result and notice
+ * steps that belong to a lab's work. Never stamped on their behalf.
+ */
+export const FIELD_PASS_OVER: readonly number[] = [4, 8, 9, 10];
+
 export const PROVIDER_STEPS = [
   "CONTACTED",
   "IN_TRANSIT",
@@ -105,6 +119,14 @@ export async function advanceOrder(params: {
   stepCode: TimelineStepCode;
   actorId?: string;
   description?: string;
+  /**
+   * Earlier steps this caller may leave unrecorded. Only the nurse/driver path
+   * passes it (`FIELD_PASS_OVER`): their ladder is the owner's five stages
+   * (#37), which have no «تم التواصل» and none of the lab's result steps. A
+   * passed-over step is left EMPTY, never stamped — the timeline still says
+   * only what happened.
+   */
+  mayPassOver?: readonly number[];
 }) {
   const target = STEP_BY_CODE.get(params.stepCode);
   if (!target) throw new OrderError("NOT_FOUND", "خطوة غير معروفة");
@@ -121,7 +143,10 @@ export async function advanceOrder(params: {
   }
 
   // Every earlier step must already be recorded.
-  const missing = TIMELINE_STEPS.filter((s) => s.step < target.step && !done.has(s.step));
+  const skippable = new Set(params.mayPassOver ?? []);
+  const missing = TIMELINE_STEPS.filter(
+    (s) => s.step < target.step && !done.has(s.step) && !skippable.has(s.step)
+  );
   if (missing.length > 0) {
     throw new OrderError(
       "OUT_OF_ORDER",
@@ -297,9 +322,25 @@ export async function completeOrder(params: {
 }) {
   const order = await prisma.order.findUnique({
     where: { id: params.orderId },
-    select: { id: true, status: true, totalAmount: true },
+    select: {
+      id: true,
+      status: true,
+      totalAmount: true,
+      assignedDoctorId: true,
+      assignedLabId: true,
+      assignedPharmacyId: true,
+      assignedRadiologyId: true,
+    },
   });
   if (!order) throw new OrderError("NOT_FOUND", "الطلب غير موجود");
+
+  // An order worked only by a nurse or a driver follows their five-stage
+  // ladder (#37), which never records «تم التواصل» or the lab's result steps.
+  // Operations completing one on their behalf must not be blocked by steps
+  // that ladder does not have — an order with a section on it keeps the full
+  // ladder.
+  const fieldOnly =
+    !order.assignedDoctorId && !order.assignedLabId && !order.assignedPharmacyId && !order.assignedRadiologyId;
 
   if (!order.totalAmount || order.totalAmount.lessThanOrEqualTo(new D(0))) {
     throw new OrderError("NOT_PRICED", "يجب تسعير الطلب قبل إكماله");
@@ -309,6 +350,7 @@ export async function completeOrder(params: {
     orderId: params.orderId,
     stepCode: "COMPLETED",
     actorId: params.actorId,
+    ...(fieldOnly ? { mayPassOver: FIELD_PASS_OVER } : {}),
   });
 
   if (params.settle === false) return { order: completed, settlement: null, settlementError: null };

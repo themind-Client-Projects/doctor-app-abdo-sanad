@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { tripColumns, tripFieldsSchema } from "@/lib/trip-fields";
+import { isKnownGovernorate } from "@/server/services/field-work";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { BAGHDAD_TZ } from "@/lib/time";
@@ -282,6 +284,9 @@ const createBookingSchema = z
     area: nonEmpty.optional(),
     address: z.string().trim().min(1).max(240).optional(),
     notes: z.string().trim().max(500).optional(),
+    // #33/#40 — where a trip goes and how: written by the patient here,
+    // corrected by the call centre when it confirms the order.
+    ...tripFieldsSchema,
     couponCode: z.string().trim().min(1).max(40).optional(),
     /**
      * Settle from the wallet immediately. Honoured only when the
@@ -361,6 +366,10 @@ export const POST = withAuth({}, async (req, _ctx, identity) => {
     });
   }
 
+  if (!(await isKnownGovernorate(input.destinationGovernorateId))) {
+    return fail(ErrorCode.INVALID_REFERENCE, 422, "محافظة الوجهة غير موجودة", { requestId });
+  }
+
   const order = await prisma.order.create({
     data: {
       patientId: patient.id,
@@ -375,6 +384,7 @@ export const POST = withAuth({}, async (req, _ctx, identity) => {
       area: input.area ?? patient.area,
       address: input.address ?? null,
       notes: input.notes ?? null,
+      ...tripColumns(input),
       [slot]: provider.id,
       timeline: {
         // Who raised it. «المرسل» in a section's incoming table (answer #12)

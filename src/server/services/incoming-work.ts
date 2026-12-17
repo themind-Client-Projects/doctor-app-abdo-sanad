@@ -246,8 +246,12 @@ function orderPartners(o: OrderRecord, scope: Scope): string[] {
  * and the patient otherwise — the best the stored record can say, and the
  * fallback stops mattering as those orders age out.
  */
-function orderSender(
-  o: OrderRecord,
+export function orderSender(
+  o: {
+    referringPartner: { name: string; type: string } | null;
+    timeline: { completedBy: string | null }[];
+    operationsEmployeeId: string | null;
+  },
   users: Map<string, { name: string | null; role: string }>
 ): IncomingSender {
   if (o.referringPartner) {

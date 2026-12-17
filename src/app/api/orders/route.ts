@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { tripColumns, tripFieldsSchema } from "@/lib/trip-fields";
+import { isKnownGovernorate } from "@/server/services/field-work";
 import type { OrderStatus, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
@@ -85,6 +87,8 @@ const createOrderSchema = z
     address: nonEmpty.optional(),
     paymentMethod: orderPaymentMethod.default("CASH"),
     notes: nonEmpty.optional(),
+    // #33/#40 — a trip's destination and kind, taken on the phone.
+    ...tripFieldsSchema,
   })
   .strict();
 
@@ -174,6 +178,10 @@ export const POST = withAuth({ roles: ROLES.OPERATIONS }, async (req, _ctx, iden
     return fail(ErrorCode.BUSINESS_RULE_VIOLATION, 422, "حساب المريض معطّل", { requestId });
   }
 
+  if (!(await isKnownGovernorate(input.destinationGovernorateId))) {
+    return fail(ErrorCode.INVALID_REFERENCE, 422, "محافظة الوجهة غير موجودة", { requestId });
+  }
+
   const order = await prisma.order.create({
     data: {
       patientId: input.patientId,
@@ -187,6 +195,7 @@ export const POST = withAuth({ roles: ROLES.OPERATIONS }, async (req, _ctx, iden
       address: input.address ?? null,
       paymentMethod: input.paymentMethod,
       notes: input.notes ?? null,
+      ...tripColumns(input),
       timeline: {
         create: {
           step: 1,

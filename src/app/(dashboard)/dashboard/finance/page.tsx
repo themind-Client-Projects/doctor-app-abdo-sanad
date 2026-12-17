@@ -21,6 +21,8 @@ type Earnings = {
   month: number;
   upcoming: number;
   balance: number;
+  /** #39 — cash collected on «مكتمل» and not yet handed back. */
+  owedToApp: number;
   currency: string;
   hasWallet: boolean;
 };
@@ -35,7 +37,7 @@ type Movement = {
 };
 
 export default function FinancePage() {
-  const { data: earnings, isLoading } = useDashboardData<Earnings>({
+  const { data: earnings, isLoading, error: earningsError } = useDashboardData<Earnings>({
     url: "/api/dashboard/earnings",
     refreshInterval: 60_000,
   });
@@ -108,6 +110,41 @@ export default function FinancePage() {
         subtitle="أرباحك ورصيدك — محسوبة من دفتر محفظتك"
         icon={WalletIcon}
       />
+
+      {/* #39 — «أرباحك الصافية» و«مبالغ مستحقة للتطبيق بذمتك من التحصيل
+          النقدي», side by side, as the owner asked. Shown whenever cash is
+          owed, even before a wallet exists: a collection whose settlement
+          failed has a debt and no wallet yet. «—» on a failed load, never a
+          zero the request cannot vouch for. */}
+      {earningsError || (earnings && (earnings.hasWallet || earnings.owedToApp > 0)) ? (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/5 p-4">
+            <p className="text-sm font-semibold text-foreground">أرباحك الصافية</p>
+            <p className="mt-1 text-2xl font-bold text-emerald-600 dark:text-emerald-400">
+              {earningsError ? "—" : formatCurrency(earnings?.balance ?? 0)}
+            </p>
+            <p className="mt-1 text-xs text-muted-foreground">حصتك من الطلبات المسوّاة، في رصيد محفظتك</p>
+          </div>
+          <div className="rounded-2xl border border-amber-500/30 bg-amber-500/5 p-4">
+            <p className="text-sm font-semibold text-foreground">مبالغ مستحقة للتطبيق بذمتك</p>
+            <p className="mt-1 text-2xl font-bold text-amber-600 dark:text-amber-400">
+              {earningsError ? "—" : formatCurrency(earnings?.owedToApp ?? 0)}
+            </p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              من التحصيل النقدي — تُسلَّم للتطبيق أو تُخصم من رصيدك
+            </p>
+          </div>
+          {!earningsError && earnings && earnings.owedToApp > 0 ? (
+            <p className="text-xs text-muted-foreground sm:col-span-2">
+              الصافي بعد التسليم:{" "}
+              <span className="font-semibold text-foreground">
+                {formatCurrency(earnings.balance - earnings.owedToApp)}
+              </span>
+              {earnings.balance - earnings.owedToApp < 0 ? " — بذمتك للتطبيق" : " — لك"}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
 
       {!isLoading && earnings && !earnings.hasWallet ? (
         <p className="rounded-xl border border-dashed border-border bg-card px-4 py-6 text-center text-sm text-muted-foreground">

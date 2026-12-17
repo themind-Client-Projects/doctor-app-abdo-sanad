@@ -100,6 +100,14 @@ export const POST = withAuth<Ctx>({ roles: ROLES.STAFF }, async (req, { params }
     );
   }
 
+  // A nurse or driver moves their work through /api/field-work: it requires
+  // their «موافق» first (#33) and follows the owner's five stages (#37). This
+  // door would let them move an order they never accepted, or stamp
+  // «تم التواصل», which their ladder no longer has.
+  if (identity.role === "NURSE" || identity.role === "DRIVER") {
+    return fail(ErrorCode.FORBIDDEN, 403, "حدّث حالة الطلب من شاشة زياراتك أو رحلاتك", { requestId });
+  }
+
   if (!isPlatformRole(identity.role)) {
     if (!(PROVIDER_STEPS as readonly string[]).includes(input.step)) {
       return fail(

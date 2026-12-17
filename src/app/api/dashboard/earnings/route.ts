@@ -31,19 +31,32 @@ export const GET = withAuth({ roles: ROLES.STAFF }, async (req, _ctx, identity) 
   // A platform role has no wallet of its own; the screen is a partner's.
   if (isPlatformRole(identity.role) || !identity.partnerId) {
     return ok(
-      { today: 0, month: 0, upcoming: 0, balance: 0, currency: "د.ع", hasWallet: false },
+      { today: 0, month: 0, upcoming: 0, balance: 0, owedToApp: 0, currency: "د.ع", hasWallet: false },
       { requestId }
     );
   }
 
-  const wallet = await prisma.wallet.findUnique({
-    where: { partnerId: identity.partnerId },
-    select: { id: true, balance: true },
-  });
+  // #39 — «مبالغ مستحقة للتطبيق بذمتك من التحصيل النقدي»: the cash a nurse or
+  // driver collected on «مكتمل» (#38) and has not yet handed back. Only debts
+  // that came from a collection (they carry the order) — a debt the admin
+  // recorded by hand for some other reason is not «من التحصيل النقدي».
+  // Read before the wallet: a collection whose settlement failed has a debt
+  // and no wallet yet, and the provider must still see what they hold.
+  const [wallet, owed] = await Promise.all([
+    prisma.wallet.findUnique({
+      where: { partnerId: identity.partnerId },
+      select: { id: true, balance: true },
+    }),
+    prisma.debt.aggregate({
+      where: { partnerId: identity.partnerId, orderId: { not: null }, status: { notIn: ["paid", "cancelled"] } },
+      _sum: { amount: true },
+    }),
+  ]);
+  const owedToApp = Number(owed._sum.amount ?? 0);
 
   if (!wallet) {
     return ok(
-      { today: 0, month: 0, upcoming: 0, balance: 0, currency: "د.ع", hasWallet: false },
+      { today: 0, month: 0, upcoming: 0, balance: 0, owedToApp, currency: "د.ع", hasWallet: false },
       { requestId }
     );
   }
@@ -76,6 +89,7 @@ export const GET = withAuth({ roles: ROLES.STAFF }, async (req, _ctx, identity) 
       // pending settlement rather than as a payout figure.
       upcoming: Number(new D(unsettled._sum.totalAmount ?? 0)),
       balance: Number(wallet.balance),
+      owedToApp,
       currency: "د.ع",
       hasWallet: true,
     },

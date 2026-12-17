@@ -40,7 +40,16 @@ export default function TaxiServicePage() {
   const [tripType, setTripType] = useState<'one-way' | 'return' | 'round-trip'>('one-way');
   const [pickupLocation, setPickupLocation] = useState('');
   const [landmark, setLandmark] = useState('');
+  // #40 — «مكان محدد للوجهة»: المحافظة + المنطقة + أقرب نقطة دالة. Text, no
+  // map. `destination` is the area; the governorate and landmark sit beside it.
   const [destination, setDestination] = useState('');
+  const [destGovernorateId, setDestGovernorateId] = useState('');
+  const [destLandmark, setDestLandmark] = useState('');
+  const { data: governorates } = useDashboardData<{ id: string; name: string }[]>({
+    url: '/api/governorates',
+    staleTime: 10 * 60_000,
+  });
+  const destGovernorateName = governorates?.find((g) => g.id === destGovernorateId)?.name ?? '';
 
   const [vehicleType, setVehicleType] = useState<'taxi' | 'bus'>('taxi');
   const [passengerCount, setPassengerCount] = useState<'4' | '7' | 'more'>('4');
@@ -73,11 +82,11 @@ export default function TaxiServicePage() {
   const [bookingConfirmed, setBookingConfirmed] = useState(false);
 
   const handleContinueToPackages = () => {
-    if (pickupLocation && destination) {
+    if (pickupLocation && destination && destGovernorateId) {
       setStep(2);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } else {
-      alert('يرجى تحديد موقع الانطلاق والوجهة');
+      alert('يرجى تحديد موقع الانطلاق، ومحافظة الوجهة ومنطقتها');
     }
   };
 
@@ -125,12 +134,18 @@ export default function TaxiServicePage() {
           providerId: driver.id,
           source: 'DIRECT',
           payFromWallet: true,
-          address: pickupLocation || undefined,
-          notes: [
-            pickupLocation ? `من: ${pickupLocation}` : null,
-            destination ? `إلى: ${destination}` : null,
-            nurseEnabled && withNurse ? 'مع مرافقة تمريضية' : null,
-          ].filter(Boolean).join(' — ') || undefined,
+          // The pickup landmark was collected and then dropped; it now rides
+          // with the pickup address the driver reads.
+          address: [pickupLocation, landmark].filter(Boolean).join(' — ') || undefined,
+          // #33/#40 — the trip's far end and kind as real fields, not a
+          // sentence in `notes` the driver's notice could not show.
+          destinationGovernorateId: destGovernorateId || undefined,
+          destinationArea: destination || undefined,
+          destinationLandmark: destLandmark || undefined,
+          tripType: subscription === 'none'
+            ? ({ 'one-way': 'ONE_WAY', return: 'RETURN', 'round-trip': 'ROUND_TRIP' } as const)[tripType]
+            : undefined,
+          companionServices: nurseEnabled && withNurse ? 'مرافقة تمريضية' : undefined,
         }),
       });
     },
@@ -290,20 +305,42 @@ export default function TaxiServicePage() {
                   </div>
                 </div>
 
-                <div>
-                  <label className="block text-sm font-bold text-gray-700 mb-2">إلى أين نتجه؟ (الوجهة)</label>
+                <div className="space-y-2">
+                  <label className="block text-sm font-bold text-gray-700">إلى أين نتجه؟ (الوجهة)</label>
+                  <select
+                    aria-label="محافظة الوجهة"
+                    value={destGovernorateId}
+                    onChange={(e) => setDestGovernorateId(e.target.value)}
+                    className="w-full bg-gray-50 text-gray-900 rounded-2xl py-3.5 px-4 border border-gray-100 focus:border-primary/50 outline-none focus:ring-2 focus:ring-primary/20 transition-colors"
+                  >
+                    <option value="">— المحافظة —</option>
+                    {(governorates ?? []).map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.name}
+                      </option>
+                    ))}
+                  </select>
                   <div className="relative">
                     <div className="absolute inset-y-0 right-0 flex items-center pr-3 pointer-events-none">
                       <MapPin className="w-5 h-5 text-rose-500" />
                     </div>
                     <input
                       type="text"
+                      aria-label="منطقة الوجهة"
                       value={destination}
                       onChange={(e) => setDestination(e.target.value)}
                       className="w-full bg-gray-50 text-gray-900 rounded-2xl py-3.5 pr-10 pl-4 border border-gray-100 focus:border-primary/50 outline-none focus:ring-2 focus:ring-primary/20 transition-colors"
-                      placeholder="أدخل نقطة الوصول"
+                      placeholder="المنطقة"
                     />
                   </div>
+                  <input
+                    type="text"
+                    aria-label="أقرب نقطة دالة للوجهة"
+                    value={destLandmark}
+                    onChange={(e) => setDestLandmark(e.target.value)}
+                    className="w-full bg-gray-50 text-gray-900 rounded-2xl py-3.5 px-4 border border-gray-100 focus:border-primary/50 outline-none focus:ring-2 focus:ring-primary/20 transition-colors"
+                    placeholder="أقرب نقطة دالة — مثال: مستشفى ابن سينا"
+                  />
                 </div>
               </div>
 
@@ -446,7 +483,7 @@ export default function TaxiServicePage() {
                     </div>
                     <div className="flex justify-between items-center pb-3 border-b border-gray-200">
                       <span className="text-sm text-gray-500">إلى</span>
-                      <span className="font-bold text-gray-800 text-left line-clamp-1">{destination}</span>
+                      <span className="font-bold text-gray-800 text-left line-clamp-1">{[destGovernorateName, destination, destLandmark].filter(Boolean).join(' · ')}</span>
                     </div>
                     {nurseEnabled && withNurse ? (
                       <div className="flex justify-between items-center pt-3">

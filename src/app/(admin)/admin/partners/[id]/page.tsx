@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
 import { StatusBadge } from "@/components/shared/status-badge";
-import { formatCurrency, formatNumber } from "@/lib/format";
+import { formatCurrency, formatNumber, formatDateTime } from "@/lib/format";
 
 // ─────────────────────────────────────────────────────────────
 // Partner Detail — covers all 7 sub-pages (req L130-182)
@@ -286,11 +286,16 @@ export default function PartnerDetailPage() {
           <div className="space-y-4">
             <h2 className="text-base font-semibold text-foreground mb-4">تقييم الأداء</h2>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              {/* These read `averageRating`, `completedTasks`, `cancelledTasks`
+                  and `responseRate`, none of which the endpoint returns — so
+                  every partner showed «—» and three confident zeros. Now the
+                  fields it does return, and «—» while it has not answered. */}
               {[
-                { label: "التقييم", value: `⭐ ${performance?.averageRating ?? "—"}`, color: "border-amber-200 dark:border-amber-800" },
-                { label: "المهام المكتملة", value: performance?.completedTasks ?? 0, color: "border-emerald-200 dark:border-emerald-800" },
-                { label: "المهام الملغاة", value: performance?.cancelledTasks ?? 0, color: "border-red-200 dark:border-red-800" },
-                { label: "معدل الاستجابة", value: `${performance?.responseRate ?? 0}%`, color: "border-blue-200 dark:border-blue-800" },
+                { label: "التقييم", value: performance ? `⭐ ${String(performance.rating ?? "—")}` : "—", color: "border-amber-200 dark:border-amber-800" },
+                { label: "المهام المكتملة", value: performance ? String(performance.completedOrders ?? "—") : "—", color: "border-emerald-200 dark:border-emerald-800" },
+                { label: "إجمالي المهام", value: performance ? String(performance.totalTasks ?? "—") : "—", color: "border-blue-200 dark:border-blue-800" },
+                // #35 — refusals, for monitoring only.
+                { label: "مرات الرفض", value: performance ? String(performance.declines ?? "—") : "—", color: "border-red-200 dark:border-red-800" },
               ].map((stat) => (
                 <div key={stat.label} className={`p-4 rounded-lg border ${stat.color}`}>
                   <span className="text-xs text-muted-foreground block mb-1">{stat.label}</span>
@@ -298,6 +303,19 @@ export default function PartnerDetailPage() {
                 </div>
               ))}
             </div>
+            {Array.isArray(performance?.recentDeclines) && (performance.recentDeclines as unknown[]).length > 0 ? (
+              <div className="rounded-lg border border-border p-4">
+                <p className="mb-2 text-sm font-semibold text-foreground">آخر مرات الرفض</p>
+                <ul className="space-y-1 text-sm">
+                  {(performance.recentDeclines as { id: string; rejectedAt: string; rejectReason: string | null }[]).map((d) => (
+                    <li key={d.id} className="flex justify-between gap-3">
+                      <span className="text-foreground">{d.rejectReason ?? "—"}</span>
+                      <span className="text-xs text-muted-foreground">{formatDateTime(d.rejectedAt)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
           </div>
         )}
       </div>

@@ -735,6 +735,25 @@ model Order {
   /// Map position — "الموقع على الخريطة" + nearest-provider dispatch.
   latitude             Float?
   longitude            Float?
+  // ── A trip's far end (owner's answers #33, #40) ─────────────────────────
+  /// «مكان محدد للوجهة»: المحافظة + المنطقة + أقرب نقطة دالة — text, never a
+  /// map pin. Written by the patient when booking, corrected by the call
+  /// centre when confirming. The governorate id is checked against
+  /// `Governorate` on write; it carries no relation because Order already has
+  /// one to Governorate for the pickup side.
+  destinationGovernorateId String?
+  destinationArea          String?
+  destinationLandmark      String?
+  /// ONE_WAY | RETURN | ROUND_TRIP — «الذهاب والإياب» on the driver's notice.
+  tripType                 String?
+  /// «نوع الخدمات التمريضية المرافقة أثناء الرحلة» — free text.
+  companionServices        String?
+  // ── Cash collected in the field (#38) ───────────────────────────────────
+  /// The nurse or driver who confirmed «تم استلام المبلغ النقدي من المريض»
+  /// when pressing «مكتمل», and when. The cash is then theirs to hand back:
+  /// a `Debt` carrying this order's id records it.
+  cashCollectedById        String?
+  cashCollectedAt          DateTime?
   // Money
   subtotal             Decimal?      @db.Decimal(18, 3)
   discountTotal        Decimal?      @db.Decimal(18, 3)
@@ -1052,6 +1071,10 @@ model Invoice {
 model Debt {
   id        String   @id @default(cuid())
   partnerId String
+  /// Set when the debt is cash a nurse or driver collected on this order (#38)
+  /// — what #39's «مبالغ مستحقة للتطبيق بذمتك من التحصيل النقدي» counts. A
+  /// debt the admin records by hand has none.
+  orderId   String?
   amount    Decimal  @db.Decimal(18, 3)
   reason    String?
   dueDate   DateTime
@@ -1063,6 +1086,7 @@ model Debt {
 
   @@index([partnerId, status])
   @@index([dueDate])
+  @@index([orderId])
 }
 
 // #26 — Price configuration (req L231-238)

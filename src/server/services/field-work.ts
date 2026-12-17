@@ -1,0 +1,483 @@
+import type { OrderStatus, Prisma } from "@prisma/client";
+import { prisma } from "@/lib/prisma";
+import type { Identity } from "@/lib/api-auth";
+import { PROVIDER_SLOT, PROVIDER_SLOTS_IN_PRECEDENCE } from "@/lib/order-slots";
+import { SERVICE_TYPE_LABELS, labelOf } from "@/lib/labels";
+import {
+  FIELD_PASS_OVER,
+  FIELD_STEPS,
+  OrderError,
+  TIMELINE_STEPS,
+  advanceOrder,
+} from "@/server/services/orders";
+import { settleOrder } from "@/server/services/commission";
+import { orderSender, type IncomingSender } from "@/server/services/incoming-work";
+
+/**
+ * The nurse's and driver's work — owner's answers #33–#38.
+ *
+ * #33: an assigned order arrives as a notice — patient, service, address,
+ *      amount (and, for a trip, where from and where to) — with «موافق» and
+ *      «غير موافق». Only once accepted does it join زياراتي / رحلاتي with its
+ *      full details.
+ * #35: «غير موافق» sends it straight back to the call centre, with a quick
+ *      reason, and the refusal stays on the provider's record for the admin.
+ * #37: the ladder is the owner's five — مقبول ← في الطريق ← وصلت ← قيد التنفيذ
+ *      ← مكتمل — no «تم التواصل», no result steps (the user's call, 2026-12-17).
+ * #38: «مكتمل» asks «تم استلام المبلغ النقدي من المريض: [المبلغ]», and the
+ *      confirmation is what records the cash and settles the order.
+ *
+ * Acceptance and refusal reuse `IncomingWork` (the sections' table): a press of
+ * «موافق» is its `receivedAt`, a refusal its `rejectedAt` with the reason. One
+ * record of "who was offered this work and what they said" for every provider.
+ */
+
+export const FIELD_ROLES = ["NURSE", "DRIVER"] as const;
+export type FieldRole = (typeof FIELD_ROLES)[number];
+
+/** «مشغول / خارج المنطقة / ظرف طارئ» — #35, the owner's own list. */
+export const FIELD_DECLINE_REASONS = {
+  busy: "مشغول",
+  out_of_area: "خارج المنطقة",
+  emergency: "ظرف طارئ",
+} as const;
+export type FieldDeclineReason = keyof typeof FIELD_DECLINE_REASONS;
+
+/** «الذهاب والإياب» — how a trip is shown on the driver's notice. */
+export const TRIP_TYPE_LABELS = {
+  ONE_WAY: "ذهاب فقط",
+  RETURN: "عودة فقط",
+  ROUND_TRIP: "ذهاب وإياب",
+} as const;
+
+/**
+ * How long a nurse or driver has to hand collected cash back — 7 days from
+ * collection (the user's call, 2026-12-17; the owner named no period). After
+ * that the debt reads «متأخر» on the admin's wallets screen.
+ */
+export const CASH_DUE_DAYS = 7;
+
+export class FieldWorkError extends Error {
+  constructor(
+    readonly status: 400 | 403 | 404 | 409 | 422,
+    message: string
+  ) {
+    super(message);
+    this.name = "FieldWorkError";
+  }
+}
+
+const fail = (status: FieldWorkError["status"], message: string): never => {
+  throw new FieldWorkError(status, message);
+};
+
+function isFieldRole(role: string): role is FieldRole {
+  return (FIELD_ROLES as readonly string[]).includes(role);
+}
+
+/** The caller's slot and partner, or a 403. */
+function fieldScope(identity: Identity) {
+  if (!isFieldRole(identity.role) || !identity.partnerId) fail(403, "هذه الشاشة للممرض والسائق");
+  const role = identity.role as FieldRole;
+  return { role, partnerId: identity.partnerId!, slot: PROVIDER_SLOT[role] };
+}
+
+/**
+ * An order already moving was accepted before «موافق» existed — the provider
+ * set off, arrived or started. It is not offered to them again as a notice.
+ */
+const MOVING: readonly OrderStatus[] = ["IN_TRANSIT", "ARRIVED", "IN_PROGRESS"];
+const isMoving = (status: OrderStatus) => MOVING.includes(status);
+
+/* --------------------------------- reads ---------------------------------- */
+
+const SELECT = {
+  id: true,
+  orderNumber: true,
+  patientName: true,
+  patientPhone: true,
+  serviceType: true,
+  status: true,
+  area: true,
+  address: true,
+  notes: true,
+  totalAmount: true,
+  currency: true,
+  paymentStatus: true,
+  paymentMethod: true,
+  createdAt: true,
+  updatedAt: true,
+  destinationGovernorateId: true,
+  destinationArea: true,
+  destinationLandmark: true,
+  tripType: true,
+  companionServices: true,
+  cashCollectedAt: true,
+  operationsEmployeeId: true,
+  governorate: { select: { name: true } },
+  referringPartner: { select: { name: true, type: true } },
+  timeline: { select: { step: true, completedAt: true, completedBy: true }, orderBy: { step: "asc" } },
+} satisfies Prisma.OrderSelect;
+
+type Row = Prisma.OrderGetPayload<{ select: typeof SELECT }>;
+
+export type FieldTab = "incoming" | "current" | "done";
+
+export type FieldRow = {
+  id: string;
+  orderNumber: string;
+  patientName: string;
+  /** Hidden on a notice: #33 lists name, service, address and amount, and a
+   *  phone number belongs with the work once it is accepted. */
+  patientPhone: string | null;
+  service: string;
+  serviceType: string;
+  address: string | null;
+  destination: string | null;
+  tripType: string | null;
+  companionServices: string | null;
+  notes: string | null;
+  amount: number | null;
+  currency: string;
+  /** Already paid from the wallet — «مكتمل» then asks about no cash. */
+  prepaid: boolean;
+  requestedAt: Date;
+  acceptedAt: Date | null;
+  arrivedAt: Date | null;
+  completedAt: Date | null;
+  cashCollectedAt: Date | null;
+  sender: IncomingSender | null;
+  status: string;
+  /** The rung this provider presses next, or `complete`, or nothing. */
+  next: { code: string; label: string } | null;
+};
+
+const NEXT_LABEL: Record<string, string> = {
+  IN_TRANSIT: "في الطريق",
+  ARRIVED: "وصلت",
+  STARTED: "قيد التنفيذ",
+  COMPLETE: "مكتمل",
+};
+
+/** The next of the five rungs, from the steps the timeline holds. */
+export function nextFieldStep(steps: readonly number[], status: string): { code: string; label: string } | null {
+  if (status === "COMPLETED" || status === "CANCELLED") return null;
+  const done = new Set(steps);
+  for (const code of FIELD_STEPS) {
+    const step = TIMELINE_STEPS.find((s) => s.code === code)!.step;
+    if (!done.has(step)) return { code, label: NEXT_LABEL[code] };
+  }
+  return { code: "COMPLETE", label: NEXT_LABEL.COMPLETE };
+}
+
+export async function listFieldWork(identity: Identity, tab: FieldTab): Promise<FieldRow[]> {
+  const { partnerId, slot } = fieldScope(identity);
+
+  // A notice reaches the provider once the call centre has DISPATCHED the
+  // order (ASSIGNED). One still NEW or merely ACCEPTED — a patient's booking
+  // the call centre has yet to confirm (#40) — is not theirs to act on yet:
+  // the ladder would refuse «في الطريق» before dispatch, as it always has.
+  const where: Prisma.OrderWhereInput =
+    tab === "done"
+      ? { [slot]: partnerId, deletedAt: null, status: "COMPLETED" }
+      : { [slot]: partnerId, deletedAt: null, status: { in: ["ASSIGNED", "DELAYED", ...MOVING] } };
+
+  const rows = await prisma.order.findMany({
+    where,
+    select: SELECT,
+    orderBy: tab === "done" ? { updatedAt: "desc" } : { createdAt: "desc" },
+    take: 100,
+  });
+
+  const accepted = new Map(
+    (
+      await prisma.incomingWork.findMany({
+        where: {
+          partnerId,
+          sourceType: "order",
+          sourceId: { in: rows.map((r) => r.id) },
+          rejectedAt: null,
+          receivedAt: { not: null },
+        },
+        select: { sourceId: true, receivedAt: true },
+      })
+    ).map((w) => [w.sourceId, w.receivedAt])
+  );
+
+  const isAccepted = (r: Row) => accepted.has(r.id) || isMoving(r.status) || r.status === "COMPLETED";
+  const picked = rows.filter((r) => (tab === "incoming" ? !isAccepted(r) : tab === "current" ? isAccepted(r) : true));
+
+  const [names, users] = await Promise.all([governorateNames(picked), senders(picked)]);
+
+  return picked.map((r) => {
+    const at = (step: number) => r.timeline.find((t) => t.step === step)?.completedAt ?? null;
+    const notice = tab === "incoming";
+    return {
+      id: r.id,
+      orderNumber: r.orderNumber,
+      patientName: r.patientName,
+      patientPhone: notice ? null : r.patientPhone,
+      service: labelOf(SERVICE_TYPE_LABELS, r.serviceType),
+      serviceType: r.serviceType,
+      address: [r.governorate?.name, r.area, r.address].filter(Boolean).join(" · ") || null,
+      destination:
+        [r.destinationGovernorateId ? names.get(r.destinationGovernorateId) : null, r.destinationArea, r.destinationLandmark]
+          .filter(Boolean)
+          .join(" · ") || null,
+      tripType: r.tripType ? (TRIP_TYPE_LABELS[r.tripType as keyof typeof TRIP_TYPE_LABELS] ?? r.tripType) : null,
+      companionServices: r.companionServices,
+      notes: notice ? null : r.notes,
+      amount: r.totalAmount === null ? null : Number(r.totalAmount),
+      currency: r.currency,
+      prepaid: r.paymentStatus === "PAID",
+      requestedAt: r.createdAt,
+      acceptedAt: accepted.get(r.id) ?? null,
+      arrivedAt: at(6),
+      completedAt: at(11),
+      cashCollectedAt: r.cashCollectedAt,
+      sender: notice ? null : orderSender({ ...r, timeline: r.timeline.filter((t) => t.step === 1) }, users),
+      status: r.status,
+      next: notice ? null : nextFieldStep(r.timeline.map((t) => t.step), r.status),
+    };
+  });
+}
+
+async function governorateNames(rows: Row[]) {
+  const ids = [...new Set(rows.map((r) => r.destinationGovernorateId).filter(Boolean))] as string[];
+  if (ids.length === 0) return new Map<string, string>();
+  const govs = await prisma.governorate.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } });
+  return new Map(govs.map((g) => [g.id, g.name]));
+}
+
+async function senders(rows: Row[]) {
+  const ids = [
+    ...new Set(
+      rows.flatMap((r) => [r.timeline.find((t) => t.step === 1)?.completedBy, r.operationsEmployeeId]).filter(Boolean)
+    ),
+  ] as string[];
+  const users = ids.length
+    ? await prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, role: true } })
+    : [];
+  return new Map(users.map((u) => [u.id, u]));
+}
+
+/* -------------------------------- actions --------------------------------- */
+
+/** The order, if it sits in this provider's slot and is still live. */
+async function mine(identity: Identity, orderId: string) {
+  const { partnerId, slot, role } = fieldScope(identity);
+  const order = await prisma.order.findFirst({
+    where: { id: orderId, deletedAt: null, [slot]: partnerId },
+    select: {
+      id: true,
+      orderNumber: true,
+      status: true,
+      totalAmount: true,
+      paymentStatus: true,
+      timeline: { select: { step: true } },
+    },
+  });
+  // Someone else's order is the same 404 as no order — ids cannot be probed.
+  if (!order) fail(404, "الطلب غير موجود");
+  if (order!.status === "CANCELLED" || order!.status === "COMPLETED") fail(409, "هذا الطلب لم يعد قائماً");
+  return { order: order!, partnerId, slot, role };
+}
+
+async function acceptance(partnerId: string, orderId: string) {
+  return prisma.incomingWork.findFirst({
+    where: { partnerId, sourceType: "order", sourceId: orderId, rejectedAt: null },
+    orderBy: { createdAt: "desc" },
+  });
+}
+
+/** «موافق» — #33. The order joins زياراتي / رحلاتي. */
+export async function acceptFieldOrder(identity: Identity, orderId: string, now = new Date()) {
+  const { order, partnerId } = await mine(identity, orderId);
+  const work = await acceptance(partnerId, orderId);
+  if (work?.receivedAt || isMoving(order.status)) fail(409, "قبلت هذا الطلب مسبقاً");
+
+  if (work) {
+    const n = await prisma.incomingWork.updateMany({
+      where: { id: work.id, receivedAt: null, rejectedAt: null },
+      data: { receivedAt: now, receivedById: identity.userId },
+    });
+    if (n.count === 0) fail(409, "تغيّر الطلب للتو — حدّث الصفحة");
+  } else {
+    await prisma.incomingWork.create({
+      data: { partnerId, sourceType: "order", sourceId: orderId, receivedAt: now, receivedById: identity.userId },
+    });
+  }
+}
+
+/**
+ * «غير موافق» — #35: «يعود الطلب فوراً إلى مركز الاتصال لإسناده لمزوّد آخر»,
+ * with a reason from the owner's quick list, kept on the provider's record.
+ *
+ * Only before accepting: once the provider has said yes and set off, walking
+ * away is a matter for the call centre, not a button.
+ */
+export async function declineFieldOrder(
+  identity: Identity,
+  orderId: string,
+  reason: FieldDeclineReason,
+  now = new Date()
+) {
+  const { order, partnerId, slot } = await mine(identity, orderId);
+  const work = await acceptance(partnerId, orderId);
+  if (work?.receivedAt || isMoving(order.status)) {
+    fail(409, "قبلت هذا الطلب — اتصل بمركز الاتصال إن تعذّر عليك تنفيذه");
+  }
+
+  await prisma.$transaction(async (tx) => {
+    const closing = { rejectedAt: now, rejectedById: identity.userId, rejectReason: FIELD_DECLINE_REASONS[reason] };
+    if (work) {
+      const n = await tx.incomingWork.updateMany({ where: { id: work.id, rejectedAt: null, receivedAt: null }, data: closing });
+      if (n.count === 0) fail(409, "تغيّر الطلب للتو — حدّث الصفحة");
+    } else {
+      await tx.incomingWork.create({ data: { partnerId, sourceType: "order", sourceId: orderId, ...closing } });
+    }
+    // Back to the dispatch board. If nobody else holds a part of the order,
+    // ASSIGNED would now be untrue — it awaits a provider again.
+    const othersHeld = await tx.order.findFirst({
+      where: {
+        id: orderId,
+        OR: PROVIDER_SLOTS_IN_PRECEDENCE.filter((s) => s !== slot).map((s) => ({ [s]: { not: null } })),
+      },
+      select: { id: true },
+    });
+    const n = await tx.order.updateMany({
+      where: { id: orderId, [slot]: partnerId },
+      data: { [slot]: null, ...(order.status === "ASSIGNED" && !othersHeld ? { status: "ACCEPTED" } : {}) },
+    });
+    if (n.count === 0) fail(409, "تغيّر الطلب للتو — حدّث الصفحة");
+  });
+}
+
+/** في الطريق / وصلت / قيد التنفيذ — #37, after «موافق» only. #34: «وصلت» stamps the arrival time. */
+export async function advanceFieldOrder(identity: Identity, orderId: string, step: (typeof FIELD_STEPS)[number]) {
+  const { order, partnerId } = await mine(identity, orderId);
+  const work = await acceptance(partnerId, orderId);
+  if (!work?.receivedAt && !isMoving(order.status)) fail(409, "اضغط «موافق» أولاً");
+  try {
+    return await advanceOrder({ orderId, stepCode: step, actorId: identity.userId, mayPassOver: FIELD_PASS_OVER });
+  } catch (error) {
+    if (error instanceof OrderError) fail(409, error.message);
+    throw error;
+  }
+}
+
+export type CompletionResult = { settled: boolean; settlementError: string | null; cashCollected: boolean };
+
+/**
+ * «مكتمل» — #38: «تظهر له نافذة تأكيد سريعة: (تم استلام المبلغ النقدي من المريض:
+ * [المبلغ])؛ وبمجرد تأكيده للاستلام، يعتمد النظام التحصيل ويُجري تقسيم النسب آلياً
+ * في المحفظة فوراً».
+ *
+ * This is the missing half of "money in before money out". Settlement has
+ * refused every unpaid order since it was found paying commission on cash the
+ * platform never received — and nothing could ever mark a cash order paid, so
+ * no nurse or driver was ever paid. The provider's confirmation is that
+ * collection.
+ *
+ * In ONE transaction, guarded on the state it was decided against:
+ *  - the order is completed (its last rung, with the rungs a field provider
+ *    never takes left empty — never stamped);
+ *  - a cash order becomes PAID, with who collected it and when;
+ *  - the cash becomes a debt on the collector — the WHOLE amount, because the
+ *    whole amount is in their hand. Settlement then credits their own share to
+ *    their wallet like anyone's, and #39's wallet shows the two side by side;
+ *    the admin nets them when the cash is handed back. Charging only the
+ *    platform's part would have made the provider's share payable twice.
+ *
+ * Settlement runs after, best-effort, exactly as it does for operations: the
+ * service was delivered and the cash is recorded either way. A failure (an
+ * expired contract, say) is reported, and `POST /api/orders/[id]/settle`
+ * retries it.
+ *
+ * With two providers on one order, whoever presses «مكتمل» confirms the cash
+ * and carries the debt (the user's call, 2026-12-17).
+ */
+export async function completeByProvider(
+  identity: Identity,
+  orderId: string,
+  input: { cashReceived?: boolean; note?: string },
+  now = new Date()
+): Promise<CompletionResult> {
+  const { order, partnerId } = await mine(identity, orderId);
+  const work = await acceptance(partnerId, orderId);
+  if (!work?.receivedAt && !isMoving(order.status)) fail(409, "اضغط «موافق» أولاً");
+
+  const done = new Set(order.timeline.map((t) => t.step));
+  const started = TIMELINE_STEPS.find((s) => s.code === "STARTED")!.step;
+  if (!done.has(started) || order.status !== "IN_PROGRESS") fail(409, "اضغط «قيد التنفيذ» قبل «مكتمل»");
+  if (!order.totalAmount || order.totalAmount.lessThanOrEqualTo(0)) {
+    fail(422, "الطلب غير مسعّر — اتصل بمركز الاتصال قبل الإكمال");
+  }
+
+  const cash = order.paymentStatus !== "PAID";
+  if (cash && input.cashReceived !== true) fail(422, "أكّد استلام المبلغ النقدي من المريض");
+
+  const completedStep = TIMELINE_STEPS.find((s) => s.code === "COMPLETED")!;
+  await prisma.$transaction(async (tx) => {
+    await tx.orderTimeline.create({
+      data: {
+        orderId,
+        step: completedStep.step,
+        title: completedStep.title,
+        description: input.note?.trim() || null,
+        completedAt: now,
+        completedBy: identity.userId,
+      },
+    });
+    const n = await tx.order.updateMany({
+      where: { id: orderId, status: "IN_PROGRESS", paymentStatus: order.paymentStatus },
+      data: {
+        status: "COMPLETED",
+        ...(cash ? { paymentStatus: "PAID", cashCollectedById: identity.userId, cashCollectedAt: now } : {}),
+      },
+    });
+    if (n.count === 0) fail(409, "تغيّر الطلب للتو — حدّث الصفحة");
+
+    if (cash) {
+      await tx.debt.create({
+        data: {
+          partnerId,
+          orderId,
+          amount: order.totalAmount!,
+          reason: `تحصيل نقدي — طلب #${order.orderNumber.slice(-8)}`,
+          dueDate: new Date(now.getTime() + CASH_DUE_DAYS * 24 * 60 * 60 * 1000),
+        },
+      });
+      await tx.activityLog.create({
+        data: {
+          userId: identity.userId,
+          action: "CASH_COLLECTED",
+          entityType: "Order",
+          entityId: orderId,
+          details: { amount: order.totalAmount!.toString(), partnerId },
+        },
+      });
+    }
+  });
+
+  try {
+    await settleOrder(orderId, identity.userId);
+    return { settled: true, settlementError: null, cashCollected: cash };
+  } catch (error) {
+    return {
+      settled: false,
+      settlementError: error instanceof Error ? error.message : "فشل في التسوية",
+      cashCollected: cash,
+    };
+  }
+}
+
+/**
+ * Is this a real governorate? `Order.destinationGovernorateId` is a plain
+ * column — the order's one relation to Governorate is the pickup side — so
+ * the three writers of a trip check it here instead of by a foreign key.
+ */
+export async function isKnownGovernorate(id: string | undefined): Promise<boolean> {
+  if (!id) return true;
+  return (await prisma.governorate.findUnique({ where: { id }, select: { id: true } })) !== null;
+}

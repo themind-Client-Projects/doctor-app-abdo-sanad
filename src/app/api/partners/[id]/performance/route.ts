@@ -26,7 +26,7 @@ export const GET = withAuth<Ctx>({ roles: ROLES.OPERATIONS }, async (req, { para
     ],
   };
 
-  const [completedOrders, feedbacks] = await Promise.all([
+  const [completedOrders, feedbacks, declines, recentDeclines] = await Promise.all([
     prisma.order.count({ where: { ...assignedToPartner, status: "COMPLETED" } }),
     // Was `where: { orderId: { not: null } }` — no partner filter at all, so
     // every partner's performance page showed the same global feed of patient
@@ -38,7 +38,20 @@ export const GET = withAuth<Ctx>({ roles: ROLES.OPERATIONS }, async (req, { para
       take: 10,
       orderBy: { createdAt: "desc" },
     }),
+    // #35 — «تُسجَّل مرات الرفض في سجل المزوّد لدى الأدمن لمراقبة الأداء فقط».
+    // Every «غير موافق» (and a section's «رفض») is a closed `IncomingWork` row
+    // with its reason; counted here, never used to rank or block anyone.
+    prisma.incomingWork.count({ where: { partnerId: id, rejectedAt: { not: null } } }),
+    prisma.incomingWork.findMany({
+      where: { partnerId: id, rejectedAt: { not: null } },
+      orderBy: { rejectedAt: "desc" },
+      take: 10,
+      select: { id: true, sourceType: true, rejectedAt: true, rejectReason: true },
+    }),
   ]);
 
-  return ok({ ...partner, completedOrders, recentFeedbacks: feedbacks }, { requestId });
+  return ok(
+    { ...partner, completedOrders, recentFeedbacks: feedbacks, declines, recentDeclines },
+    { requestId }
+  );
 });

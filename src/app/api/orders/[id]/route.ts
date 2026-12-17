@@ -4,6 +4,8 @@ import { ROLES, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { nonEmpty, parseBody } from "@/lib/validation";
 import { orderScopeFor } from "@/lib/order-slots";
+import { tripColumns, tripFieldsSchema } from "@/lib/trip-fields";
+import { isKnownGovernorate } from "@/server/services/field-work";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -24,6 +26,8 @@ const updateOrderSchema = z
     address: z.string().optional(),
     notes: z.string().optional(),
     priority: orderPriority.optional(),
+    // #40 — the call centre corrects a trip's destination when confirming it.
+    ...tripFieldsSchema,
   })
   .strict();
 
@@ -89,7 +93,15 @@ export const PATCH = withAuth<Ctx>(
       address: input.address,
       notes: input.notes,
       priority: input.priority,
+      ...tripColumns(input),
     };
+
+    // A destination governorate is a plain column (Order's one relation to
+    // Governorate is the pickup side), so it is checked here instead of by a
+    // foreign key.
+    if (!(await isKnownGovernorate(input.destinationGovernorateId))) {
+      return fail(ErrorCode.INVALID_REFERENCE, 422, "محافظة الوجهة غير موجودة", { requestId });
+    }
 
     const existing = await prisma.order.findUnique({ where: { id }, select: { id: true } });
     if (!existing) {

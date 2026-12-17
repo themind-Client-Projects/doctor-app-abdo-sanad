@@ -3,7 +3,8 @@
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { ArrowLeftRight, Ban, Check, Eye, Pause, X } from "lucide-react";
+import { ArrowLeftRight, Ban, Check, Eye, MapPin, Pause, X } from "lucide-react";
+import { TripDestinationDialog, type TripOrder } from "@/components/features/orders/trip-destination-dialog";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
 import { allowedActions, useOrderActions } from "@/hooks/use-order-actions";
 import { DataTable, type Column } from "@/components/data/data-table";
@@ -51,6 +52,11 @@ type Order = {
   notes: string | null;
   createdAt: string;
   governorate: { name: string } | null;
+  destinationGovernorateId: string | null;
+  destinationArea: string | null;
+  destinationLandmark: string | null;
+  tripType: string | null;
+  companionServices: string | null;
 };
 
 type Employee = { id: string; name: string | null; role: string };
@@ -83,6 +89,7 @@ function OrdersScreen() {
   const { data: employees } = useDashboardData<Employee[]>({ url: "/api/users/staff" });
 
   const [rejecting, setRejecting] = useState<Order | null>(null);
+  const [routingTrip, setRoutingTrip] = useState<TripOrder | null>(null);
   const [cancelling, setCancelling] = useState<Order | null>(null);
   const [reason, setReason] = useState("");
   const [transferring, setTransferring] = useState<Order | null>(null);
@@ -309,6 +316,17 @@ function OrdersScreen() {
                 </IconAction>
               ) : null}
 
+              {/* #40 — the call centre confirms a trip's destination. */}
+              {r.serviceType === "TAXI" && r.status !== "COMPLETED" && r.status !== "CANCELLED" ? (
+                <IconAction
+                  label={`وجهة الرحلة ${r.orderNumber.slice(-8)}`}
+                  disabled={actions.isPending}
+                  onClick={() => setRoutingTrip(r)}
+                >
+                  <MapPin size={15} />
+                </IconAction>
+              ) : null}
+
               <IconAction
                 label={`تحويل الطلب ${r.orderNumber.slice(-8)}`}
                 disabled={actions.isPending}
@@ -433,6 +451,18 @@ function OrdersScreen() {
             });
           }}
           isPending={actions.isPending}
+        />
+      ) : null}
+
+      {routingTrip ? (
+        <TripDestinationDialog
+          key={routingTrip.id}
+          order={routingTrip}
+          onClose={() => setRoutingTrip(null)}
+          onDone={() => {
+            setRoutingTrip(null);
+            refresh();
+          }}
         />
       ) : null}
     </div>
