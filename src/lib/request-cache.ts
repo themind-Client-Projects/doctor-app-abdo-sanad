@@ -55,7 +55,14 @@ type Entry = {
    * flashed a skeleton over data the user was already reading.
    */
   stale?: boolean;
+  /**
+   * Bumped by every `invalidate`. A request remembers the generation it was
+   * opened in, which is how a caller tells a request that can see a write
+   * from one that was already on the wire before it.
+   */
+  generation: number;
   inflight?: Promise<void>;
+  inflightGeneration?: number;
   listeners: Set<() => void>;
   /**
    * The last snapshot handed out, reused until something actually changes.
@@ -100,7 +107,7 @@ export const STALE_TIME = {
 function entryFor(key: string): Entry {
   let entry = cache.get(key);
   if (!entry) {
-    entry = { fetchedAt: 0, listeners: new Set() };
+    entry = { fetchedAt: 0, generation: 0, listeners: new Set() };
     cache.set(key, entry);
   }
   return entry;
@@ -183,15 +190,26 @@ export function load(
   const entry = entryFor(key);
   const staleTime = opts.staleTime ?? DEFAULT_STALE_TIME_MS;
 
-  // Join whatever is already open. Even a forced refetch joins: a request that
-  // has not resolved yet will return post-write data anyway, and a second
-  // socket for the same URL is the thing this module exists to prevent.
-  if (entry.inflight) return entry.inflight;
+  // Join what is already open — but only a request opened AFTER the latest
+  // invalidation.
+  //
+  // This used to join unconditionally, on the reasoning that "a request that
+  // has not resolved yet will return post-write data anyway". It will not when
+  // it was SENT before the write committed. On the pooler a write takes up to
+  // 4 s, so a 30-second poll firing mid-write is routine: the post-write
+  // refetch joined the poll, received the pre-write rows, and the incoming-work
+  // table showed an undo as not having happened until the next poll, half a
+  // minute later. An older request is waited out, then followed by a fresh one.
+  if (entry.inflight) {
+    if (entry.inflightGeneration === entry.generation) return entry.inflight;
+    return entry.inflight.then(() => load(key, opts));
+  }
 
   const fresh =
     !entry.stale && entry.fetchedAt > 0 && Date.now() - entry.fetchedAt < staleTime;
   if (!opts.force && fresh) return Promise.resolve();
 
+  const generation = entry.generation;
   const run = (async () => {
     try {
       const response = await fetch(key);
@@ -210,13 +228,17 @@ export function load(
       entry.error = err instanceof Error ? err.message : "خطأ غير معروف";
     } finally {
       entry.fetchedAt = Date.now();
-      entry.stale = false;
+      // An answer to a request opened before the latest invalidation does not
+      // make the entry fresh: it may predate the very write that invalidated it.
+      if (generation === entry.generation) entry.stale = false;
       entry.inflight = undefined;
+      entry.inflightGeneration = undefined;
       notify(entry);
     }
   })();
 
   entry.inflight = run;
+  entry.inflightGeneration = generation;
   // Tell subscribers a request opened, so they can show a spinner.
   notify(entry);
   return run;
@@ -235,6 +257,7 @@ export function invalidate(prefix?: string): void {
     if (prefix && !key.startsWith(prefix)) continue;
     // The data stays readable while the refetch runs — see `Entry.stale`.
     entry.stale = true;
+    entry.generation += 1;
   }
 }
 

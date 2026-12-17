@@ -116,6 +116,28 @@ describe("a write must not be served pre-write data", () => {
     expect(calls.filter((c) => c === "/api/orders")).toHaveLength(2);
   });
 
+  it("a refetch after a write does not join a request sent before it", async () => {
+    // The poll goes out, the write commits while it is in flight, and the
+    // write's refetch arrives. Joining the poll handed the screen pre-write
+    // rows — the incoming-work table showed an undo as not having happened.
+    let version = "before";
+    respond = () => ({ ok: true, body: { data: { version } } });
+
+    const poll = load("/api/incoming", { force: true });
+    version = "after"; // the write commits while the poll is on the wire
+    invalidate("/api/incoming");
+    await Promise.all([poll, load("/api/incoming", { force: true })]);
+
+    expect(calls).toHaveLength(2);
+    expect(snapshot<{ version: string }>("/api/incoming").data?.version).toBe("after");
+  });
+
+  it("but two asks after the same write still share one request", async () => {
+    invalidate("/api/incoming");
+    await Promise.all([load("/api/incoming", { force: true }), load("/api/incoming", { force: true })]);
+    expect(calls).toHaveLength(1);
+  });
+
   it("keeps the data readable while revalidating, so no skeleton flashes", async () => {
     await load("/api/orders");
     const before = snapshot("/api/orders");
