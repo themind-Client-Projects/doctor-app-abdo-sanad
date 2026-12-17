@@ -5,6 +5,8 @@ import { APPOINTMENT_ROLES, appointmentScope, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, keysetArgs, ok, okList, toPage } from "@/lib/api-response";
 import { nonEmpty, paginationSchema, parseBody, parseQuery } from "@/lib/validation";
 import { withPatients } from "@/server/services/patient-contacts";
+import { PricingError, quoteService } from "@/server/services/pricing";
+import { startOfBaghdadDay } from "@/lib/time";
 
 // Appointment.status is a free-text `String` column; `type` is a real enum
 // (`AppointmentType` in prisma/schema.prisma).
@@ -44,8 +46,22 @@ const createAppointmentSchema = z
     time: z.string({ message: "الوقت مطلوب" }).trim().min(1, { message: "الوقت مطلوب" }),
     status: appointmentStatus.default("scheduled"),
     notes: z.string().optional(),
+    /**
+     * «يوافق على سعر الكشفية الظاهر له في التطبيق كإقرار بالعلم» — #43. A
+     * patient booking a priced consultation must send `true`; the price itself
+     * is still the server's.
+     */
+    acceptFee: z.boolean().optional(),
   })
   .strict();
+
+/** Which priced service an appointment of each type is. */
+const SERVICE_FOR_TYPE = {
+  IN_PERSON: "IN_PERSON_CONSULT",
+  ONLINE: "ONLINE_CONSULT",
+  HOME_VISIT: "HOME_VISIT",
+  SURGERY: "SURGERY",
+} as const;
 
 // GET /api/appointments — List appointments.
 export const GET = withAuth(
@@ -126,20 +142,73 @@ export const POST = withAuth(
       return fail(ErrorCode.VALIDATION_FAILED, 400, "المريض مطلوب", { requestId });
     }
 
-    const appointment = await prisma.appointment.create({
-      // Explicit allow-list. `price` is intentionally absent — it must never
-      // come from the client.
-      data: {
-        doctorId: input.doctorId,
-        patientId: resolvedPatientId,
-        complexId: input.complexId ?? null,
-        type: input.type,
-        date: input.date,
-        time: input.time,
-        status: input.status,
-        notes: input.notes ?? null,
-      },
+    const doctor = await prisma.doctorProfile.findUnique({
+      where: { id: input.doctorId },
+      select: { id: true, user: { select: { partner: { select: { id: true } } } } },
     });
+    if (!doctor) return fail(ErrorCode.NOT_FOUND, 404, "الطبيب غير موجود", { requestId });
+
+    // The fee, quoted server-side exactly as an order would be (#43/#44): the
+    // doctor's own price when they set one, the platform's otherwise, with the
+    // patient's membership discount. `price` was never written — every
+    // appointment carried no fee at all, so the patient "accepted" nothing.
+    let price: Prisma.Decimal | null = null;
+    try {
+      const quote = await quoteService({
+        serviceType: SERVICE_FOR_TYPE[input.type],
+        partnerId: doctor.user.partner?.id ?? null,
+        userId: resolvedPatientId,
+      });
+      price = quote.totalAmount;
+    } catch (error) {
+      if (!(error instanceof PricingError)) throw error;
+      // No price configured: the booking stands, and there is no fee to accept.
+    }
+
+    // #43 — the patient acknowledges the fee before booking.
+    const patientBooking = identity.role === "PATIENT";
+    if (patientBooking && price !== null && input.acceptFee !== true) {
+      return fail(ErrorCode.BUSINESS_RULE_VIOLATION, 422, "وافق على سعر الكشفية أولاً", { requestId });
+    }
+
+    // #45 — one patient per slot. The drawer hides taken slots, but the rule
+    // belongs here: two patients choosing the same time a second apart both
+    // saw it free. A per-doctor advisory lock serialises the check and the
+    // insert, so the second is told the slot is gone instead of both landing.
+    const dayStart = startOfBaghdadDay(input.date);
+    const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000);
+    const appointment = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"appointment:" + input.doctorId}))`;
+      const taken = await tx.appointment.findFirst({
+        where: {
+          doctorId: input.doctorId,
+          time: input.time,
+          date: { gte: dayStart, lt: dayEnd },
+          status: "scheduled",
+          deletedAt: null,
+        },
+        select: { id: true },
+      });
+      if (taken) return null;
+      return tx.appointment.create({
+        // Explicit allow-list. `price` never comes from the client.
+        data: {
+          doctorId: input.doctorId,
+          patientId: resolvedPatientId,
+          complexId: input.complexId ?? null,
+          type: input.type,
+          date: input.date,
+          time: input.time,
+          status: input.status,
+          notes: input.notes ?? null,
+          price,
+          feeAcceptedAt: patientBooking && price !== null ? new Date() : null,
+        },
+      });
+    });
+    if (!appointment) {
+      return fail(ErrorCode.DUPLICATE_RESOURCE, 409, "هذا الموعد محجوز — اختر وقتاً آخر", { requestId });
+    }
 
     return ok(appointment, { status: 201, requestId });
   }

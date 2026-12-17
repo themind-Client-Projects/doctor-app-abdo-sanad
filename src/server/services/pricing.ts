@@ -85,12 +85,20 @@ export async function quoteService(params: {
   }
 
   // 1. base by source
-  const base =
+  let base =
     source === "SANAD"
       ? (config.sanadPrice ?? config.basePrice)
       : source === "COMPLEX"
         ? (config.complexPrice ?? config.basePrice)
         : config.basePrice;
+
+  // 1b. the doctor's own consultation price (#44), when they set one. It
+  // replaces the platform's base in every channel; coupons, membership and the
+  // contract floor below still apply to it exactly as to the platform price.
+  if (partnerId && serviceType in DOCTOR_PRICE_FIELD) {
+    const own = await doctorOwnPrice(partnerId, serviceType);
+    if (own) base = own;
+  }
 
   let discount = new D(0);
 
@@ -195,7 +203,38 @@ async function participatesInProgramme(
 }
 
 /** The partner's contractual minimum for a service, if their contract sets one. */
-async function contractMinimum(
+/**
+ * «سعر الاستشارة المحدد مسبقاً من قِبل الطبيب في النظام» — owner's answer #44.
+ * Which `DoctorProfile` column holds a doctor's own price for each service.
+ * Every other service keeps the platform's price.
+ */
+export const DOCTOR_PRICE_FIELD = {
+  IN_PERSON_CONSULT: "inPersonPrice",
+  ONLINE_CONSULT: "onlinePrice",
+} as const satisfies Partial<Record<ServiceType, string>>;
+
+/** A doctor's own price for this service, read off a profile already loaded. */
+export function ownPriceOf(
+  profile: { inPersonPrice: Decimal | null; onlinePrice: Decimal | null } | null | undefined,
+  serviceType: string
+): Decimal | null {
+  const field = DOCTOR_PRICE_FIELD[serviceType as keyof typeof DOCTOR_PRICE_FIELD];
+  if (!field || !profile) return null;
+  const value = profile[field];
+  return value && value.greaterThan(0) ? value : null;
+}
+
+/** The same, from the doctor's `Partner.id` — the id an order carries. */
+async function doctorOwnPrice(partnerId: string, serviceType: ServiceType): Promise<Decimal | null> {
+  const partner = await prisma.partner.findUnique({
+    where: { id: partnerId },
+    select: { type: true, user: { select: { doctorProfile: { select: { inPersonPrice: true, onlinePrice: true } } } } },
+  });
+  if (partner?.type !== "DOCTOR") return null;
+  return ownPriceOf(partner.user.doctorProfile, serviceType);
+}
+
+export async function contractMinimum(
   partnerId: string,
   serviceType: ServiceType
 ): Promise<Decimal | null> {

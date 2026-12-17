@@ -459,6 +459,15 @@ export default function BookingsPage() {
                         an order card for a new date to be written to — the
                         drawer would have collected a date and silently
                         discarded it. Orders keep إلغاء, which they support. */}
+                    {/* #42 — the voucher shown at the clinic desk. */}
+                    {booking.kind === 'appointment' ? (
+                      <a
+                        href={`/bookings/${booking.id}/voucher`}
+                        className="flex-1 rounded-xl border border-gray-200 bg-white py-3 text-center text-sm font-bold text-gray-800 transition-colors hover:bg-gray-50"
+                      >
+                        القسيمة
+                      </a>
+                    ) : null}
                     {booking.kind === 'appointment' ? (
                       <div
                         role="button"

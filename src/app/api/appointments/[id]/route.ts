@@ -4,6 +4,7 @@ import { APPOINTMENT_ROLES, AuthError, isPlatformRole, withAuth } from "@/lib/ap
 import type { Identity } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { nonEmpty, parseBody } from "@/lib/validation";
+import { startOfBaghdadDay } from "@/lib/time";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -79,7 +80,7 @@ export const PATCH = withAuth<Ctx>({ roles: APPOINTMENT_ROLES }, async (req, { p
 
   const existing = await prisma.appointment.findUnique({
     where: { id },
-    select: { id: true, patientId: true, doctorId: true },
+    select: { id: true, patientId: true, doctorId: true, date: true, time: true, status: true },
   });
   if (!existing) {
     return fail(ErrorCode.NOT_FOUND, 404, "الموعد غير موجود", { requestId });
@@ -88,18 +89,47 @@ export const PATCH = withAuth<Ctx>({ roles: APPOINTMENT_ROLES }, async (req, { p
     throw new AuthError(403, "ليس لديك صلاحية");
   }
 
-  // Explicit allow-list — `undefined` leaves a column untouched in Prisma.
-  const appointment = await prisma.appointment.update({
-    where: { id },
-    data: {
-      type: input.type,
-      date: input.date,
-      time: input.time,
-      status: input.status,
-      notes: input.notes,
-      complexId: input.complexId,
-    },
+  // #45 — a reschedule must not land on a slot someone else holds. Same
+  // per-doctor lock as booking, so the check and the move cannot be split by
+  // another patient's booking.
+  const date = input.date ?? existing.date;
+  const time = input.time ?? existing.time;
+  const status = input.status ?? existing.status;
+  const moving = input.date !== undefined || input.time !== undefined || (input.status === "scheduled" && existing.status !== "scheduled");
+
+  const appointment = await prisma.$transaction(async (tx) => {
+    if (moving && status === "scheduled") {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"appointment:" + existing.doctorId}))`;
+      const dayStart = startOfBaghdadDay(date);
+      const taken = await tx.appointment.findFirst({
+        where: {
+          id: { not: id },
+          doctorId: existing.doctorId,
+          time,
+          date: { gte: dayStart, lt: new Date(dayStart.getTime() + 24 * 60 * 60 * 1000) },
+          status: "scheduled",
+          deletedAt: null,
+        },
+        select: { id: true },
+      });
+      if (taken) return null;
+    }
+    // Explicit allow-list — `undefined` leaves a column untouched in Prisma.
+    return tx.appointment.update({
+      where: { id },
+      data: {
+        type: input.type,
+        date: input.date,
+        time: input.time,
+        status: input.status,
+        notes: input.notes,
+        complexId: input.complexId,
+      },
+    });
   });
+  if (!appointment) {
+    return fail(ErrorCode.DUPLICATE_RESOURCE, 409, "هذا الموعد محجوز — اختر وقتاً آخر", { requestId });
+  }
 
   return ok(appointment, { requestId });
 });

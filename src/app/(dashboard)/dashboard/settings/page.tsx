@@ -5,6 +5,7 @@ import { signOut } from "next-auth/react";
 import { Building2, KeyRound, Phone, Settings as SettingsIcon, ShieldCheck } from "lucide-react";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
 import { apiFetch, useMutation } from "@/hooks/use-mutation";
+import { DoctorPricesCard } from "@/components/features/settings/doctor-prices-card";
 import { Field, fieldClass } from "@/components/data/form-dialog";
 import { PageHeader, Pill, toneForStatus } from "@/components/data/crud-kit";
 import {
@@ -162,6 +163,9 @@ export default function PartnerSettingsPage() {
           ) : null}
         </>
       ) : null}
+
+      {/* #44 — the doctor's own consultation prices. */}
+      {user?.role === "DOCTOR" ? <DoctorPricesCard /> : null}
 
       <p className="flex items-start gap-2 rounded-xl border border-border bg-muted/30 px-4 py-3 text-xs leading-relaxed text-muted-foreground">
         <Phone size={14} className="mt-0.5 shrink-0" aria-hidden />

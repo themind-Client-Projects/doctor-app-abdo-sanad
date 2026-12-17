@@ -1,0 +1,111 @@
+import { notFound } from "next/navigation";
+import type { Metadata } from "next";
+import { renderSVG } from "uqr";
+import { auth } from "@/lib/auth";
+import { prisma } from "@/lib/prisma";
+import { formatCurrency, formatDate } from "@/lib/format";
+import { APPOINTMENT_TYPE_LABELS, labelOf } from "@/lib/labels";
+import { PrintButton } from "@/components/features/referrals/print-button";
+import { voucherNumber } from "@/lib/voucher";
+
+/**
+ * قسيمة تأكيد الحجز — owner's answer #42: «قسيمة تأكيد حجز إلكترونية تحمل رقماً
+ * تسلسلياً وباركود وبيانات الموعد واسم الطبيب، يُظهرها المريض عند الوصول
+ * للعيادة (وليس كوبون خصم)».
+ *
+ * The serial is `Appointment.seq`, allocated by the database. The barcode is a
+ * QR code of that serial — a two-dimensional barcode the clinic's phone camera
+ * reads without a scanner, rendered as SVG on the server so it prints the same
+ * with or without JavaScript.
+ *
+ * The patient's own voucher only: someone else's appointment id is the same
+ * "no such page" as a wrong one.
+ */
+
+export const metadata: Metadata = {
+  title: "قسيمة الحجز — وريد",
+  robots: { index: false, follow: false },
+};
+
+export const dynamic = "force-dynamic";
+
+export default async function VoucherPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const session = await auth();
+  if (!session?.user?.id) notFound();
+
+  const a = await prisma.appointment.findFirst({
+    where: { id, patientId: session.user.id, deletedAt: null },
+    select: {
+      seq: true,
+      createdAt: true,
+      date: true,
+      time: true,
+      type: true,
+      status: true,
+      price: true,
+      doctor: {
+        select: {
+          specialty: { select: { name: true } },
+          user: { select: { name: true, partner: { select: { name: true, address: true, phone: true } } } },
+        },
+      },
+    },
+  });
+  if (!a) notFound();
+
+  const patient = await prisma.user.findUnique({ where: { id: session.user.id }, select: { name: true, phone: true } });
+  const number = voucherNumber(a.seq, a.createdAt);
+  const qr = renderSVG(number, { ecc: "M", border: 1, pixelSize: 5 });
+  const clinic = a.doctor.user.partner;
+
+  return (
+    <div className="mx-auto max-w-md px-4 py-6 print:px-0">
+      <div className="mb-4 flex items-center justify-between print:hidden">
+        <h1 className="text-lg font-bold text-gray-900">قسيمة الحجز</h1>
+        <PrintButton />
+      </div>
+
+      <article className="rounded-3xl border border-gray-200 bg-white p-6 text-center shadow-sm">
+        <p className="text-sm font-semibold text-gray-500">قسيمة تأكيد حجز</p>
+        <p className="mt-1 font-mono text-xl font-bold tracking-wider text-gray-900" dir="ltr">
+          {number}
+        </p>
+
+        {/* The barcode the clinic scans or reads at the desk. */}
+        <div className="mx-auto my-4 w-44" aria-label={`باركود ${number}`} dangerouslySetInnerHTML={{ __html: qr }} />
+
+        {a.status === "cancelled" ? (
+          <p className="mb-3 rounded-xl bg-red-50 py-2 text-sm font-bold text-red-600">هذا الحجز ملغى</p>
+        ) : null}
+
+        <dl className="space-y-2 text-right text-sm">
+          <Row label="الطبيب" value={a.doctor.user.name ?? "—"} />
+          <Row label="الاختصاص" value={a.doctor.specialty?.name ?? "—"} />
+          <Row label="نوع الموعد" value={labelOf(APPOINTMENT_TYPE_LABELS, a.type)} />
+          <Row label="التاريخ" value={formatDate(a.date)} />
+          <Row label="الوقت" value={a.time} />
+          {clinic?.address ? <Row label="العيادة" value={clinic.address} /> : null}
+          <Row label="المريض" value={patient?.name ?? "—"} />
+          {a.price !== null ? (
+            <Row
+              label="الكشفية"
+              value={`${formatCurrency(Number(a.price))}${a.type === "IN_PERSON" ? " — تُدفع نقداً عند الزيارة" : ""}`}
+            />
+          ) : null}
+        </dl>
+
+        <p className="mt-4 text-xs text-gray-500">أظهر هذه القسيمة عند وصولك إلى العيادة</p>
+      </article>
+    </div>
+  );
+}
+
+function Row({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex justify-between gap-3 border-b border-gray-100 pb-2">
+      <dt className="text-gray-500">{label}</dt>
+      <dd className="font-semibold text-gray-900">{value}</dd>
+    </div>
+  );
+}

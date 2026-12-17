@@ -17,6 +17,8 @@ interface UseDoctorsOptions {
    * ONLINE_CONSULT or it quotes the clinic fee for a phone call.
    */
   service?: 'IN_PERSON_CONSULT' | 'ONLINE_CONSULT';
+  /** #45 — only doctors free at this instant (ISO string). */
+  at?: string;
   /** Limit results instead of paginating (e.g. for home page featured list) */
   limit?: number;
   /**
@@ -49,7 +51,7 @@ export function useDoctors(options?: UseDoctorsOptions) {
     url: '/api/public/doctors',
     // `useDashboardData` drops undefined/empty params, so every existing
     // caller still requests the identical URL.
-    params: { channel, complexId: options?.complexId, service: options?.service },
+    params: { channel, complexId: options?.complexId, service: options?.service, at: options?.at },
   });
 
   const allDoctors = useMemo(() => data ?? [], [data]);

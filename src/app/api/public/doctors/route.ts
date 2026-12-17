@@ -1,6 +1,8 @@
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { ownPriceOf } from "@/server/services/pricing";
+import { startOfBaghdadDay } from "@/lib/time";
 import { withPublic } from "@/lib/api-auth";
 import { keysetArgs, okList, toPage } from "@/lib/api-response";
 import { parseQuery } from "@/lib/validation";
@@ -42,7 +44,21 @@ const listQuerySchema = z.object({
    * strip listed the first six doctors on the whole platform.
    */
   complexId: z.string().trim().min(1).optional(),
+  /**
+   * #45 — «بعرض الأطباء المتاحين في الاختصاص والوقت المطلوب». An instant; only
+   * doctors whose schedule covers that half-hour, and who have no appointment
+   * in it, are returned.
+   */
+  at: z.coerce.date().optional(),
 });
+
+/** Baghdad wall-clock weekday and "HH:MM" for an instant (UTC+3, no DST). */
+function baghdadSlot(at: Date) {
+  const local = new Date(at.getTime() + 3 * 60 * 60 * 1000);
+  const minutes = local.getUTCHours() * 60 + local.getUTCMinutes();
+  const hhmm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+  return { dayOfWeek: local.getUTCDay(), time: hhmm(minutes), endsBy: hhmm(minutes + 30) };
+}
 
 /** `DoctorProfile.gender` is a free String; the UI type is a strict union. */
 function toGender(value: string | null): "male" | "female" {
@@ -51,7 +67,7 @@ function toGender(value: string | null): "male" | "female" {
 
 export const GET = withPublic(async (req) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
-  const { channel, service, specialty, q, governorate, complexId, limit, cursor } = parseQuery(
+  const { channel, service, specialty, q, governorate, complexId, limit, cursor, at } = parseQuery(
     req.nextUrl.searchParams,
     listQuerySchema
   );
@@ -77,6 +93,26 @@ export const GET = withPublic(async (req) => {
       ...(governorate ? { governorate: { name: governorate } } : {}),
     },
     ...(specialty ? { specialty: { slug: specialty } } : {}),
+    // #45 — free at the requested time: working then, and not already booked.
+    ...(at
+      ? (() => {
+          const slot = baghdadSlot(at);
+          const dayStart = startOfBaghdadDay(at);
+          return {
+            schedules: {
+              some: { isActive: true, dayOfWeek: slot.dayOfWeek, startTime: { lte: slot.time }, endTime: { gte: slot.endsBy } },
+            },
+            appointments: {
+              none: {
+                status: "scheduled",
+                deletedAt: null,
+                time: slot.time,
+                date: { gte: dayStart, lt: new Date(dayStart.getTime() + 24 * 60 * 60 * 1000) },
+              },
+            },
+          };
+        })()
+      : {}),
     // Two OR groups at one level would overwrite each other, so both live
     // inside AND. An empty AND is a no-op.
     AND: [
@@ -116,6 +152,9 @@ export const GET = withPublic(async (req) => {
     take: keyset.take,
     orderBy: keyset.orderBy,
     select: {
+      // #44 — the doctor's own consultation prices, when they set them.
+      inPersonPrice: true,
+      onlinePrice: true,
       createdAt: true,
       id: true,
       experience: true,
@@ -186,7 +225,11 @@ export const GET = withPublic(async (req) => {
     location: d.user.governorate?.name ?? "",
     clinic: d.user.partner?.address ?? "",
     phone: d.user.phone ?? "",
-    price: channelPrice === null ? "" : String(channelPrice),
+    // #44 — the doctor's own price first; the platform's only when they set none.
+    price: (() => {
+      const own = ownPriceOf(d, service);
+      return own ? String(Number(own)) : channelPrice === null ? "" : String(channelPrice);
+    })(),
     // "Available" means the REQUESTED consultation service is switched on —
     // the same flag the admin toggles on إدارة الخدمات. REACTIVATED counts:
     // "إعادة التفعيل" never writes ACTIVE back, so testing for ACTIVE alone

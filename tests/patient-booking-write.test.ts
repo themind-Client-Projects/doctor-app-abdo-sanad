@@ -83,6 +83,8 @@ describe("POST /api/appointments — what the booking drawer now sends", () => {
           type: "IN_PERSON",
           date: when.toISOString(),
           time: "10:30",
+          // #43 — the drawer now sends the patient's «أوافق على سعر الكشفية».
+          acceptFee: true,
         },
       }),
       { params: Promise.resolve({}) } as never

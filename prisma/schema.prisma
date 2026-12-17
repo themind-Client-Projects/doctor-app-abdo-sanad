@@ -572,6 +572,12 @@ model DoctorProfile {
   complexId   String? // Linked to complex (req L142 "ربطه بمجمع")
   experience  Int? // years
   gender      String?
+  /// The doctor's own consultation prices — owner's answer #44: «سعر الاستشارة
+  /// المحدد مسبقاً من قِبل الطبيب في النظام». Set by the doctor in الإعدادات,
+  /// never below their contract minimum. Null means the platform's price for
+  /// the service applies, as it always has.
+  inPersonPrice Decimal? @db.Decimal(18, 3)
+  onlinePrice   Decimal? @db.Decimal(18, 3)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
@@ -748,6 +754,12 @@ model Order {
   tripType                 String?
   /// «نوع الخدمات التمريضية المرافقة أثناء الرحلة» — free text.
   companionServices        String?
+  /// A request the patient sent to the call centre rather than to a named
+  /// provider (#45, #47, #51) — what they told us, for the call centre to pick
+  /// the right person: #47's home-care assessment (الحالة الصحية، الاحتياجات
+  /// التمريضية/الطبية، الملاحظات), a surgery's governorate and area, the
+  /// specialty and day for a doctor nobody was free for.
+  intake                   Json?
   // ── Cash collected in the field (#38) ───────────────────────────────────
   /// The nurse or driver who confirmed «تم استلام المبلغ النقدي من المريض»
   /// when pressing «مكتمل», and when. The cash is then theirs to hand back:
@@ -844,7 +856,16 @@ model Appointment {
   date      DateTime
   time      String // e.g. "09:00"
   status    String          @default("scheduled") // scheduled, completed, cancelled, no_show
+  /// The fee the patient agreed to when booking (#43) — the doctor's own price
+  /// or the platform's, quoted server-side. Never from the client.
   price     Decimal?        @db.Decimal(18, 3)
+  /// «الموافقة على الكشفية» — when the patient ticked that they accept the fee
+  /// (#43). Null on appointments booked by staff or before the box existed.
+  feeAcceptedAt DateTime?
+  /// The serial printed on the booking voucher (#42): «قسيمة تأكيد حجز تحمل
+  /// رقماً تسلسلياً وباركود». Allocated by the database, so two bookings at the
+  /// same instant can never share one.
+  seq       Int             @default(autoincrement())
   notes     String?         @db.Text
   createdAt DateTime        @default(now())
   updatedAt DateTime        @updatedAt

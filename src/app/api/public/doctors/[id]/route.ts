@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
+import { baghdadDayKey, startOfBaghdadDay } from "@/lib/time";
+import { ownPriceOf } from "@/server/services/pricing";
 import { withPublic } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { parseQuery } from "@/lib/validation";
@@ -53,6 +55,9 @@ export const GET = withPublic<Ctx>(async (req, { params }) => {
     select: {
       id: true,
       experience: true,
+      // #44 — the doctor's own consultation prices.
+      inPersonPrice: true,
+      onlinePrice: true,
       gender: true,
       specialty: { select: { slug: true, name: true } },
       schedules: {
@@ -107,7 +112,20 @@ export const GET = withPublic<Ctx>(async (req, { params }) => {
         ? Number(price.complexPrice ?? price.basePrice)
         : Number(price.basePrice);
 
+  // #44 — the doctor's own price leads; the platform's applies when none is set.
+  const own = ownPriceOf(d, service);
+  const shown = own ? Number(own) : quoted;
+
   const services = d.user.partner?.serviceConfigs ?? [];
+
+  // #45 — the slots already taken, so the booking drawer offers only free
+  // ones. Day and time only: nothing about WHO booked leaves this route.
+  const horizon = new Date(Date.now() + 60 * 24 * 60 * 60 * 1000);
+  const taken = await prisma.appointment.findMany({
+    where: { doctorId: d.id, status: "scheduled", deletedAt: null, date: { gte: startOfBaghdadDay(), lt: horizon } },
+    select: { date: true, time: true },
+  });
+  const booked = taken.map((a) => ({ day: baghdadDayKey(a.date), time: a.time }));
 
   return ok(
     {
@@ -127,7 +145,7 @@ export const GET = withPublic<Ctx>(async (req, { params }) => {
       location: d.user.governorate?.name ?? "",
       clinic: d.user.partner?.address ?? "",
       phone: d.user.phone ?? "",
-      price: quoted === null ? "" : String(quoted),
+      price: shown === null ? "" : String(shown),
       isAvailable: services.some((s) => s.serviceType === service),
       experience: d.experience === null ? "" : String(d.experience),
       gender: toGender(d.gender),
@@ -138,6 +156,7 @@ export const GET = withPublic<Ctx>(async (req, { params }) => {
         name: SERVICE_TYPE_LABELS[s.serviceType] ?? s.serviceType,
       })),
       schedules: d.schedules,
+      booked,
     },
     { requestId }
   );

@@ -117,6 +117,9 @@ export function DoctorBookingDrawer({
   // Fetched only while the drawer is open, keyed by doctor.
   const { data: profile } = useDashboardData<{
     schedules: { dayOfWeek: number; startTime: string; endTime: string }[];
+    /** #45 — slots already taken, as Baghdad day + time. */
+    booked?: { day: string; time: string }[];
+    phone?: string;
   }>({
     url: doctor ? `/api/public/doctors/${doctor.id}` : '',
     params: { channel, service: serviceType },
@@ -129,40 +132,66 @@ export function DoctorBookingDrawer({
     [profile]
   );
 
-  // Until the schedule has loaded nothing is offered as bookable — guessing
-  // and then retracting is worse than waiting.
-  const isDateAvailable = useCallback(
-    (date: Date) => scheduleFor(date) !== null,
-    [scheduleFor]
+  /**
+   * The FREE half-hours of a day — the doctor's real hours, minus what is
+   * already booked (#45), minus what has already passed today. The NOTE that
+   * stood here said booked slots were not yet subtracted; they are now, and the
+   * server refuses a taken slot as well.
+   */
+  const freeSlots = useCallback(
+    (date: Date) => {
+      const row = scheduleFor(date);
+      if (!row) return [] as string[];
+      const [sh, sm] = row.startTime.split(':').map(Number);
+      const [eh, em] = row.endTime.split(':').map(Number);
+      if ([sh, sm, eh, em].some((n) => Number.isNaN(n))) return [] as string[];
+      const key = dayKey(date);
+      const taken = new Set((profile?.booked ?? []).filter((b) => b.day === key).map((b) => b.time));
+      const now = new Date();
+      const isToday = dayKey(now) === key;
+      const out: string[] = [];
+      for (let mins = sh * 60 + sm; mins + 30 <= eh * 60 + em; mins += 30) {
+        const t = `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
+        if (taken.has(t)) continue;
+        if (isToday && mins <= now.getHours() * 60 + now.getMinutes()) continue;
+        out.push(t);
+      }
+      return out;
+    },
+    [scheduleFor, profile]
   );
 
-  /** "09:00"–"17:00" → selectable half-hours inside the doctor's own window.
-   *
-   *  The old grid was twelve fixed times with four of them marked «غير متاح»
-   *  for every doctor on every day — an availability pattern nobody had
-   *  recorded. These come from the doctor's real start and end time.
-   *
-   *  NOTE: the 30-minute step is a default, not something the client has
-   *  chosen, and booked slots are NOT yet subtracted — `Appointment` rows for
-   *  that doctor and day would have to be excluded for this to mean "free".
-   *  It no longer invents unavailability, which is the part that was false. */
-  const timeSlots = useMemo(() => {
-    if (!selectedDate) return [];
-    const row = scheduleFor(selectedDate);
-    if (!row) return [];
-    const [sh, sm] = row.startTime.split(':').map(Number);
-    const [eh, em] = row.endTime.split(':').map(Number);
-    if ([sh, sm, eh, em].some((n) => Number.isNaN(n))) return [];
-    const out: string[] = [];
-    for (let mins = sh * 60 + sm; mins + 30 <= eh * 60 + em; mins += 30) {
-      out.push(`${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`);
+  // Until the schedule has loaded nothing is offered as bookable — guessing
+  // and then retracting is worse than waiting. A day whose every slot is taken
+  // is not offered either.
+  const isDateAvailable = useCallback((date: Date) => freeSlots(date).length > 0, [freeSlots]);
+
+  /**
+   * #45 — «إذا لم يتوفر طبيب في نفس اللحظة، تظهر للمريض رسالة باختيار أقرب موعد
+   * متاح أو تحويل الطلب لمركز الاتصال». The first free slot in the next two
+   * weeks, offered as one tap.
+   */
+  const nearest = useMemo(() => {
+    for (let i = 0; i < 14; i++) {
+      const d = new Date();
+      d.setHours(0, 0, 0, 0);
+      d.setDate(d.getDate() + i);
+      const slots = freeSlots(d);
+      if (slots.length > 0) return { date: d, time: slots[0] };
     }
-    return out;
-  }, [selectedDate, scheduleFor]);
+    return null;
+  }, [freeSlots]);
+
+  /** #43 — the fee is agreed to, not merely shown. */
+  const [feeAccepted, setFeeAccepted] = useState(false);
+
+  const timeSlots = useMemo(() => (selectedDate ? freeSlots(selectedDate) : []), [selectedDate, freeSlots]);
 
   /** What the server actually recorded, rendered on the success step. */
   const [outcome, setOutcome] = useState<{
     reference: string | null;
+    /** The appointment, for its voucher (#42). Null for a wallet-paid order. */
+    appointmentId?: string | null;
     total: number | null;
     paid: boolean;
     paymentError: string | null;
@@ -198,6 +227,25 @@ export function DoctorBookingDrawer({
   //
   // Exactly ONE row either way: `GET /api/v1/me/bookings` merges appointments
   // and orders into one feed, so writing both would list one visit twice.
+  /** #45 — «تحويل الطلب لمركز الاتصال»: no time suits, so a person arranges it. */
+  const { mutate: transfer, isPending: transferring } = useMutation(
+    async () =>
+      apiFetch('/api/v1/me/requests', {
+        method: 'POST',
+        body: JSON.stringify({
+          serviceType,
+          intake: {
+            ...(doctor?.specialty ? { specialty: doctor.specialty } : {}),
+            ...(doctor?.name ? { doctorName: doctor.name } : {}),
+          },
+        }),
+      }),
+    {
+      successMessage: 'أُرسل طلبك — سيتصل بك مركز الاتصال لترتيب الموعد',
+      onSuccess: () => onOpenChange(false),
+    }
+  );
+
   const { mutate: confirmBooking, isPending: confirming } = useMutation(
     async () => {
       if (!doctor || !selectedDate || !selectedTime) {
@@ -238,7 +286,7 @@ export function DoctorBookingDrawer({
         }));
       }
 
-      const appointment = await apiFetch<{ id: string }>('/api/appointments', {
+      const appointment = await apiFetch<{ id: string; price: number | null }>('/api/appointments', {
         method: 'POST',
         body: JSON.stringify({
           doctorId: doctor.id,
@@ -250,11 +298,14 @@ export function DoctorBookingDrawer({
           // `date` is coerced server-side; the time is its own column.
           date: selectedDate.toISOString(),
           time: selectedTime,
+          // #43 — the box the patient ticked; the server refuses without it.
+          acceptFee: feeAccepted,
         }),
       });
       return {
-        reference: appointment.id,
-        total: null,
+        reference: null,
+        appointmentId: appointment.id,
+        total: appointment.price,
         paid: false,
         paymentError: null,
         pricingError: null,
@@ -356,6 +407,39 @@ export function DoctorBookingDrawer({
                   </p>
                 ) : null}
 
+                {/* #42 — «قسيمة تأكيد حجز» to show at the clinic. */}
+                {outcome?.appointmentId ? (
+                  <a
+                    href={`/bookings/${outcome.appointmentId}/voucher`}
+                    className="mb-3 inline-flex items-center gap-1.5 rounded-xl bg-primary/10 px-4 py-2 text-sm font-bold text-primary"
+                  >
+                    عرض قسيمة الحجز
+                  </a>
+                ) : null}
+
+                {/* #46 — after booking an online consultation, the doctor's
+                    number, for an ordinary call or WhatsApp at the agreed time.
+                    No in-app call: that needs a paid provider and is out of
+                    scope. */}
+                {serviceType === 'ONLINE_CONSULT' && profile?.phone ? (
+                  <div className="mb-3 w-full rounded-2xl border border-emerald-100 bg-emerald-50 p-3 text-sm">
+                    <p className="mb-2 font-bold text-emerald-800">تواصل مع الطبيب في الموعد</p>
+                    <div className="flex justify-center gap-2">
+                      <a href={`tel:${profile.phone}`} className="rounded-xl bg-white px-3 py-1.5 font-bold text-gray-800" dir="ltr">
+                        {profile.phone}
+                      </a>
+                      <a
+                        href={`https://wa.me/${profile.phone.replace(/\D/g, '')}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="rounded-xl bg-emerald-600 px-3 py-1.5 font-bold text-white"
+                      >
+                        واتساب
+                      </a>
+                    </div>
+                  </div>
+                ) : null}
+
                 <p className="text-xs text-gray-400 leading-relaxed">
                   {eBooking
                     ? 'يمكنك متابعة الحجز من «حجوزاتي».'
@@ -397,6 +481,26 @@ export function DoctorBookingDrawer({
                     )}
                   </div>
                 </div>
+
+                {/* #43 — «يوافق على سعر الكشفية الظاهر له في التطبيق كإقرار
+                    بالعلم، ويكون الدفع نقداً عند زيارة العيادة». Not needed on
+                    the wallet path: paying is the agreement. */}
+                {doctor?.price && !eDeduction ? (
+                  <label className="flex items-start gap-3 rounded-2xl border border-gray-100 bg-white p-4 text-sm">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5 h-5 w-5 accent-primary"
+                      checked={feeAccepted}
+                      onChange={(e) => setFeeAccepted(e.target.checked)}
+                    />
+                    <span className="text-gray-700">
+                      أوافق على سعر الكشفية: <strong className="text-primary">{formatCurrency(doctor.price)}</strong>
+                      {serviceType === 'IN_PERSON_CONSULT' ? (
+                        <span className="mt-0.5 block text-xs text-gray-500">والدفع نقداً عند زيارة العيادة</span>
+                      ) : null}
+                    </span>
+                  </label>
+                ) : null}
 
                 {/* Payment Methods — only when الاستقطاع الإلكتروني is on.
                     With the flag off nothing is charged on confirm, so a
@@ -507,6 +611,36 @@ export function DoctorBookingDrawer({
                   </div>
                 </div>
 
+                {/* #45 — the nearest free slot as one tap, or hand the request
+                    to the call centre when none suits. */}
+                <div className="rounded-2xl border border-gray-100 bg-gray-50 p-3 text-sm">
+                  {nearest ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedDate(nearest.date);
+                        setSelectedTime(nearest.time);
+                      }}
+                      className="w-full rounded-xl bg-white px-3 py-2 text-start font-bold text-gray-800 shadow-sm"
+                    >
+                      أقرب موعد متاح:{' '}
+                      <span className="text-primary">
+                        {nearest.date.toLocaleDateString(LOCALE, { weekday: 'long', day: 'numeric', month: 'long' })} — {nearest.time}
+                      </span>
+                    </button>
+                  ) : profile ? (
+                    <p className="font-bold text-amber-700">لا مواعيد متاحة لهذا الطبيب خلال الأسبوعين القادمين.</p>
+                  ) : null}
+                  <button
+                    type="button"
+                    disabled={transferring}
+                    onClick={() => void transfer()}
+                    className="mt-2 w-full text-center text-xs font-bold text-gray-600 underline disabled:opacity-50"
+                  >
+                    لا يناسبني — حوّل طلبي لمركز الاتصال
+                  </button>
+                </div>
+
                 {/* Available Times */}
                 {selectedDate && (
                   <div ref={timeSectionRef} className="scroll-mt-4 pt-2">
@@ -605,7 +739,7 @@ export function DoctorBookingDrawer({
                 ) : (
                   <Button
                     className="w-full rounded-xl py-5 font-bold text-base shadow-lg shadow-primary/20 transition-colors hover:shadow-primary/30 active:scale-[0.98]"
-                    disabled={confirming}
+                    disabled={confirming || (Boolean(doctor?.price) && !eDeduction && !feeAccepted)}
                     onClick={() => void confirmBooking()}
                   >
                     {/* The label must describe what the button actually does.
@@ -632,4 +766,10 @@ export function DoctorBookingDrawer({
       </DrawerContent>
     </Drawer>
   );
+}
+
+/** A calendar day as the patient sees it — local components, not UTC, so a
+ *  slot booked after midnight Baghdad is not filed under the previous day. */
+function dayKey(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }

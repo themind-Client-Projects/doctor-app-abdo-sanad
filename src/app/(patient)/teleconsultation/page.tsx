@@ -18,13 +18,28 @@ import { SPECIALIZATIONS } from '@/lib/constants/specializations';
 import { useDoctors } from '@/hooks/use-doctors';
 import { useBookingDrawer } from '@/hooks/use-booking-drawer';
 import { LoadError, loadFailed } from '@/components/shared/load-error';
+import { apiFetch, useMutation } from '@/hooks/use-mutation';
 
 function DoctorsContent() {
   // ONLINE_CONSULT, not the default. «سعر المكالمة» was the IN_PERSON_CONSULT
   // fee — 25,000 against the call's real 15,000 — and «متاح» was the
   // clinic-visit flag. The service decides both, and the pool too.
+  //
+  // #45 — «التوجيه يكون آلياً من النظام بعرض الأطباء المتاحين في الاختصاص والوقت
+  // المطلوب ليختار المريض من بينهم». Empty means "any time": the full list.
+  const [wanted, setWanted] = useState('');
+  const at = wanted ? new Date(wanted).toISOString() : undefined;
   const { allDoctors, paginatedDoctors, totalCount, itemsPerPage, isLoading, error, refetch } =
-    useDoctors({ service: 'ONLINE_CONSULT' });
+    useDoctors({ service: 'ONLINE_CONSULT', at });
+  // «وإذا لم يتوفر طبيب … تحويل الطلب لمركز الاتصال».
+  const { mutate: transfer, isPending: transferring } = useMutation(
+    async () =>
+      apiFetch('/api/v1/me/requests', {
+        method: 'POST',
+        body: JSON.stringify({ serviceType: 'ONLINE_CONSULT', intake: wanted ? { preferredDate: wanted } : {} }),
+      }),
+    { successMessage: 'أُرسل طلبك — سيتصل بك مركز الاتصال لترتيب المكالمة' }
+  );
   const failed = loadFailed(error, allDoctors.length);
   const { drawerOpen, setDrawerOpen, selectedDoctor, openBooking } = useBookingDrawer();
 
@@ -52,6 +67,28 @@ function DoctorsContent() {
       <main className="mt-6 space-y-8">
         
 
+
+        {/* #45 — the time the patient wants. */}
+        <section className="px-4">
+          <label htmlFor="wanted-time" className="mb-2 block text-base font-bold text-gray-800">
+            متى تريد المكالمة؟
+          </label>
+          <div className="flex gap-2">
+            <input
+              id="wanted-time"
+              type="datetime-local"
+              step={1800}
+              value={wanted}
+              onChange={(e) => setWanted(e.target.value)}
+              className="h-12 flex-1 rounded-2xl border border-gray-200 bg-white px-3 text-sm"
+            />
+            {wanted ? (
+              <button type="button" onClick={() => setWanted('')} className="rounded-2xl border border-gray-200 bg-white px-3 text-xs font-bold text-gray-600">
+                أي وقت
+              </button>
+            ) : null}
+          </div>
+        </section>
 
         {/* Specialties Filter */}
         <section>
@@ -86,8 +123,22 @@ function DoctorsContent() {
               <div className="w-16 h-16 bg-gray-50 rounded-2xl flex items-center justify-center mb-4">
                 <Search className="w-8 h-8 text-gray-300" />
               </div>
-              <h3 className="font-bold text-gray-800 mb-1">لا يوجد أطباء</h3>
-              <p className="text-sm text-gray-500">جرب تغيير كلمات البحث أو الفلتر</p>
+              <h3 className="font-bold text-gray-800 mb-1">
+                {wanted ? 'لا يتوفر طبيب في هذا الوقت' : 'لا يوجد أطباء'}
+              </h3>
+              <p className="text-sm text-gray-500">
+                {wanted ? 'اختر وقتاً آخر، أو «أي وقت» لترى أقرب المواعيد' : 'جرب تغيير كلمات البحث أو الفلتر'}
+              </p>
+              {wanted ? (
+                <button
+                  type="button"
+                  disabled={transferring}
+                  onClick={() => void transfer()}
+                  className="mt-3 rounded-xl bg-primary px-4 py-2 text-sm font-bold text-white disabled:opacity-60"
+                >
+                  حوّل طلبي لمركز الاتصال
+                </button>
+              ) : null}
             </div>
           ) : (
             paginatedDoctors.map((doctor) => (
