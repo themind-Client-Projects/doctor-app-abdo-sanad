@@ -8,6 +8,7 @@ import { DataTable, type Column } from "@/components/data/data-table";
 import { Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
 import { PageHeader, Pill, type PillTone } from "@/components/data/crud-kit";
 import { SearchableSelect } from "@/components/data/searchable-select";
+import { ShareWhatsAppButton } from "@/components/features/prescriptions/share-buttons";
 import { LineListField } from "@/components/data/line-list-field";
 import { INCOMING_STAGE_LABELS } from "@/lib/labels";
 import { formatDateTime } from "@/lib/format";
@@ -231,6 +232,8 @@ export function DoctorDocuments({ openNew }: { openNew: boolean }) {
             >
               عرض / طباعة
             </a>
+            {/* #29 — to the patient's WhatsApp, as a link that opens without signing in. */}
+            {d.status !== "draft" && d.status !== "cancelled" ? <ShareWhatsAppButton prescriptionId={d.id} compact /> : null}
             {d.progress?.cancellable ? (
               <button
                 type="button"

@@ -138,3 +138,69 @@ export function documentVerifyUrl(reference: string, code: string): string {
   const origin = configured || "http://localhost:3000";
   return `${origin}/verify/${encodeURIComponent(reference)}?c=${encodeURIComponent(code)}`;
 }
+
+/* ------------------------------- share links ------------------------------ */
+
+/**
+ * #29 — «مشاركة الرابط/الملف عبر واتساب»: a link that opens the document
+ * WITHOUT signing in, for the patient the doctor sends it to.
+ *
+ * A separate label from verification, on purpose. A verification QR only
+ * confirms a paper document is genuine; a share link SHOWS the whole clinical
+ * content. With one domain for both, every printed QR would double as a link to
+ * the full document. Signed over the document's fixed identity and the link's
+ * own expiry, so a link cannot be stretched past it nor moved to another
+ * document.
+ */
+const SHARE_DOMAIN = "warid:document-share:v1";
+
+/** How long a shared link opens — a prescription's own validity. */
+export const SHARE_LINK_DAYS = 30;
+
+function shareCode(id: string, createdAt: Date, expiresAtMs: number): string {
+  return createHmac("sha256", secretKey())
+    .update([SHARE_DOMAIN, id, String(createdAt.getTime()), String(expiresAtMs)].join("|"))
+    .digest()
+    .subarray(0, CODE_BYTES)
+    .toString("base64url");
+}
+
+/** A share link's query: when it stops opening, and its signature. */
+export function documentShareParams(
+  doc: { id: string; createdAt: Date },
+  now = new Date()
+): { e: string; c: string } {
+  const exp = now.getTime() + SHARE_LINK_DAYS * 24 * 60 * 60 * 1000;
+  return { e: String(exp), c: shareCode(doc.id, doc.createdAt, exp) };
+}
+
+/** Does this link open this document now? Constant-time, and refuses an expired link. */
+export function verifyDocumentShare(
+  doc: { id: string; createdAt: Date },
+  e: string | undefined,
+  c: string | undefined,
+  now = new Date()
+): boolean {
+  if (!e || !c || !/^\d{10,16}$/.test(e)) return false;
+  const exp = Number(e);
+  if (exp < now.getTime()) return false;
+  const expected = Buffer.from(shareCode(doc.id, doc.createdAt, exp), "utf8");
+  const actual = Buffer.from(c, "utf8");
+  if (expected.length !== actual.length) return false;
+  return timingSafeEqual(expected, actual);
+}
+
+/** The absolute link, under the same origin rules as the verification QR. */
+export function documentShareUrl(
+  path: string,
+  params: { e: string; c: string },
+  /** The request's own origin — used only outside production, when unset. */
+  requestOrigin?: string
+): string {
+  const configured = (process.env.APP_PUBLIC_URL || "").replace(/\/+$/, "");
+  if (!configured && process.env.NODE_ENV === "production") {
+    throw new Error("APP_PUBLIC_URL is not set — cannot build a share link");
+  }
+  const origin = configured || requestOrigin || "http://localhost:3000";
+  return `${origin}${path}?e=${encodeURIComponent(params.e)}&c=${encodeURIComponent(params.c)}`;
+}
