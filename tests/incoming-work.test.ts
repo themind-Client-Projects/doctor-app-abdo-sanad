@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -134,6 +135,37 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  // #28 — the orders the lab's referrals opened, with what settling them wrote.
+  const billed = (
+    await prisma.complexReferral.findMany({ where: { id: { in: referralIds } }, select: { orderId: true } })
+  )
+    .map((r) => r.orderId)
+    .filter((x): x is string => Boolean(x));
+  if (billed.length) {
+    const touched = await prisma.transaction.findMany({
+      where: { orderId: { in: billed } },
+      select: { walletId: true },
+      distinct: ["walletId"],
+    });
+    const settlements = await prisma.orderSettlement.findMany({ where: { orderId: { in: billed } }, select: { id: true } });
+    await prisma.settlementShare.deleteMany({ where: { settlementId: { in: settlements.map((x) => x.id) } } });
+    await prisma.orderSettlement.deleteMany({ where: { orderId: { in: billed } } });
+    await prisma.transaction.deleteMany({ where: { orderId: { in: billed } } });
+    await prisma.debt.deleteMany({ where: { orderId: { in: billed } } });
+    await prisma.complexReferral.updateMany({ where: { orderId: { in: billed } }, data: { orderId: null } });
+    await prisma.orderTimeline.deleteMany({ where: { orderId: { in: billed } } });
+    await prisma.order.deleteMany({ where: { id: { in: billed } } });
+    for (const { walletId } of touched) {
+      const [c, d] = await Promise.all([
+        prisma.transaction.aggregate({ where: { walletId, type: "CREDIT" }, _sum: { amount: true } }),
+        prisma.transaction.aggregate({ where: { walletId, type: "DEBIT" }, _sum: { amount: true } }),
+      ]);
+      await prisma.wallet.update({
+        where: { id: walletId },
+        data: { balance: new Prisma.Decimal(c._sum.amount ?? 0).minus(new Prisma.Decimal(d._sum.amount ?? 0)) },
+      });
+    }
+  }
   const ids = [...orderIds, ...prescriptionIds, ...referralIds];
   await prisma.incomingWork.deleteMany({ where: { sourceId: { in: ids } } });
   await prisma.order.deleteMany({ where: { id: { in: orderIds } } });
@@ -375,7 +407,9 @@ describe("a referral addressed to a lab", () => {
     // A referral is only complete when it says what happened.
     expect((await press(token, "referral", r.id, { action: "send" })).status).toBe(422);
     await prisma.complexReferral.update({ where: { id: r.id }, data: { resultSummary: "Hb 13.5 — طبيعي" } });
-    expect((await press(token, "referral", r.id, { action: "send" })).status).toBe(200);
+    // #28 — a lab's referral is billed: «أرسلت» confirms the patient's cash.
+    expect((await press(token, "referral", r.id, { action: "send" })).status).toBe(422);
+    expect((await press(token, "referral", r.id, { action: "send", cashReceived: true })).status).toBe(200);
     expect((await prisma.complexReferral.findUniqueOrThrow({ where: { id: r.id } })).status).toBe("completed");
 
     const r2 = await makeReferral(pair);

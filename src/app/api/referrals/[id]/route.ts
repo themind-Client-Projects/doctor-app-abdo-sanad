@@ -1,4 +1,11 @@
 import { z } from "zod";
+import {
+  ReferralBillingError,
+  checkReferralCompletion,
+  completeReferralOrder,
+  openReferralOrder,
+  priceReferralOrder,
+} from "@/server/services/referral-billing";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { ROLES, isPlatformRole, withAuth } from "@/lib/api-auth";
@@ -42,6 +49,11 @@ const respondSchema = z
     /** The result, the confirmation — what came back. */
     resultSummary: z.string().trim().max(4000).optional(),
     attachments: attachmentsSchema.optional(),
+    /**
+     * #28/#38 — a lab or radiology centre finishing a referral confirms it took
+     * the patient's cash, as on «مكتمل»; the referral's order then completes.
+     */
+    cashReceived: z.boolean().optional(),
   })
   .strict()
   .refine(
@@ -179,6 +191,19 @@ export const PATCH = withAuth<Ctx>({ roles: ROLES.CLINICAL }, async (req, { para
     });
   }
 
+  // #28 — finishing a billed referral completes its order, which needs a price
+  // and, for cash, the centre's confirmation. Checked before anything moves.
+  if (actor === "recipient" && next === "completed" && next !== current) {
+    try {
+      await checkReferralCompletion(id, input.cashReceived === true);
+    } catch (error) {
+      if (error instanceof ReferralBillingError) {
+        return fail(ErrorCode.BUSINESS_RULE_VIOLATION, error.status, error.message, { requestId });
+      }
+      throw error;
+    }
+  }
+
   const data: Prisma.ComplexReferralUpdateInput = {};
   if (next !== undefined) data.status = next;
   if (input.resultSummary !== undefined) data.resultSummary = input.resultSummary;
@@ -191,6 +216,7 @@ export const PATCH = withAuth<Ctx>({ roles: ROLES.CLINICAL }, async (req, { para
   }
 
   let updated;
+  let openedOrderId: string | null = null;
   try {
     updated = await prisma.$transaction(async (tx) => {
     // The event is written BEFORE the update, because the update is what reads
@@ -228,6 +254,11 @@ export const PATCH = withAuth<Ctx>({ roles: ROLES.CLINICAL }, async (req, { para
     });
     if (affected.count === 0) {
       throw new ReferralRaceError();
+    }
+
+    // #28 — the recipient taking it up opens its order.
+    if (actor === "recipient" && current === "sent" && next !== undefined && next !== current) {
+      openedOrderId = await openReferralOrder(tx, id, identity.userId);
     }
 
     const row = await tx.complexReferral.findUniqueOrThrow({
@@ -269,9 +300,18 @@ export const PATCH = withAuth<Ctx>({ roles: ROLES.CLINICAL }, async (req, { para
     throw error;
   }
 
+  // After the commit: price the order it opened, and complete it if the
+  // referral is now finished — the cash recorded, the shares paid.
+  const pricingError = await priceReferralOrder(openedOrderId);
+  const billing =
+    actor === "recipient" && next === "completed" && next !== current
+      ? await completeReferralOrder(id, identity.userId)
+      : null;
+
   return ok(
     {
       ...decorateReferral(updated, ctx?.partnerId ?? null),
+      billing: { pricingError, settled: billing?.settled ?? null, settlementError: billing?.settlementError ?? null },
       attachments: parseAttachments(updated.attachments),
       direction: directionFor(actor),
     },

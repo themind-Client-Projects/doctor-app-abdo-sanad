@@ -47,6 +47,7 @@ type Row = {
   sender: { kind: string; label: string; name: string | null };
   arrivedAt: string;
   amount: number | null;
+  cashDue?: boolean;
   currency: string;
   stage: Stage;
   receivedAt: string | null;
@@ -91,6 +92,8 @@ const TABS = [
 export function IncomingWorkScreen({ mode }: { mode: "section" | "admin" }) {
   const [tab, setTab] = useState<(typeof TABS)[number]["key"]>("current");
   const [rejecting, setRejecting] = useState<Row | null>(null);
+  // #28/#38 — «أرسلت» on a billed referral: the patient paid the section cash.
+  const [confirmingCash, setConfirmingCash] = useState<Row | null>(null);
 
   const { data, isLoading, error, refetch } = useDashboardData<Row[]>({
     url: "/api/incoming",
@@ -105,11 +108,12 @@ export function IncomingWorkScreen({ mode }: { mode: "section" | "admin" }) {
   );
 
   const { mutate: act, isPending } = useMutation(
-    async (row: Row, action: Action | "undo") =>
+    async (row: Row, action: Action | "undo", cashReceived?: boolean) =>
       apiFetch(`/api/incoming/${row.sourceType}/${row.sourceId}`, {
         method: "POST",
         body: JSON.stringify({
           action,
+          ...(cashReceived ? { cashReceived: true } : {}),
           // The admin acts across sections, so names the one it means.
           ...(mode === "admin" ? { partnerId: row.partnerId } : {}),
         }),
@@ -126,7 +130,9 @@ export function IncomingWorkScreen({ mode }: { mode: "section" | "admin" }) {
           row={r}
           step={s}
           disabled={isPending}
-          onPress={() => void act(r, s.action)}
+          onPress={() =>
+            s.action === "send" && r.cashDue ? setConfirmingCash(r) : void act(r, s.action)
+          }
           onUndo={() => void act(r, "undo")}
           onReject={() => setRejecting(r)}
         />
@@ -285,6 +291,30 @@ export function IncomingWorkScreen({ mode }: { mode: "section" | "admin" }) {
         ]}
         emptyMessage={tab === "current" ? "لا طلبات جارية" : "لا شيء في الأرشيف بعد"}
       />
+
+      <FormDialog
+        open={confirmingCash !== null}
+        title="تأكيد استلام المبلغ النقدي"
+        description={confirmingCash ? `${confirmingCash.patient.name ?? ""} — ${confirmingCash.reference}` : ""}
+        submitLabel="تم الاستلام — أرسل"
+        onClose={() => setConfirmingCash(null)}
+        onSubmit={() => {
+          const row = confirmingCash;
+          setConfirmingCash(null);
+          if (row) void act(row, "send", true);
+        }}
+        isPending={isPending}
+      >
+        <p className="text-sm text-foreground">
+          تم استلام المبلغ النقدي من المريض:{" "}
+          <span className="font-bold">
+            {confirmingCash?.amount === null || confirmingCash?.amount === undefined
+              ? "—"
+              : formatCurrency(confirmingCash.amount)}
+          </span>
+          . يُسجَّل المبلغ ديناً للتطبيق بذمتك، وتُضاف حصتك إلى محفظتك فوراً.
+        </p>
+      </FormDialog>
 
       {rejecting ? (
         <RejectDialog

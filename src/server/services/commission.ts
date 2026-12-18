@@ -206,7 +206,14 @@ export function ruleToShares(
     referringPartnerId: string | null;
   },
   providerId: string,
-  complexPartnerId: string | null
+  complexPartnerId: string | null,
+  /**
+   * #28 — the complex's own referral rate, set by the admin per complex. When
+   * set it replaces the rule's referral share on a REFERRED order, and the
+   * difference comes from (or goes back to) the provider's share: the provider
+   * is the one paying the referral fee.
+   */
+  complexReferralRate: Decimal | null = null
 ): ShareInput[] {
   const shares: ShareInput[] = [
     { party: "PARTNER", partnerId: providerId, percentage: rule.partnerShare },
@@ -239,12 +246,20 @@ export function ruleToShares(
   // every unreferred order under such a rule unpayable. On an unreferred order
   // the percentage stays with the provider — they pay a referral fee only for
   // the patients they were sent.
-  if (rule.referralShare.greaterThan(0)) {
-    if (order.referringPartnerId) {
-      shares.push({ party: "REFERRER", partnerId: order.referringPartnerId, percentage: rule.referralShare });
-    } else {
-      shares[0] = { ...shares[0], percentage: shares[0].percentage.plus(rule.referralShare) };
+  const referral =
+    order.referringPartnerId && complexReferralRate !== null ? complexReferralRate : rule.referralShare;
+  if (order.referringPartnerId && referral.greaterThan(0)) {
+    const partnerAfter = rule.partnerShare.plus(rule.referralShare).minus(referral);
+    if (partnerAfter.lessThan(0)) {
+      throw new CommissionError(
+        "SHARES_INVALID",
+        `نسبة الإحالة للمجمع (${referral.toString()}%) أكبر مما يتيحه عقد المزوّد`
+      );
     }
+    shares[0] = { ...shares[0], percentage: partnerAfter };
+    shares.push({ party: "REFERRER", partnerId: order.referringPartnerId, percentage: referral });
+  } else if (rule.referralShare.greaterThan(0)) {
+    shares[0] = { ...shares[0], percentage: shares[0].percentage.plus(rule.referralShare) };
   }
 
   if (unassigned.length > 0) {
@@ -355,12 +370,21 @@ export async function settleOrder(orderId: string, settledById?: string) {
 
   const provider = await prisma.partner.findUnique({
     where: { id: providerId },
-    select: { complexId: true },
+    select: { complex: { select: { partnerId: true, referralRate: true } } },
   });
 
+  // The complex's share is paid to the complex's OWNER — a partner with a
+  // wallet. It was passed the complex's own id, which no wallet belongs to, so
+  // any rule with a complex share failed at the wallet.
   const shares = computeSplit(
     order.totalAmount,
-    ruleToShares(rule, order, providerId, provider?.complexId ?? null)
+    ruleToShares(
+      rule,
+      order,
+      providerId,
+      provider?.complex?.partnerId ?? null,
+      provider?.complex?.referralRate ?? null
+    )
   );
 
   const previousSettlementId = order.orderSettlement?.id ?? null;

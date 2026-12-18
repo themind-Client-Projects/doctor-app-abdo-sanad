@@ -31,6 +31,7 @@ import { useStorefront } from '@/hooks/use-storefront';
 import { formatNumber } from '@/lib/format';
 import { LoadError, loadFailed } from '@/components/shared/load-error';
 import { useDashboardData } from '@/hooks/use-dashboard-data';
+import { useMe } from '@/hooks/use-me';
 import { STALE_TIME } from '@/lib/request-cache';
 
 /**
@@ -97,8 +98,12 @@ function RootLandingContent() {
   // بباقة يجب أن يظهر أني الآن مشترك بشيء ما". `ok(null)` is a normal answer
   // here (no membership), which is why the envelope unwrap had to be fixed
   // first — it used to leak `{data:null,meta}` and read as an object.
+  // A visitor has no membership to read — asking anyway was a 401 on every
+  // visit to the home page.
+  const { isSignedIn } = useMe();
   const { data: membership } = useDashboardData<{ planId: string; planName: string } | null>({
     url: '/api/v1/me/membership',
+    enabled: isSignedIn,
   });
   const { drawerOpen, setDrawerOpen, selectedDoctor, openBooking } = useBookingDrawer();
 

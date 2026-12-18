@@ -17,6 +17,12 @@ const updateComplexSchema = z
      * <img> to every visitor. `null` removes it.
      */
     imageUrl: safeUrl.nullable().optional(),
+    /**
+     * #28 — the referral rate inside this complex, a percentage of a referred
+     * order paid to the doctor who referred. `null` leaves it to each
+     * provider's contract. The admin's alone.
+     */
+    referralRate: z.number().min(0).max(100).nullable().optional(),
   })
   .strict();
 
@@ -42,12 +48,15 @@ export const GET = withAuth<Ctx>({ roles: ROLES.OPERATIONS }, async (req, { para
 export const PATCH = withAuth<Ctx>({ roles: ROLES.OPERATIONS }, async (req, { params }, identity) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
   const { id } = await params;
-  const { name, imageUrl } = await parseBody(req, updateComplexSchema);
+  const { name, imageUrl, referralRate } = await parseBody(req, updateComplexSchema);
+  if (referralRate !== undefined && identity.role !== "SUPER_ADMIN") {
+    return fail(ErrorCode.FORBIDDEN, 403, "نسبة الإحالة من صلاحية الإدارة", { requestId });
+  }
   if (name !== undefined && identity.role !== "SUPER_ADMIN") {
     return fail(ErrorCode.FORBIDDEN, 403, "تغيير اسم المجمع من صلاحية الإدارة", { requestId });
   }
 
-  const data = await prisma.medicalComplex.update({ where: { id }, data: { name, imageUrl } });
+  const data = await prisma.medicalComplex.update({ where: { id }, data: { name, imageUrl, referralRate } });
   return ok(data, { requestId });
 });
 

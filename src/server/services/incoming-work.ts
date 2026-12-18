@@ -1,5 +1,13 @@
 import type { IncomingWork, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import {
+  ReferralBillingError,
+  checkReferralCompletion,
+  completeReferralOrder,
+  openReferralOrder,
+  priceReferralOrder,
+  withdrawReferralOrder,
+} from "@/server/services/referral-billing";
 import type { Identity } from "@/lib/api-auth";
 import { PROVIDER_SLOT, PROVIDER_SLOTS_IN_PRECEDENCE, type ProviderSlot } from "@/lib/order-slots";
 import {
@@ -118,6 +126,8 @@ export type IncomingRow = {
    *  `null` when nothing has priced it: a prescription or referral carries no
    *  price, and an unpriced order has none yet. Never a guessed zero. */
   amount: number | null;
+  /** #28/#38 — «أرسلت» collects this amount in cash, to be confirmed. */
+  cashDue?: boolean;
   currency: string;
   stage: IncomingStage;
   receivedAt: Date | null;
@@ -215,6 +225,8 @@ const REFERRAL_SELECT = {
   createdAt: true,
   updatedAt: true,
   fromPartner: { select: { name: true, type: true } },
+  // #28 — a lab or radiology referral carries the order «استلمت» opened.
+  order: { select: { totalAmount: true, paymentStatus: true } },
 } satisfies Prisma.ComplexReferralSelect;
 
 type ReferralRecord = Prisma.ComplexReferralGetPayload<{ select: typeof REFERRAL_SELECT }>;
@@ -358,7 +370,8 @@ async function referralCandidates(pairs: Pair<ReferralRecord>[]): Promise<Candid
       name: r.fromPartner.name,
     },
     arrivedAt: r.createdAt,
-    amount: null,
+    amount: r.order?.totalAmount ? Number(r.order.totalAmount) : null,
+    cashDue: Boolean(r.order && r.order.paymentStatus !== "PAID"),
     currency: "IQD",
     status: r.status,
     touchedAt: r.updatedAt,
@@ -767,6 +780,8 @@ export type ActInput = {
   note?: string;
   /** The admin acts across sections, so must say whose work row it means. */
   partnerId?: string;
+  /** #28/#38 — «أرسلت» on a billed referral confirms the patient's cash. */
+  cashReceived?: boolean;
 };
 
 /**
@@ -819,7 +834,16 @@ export async function actOnIncoming(
       case "receive":
       case "prepare":
       case "send":
-        await press(input.action, { source, work, stage, sourceStage, partnerId, identity, now });
+        await press(input.action, {
+          source,
+          work,
+          stage,
+          sourceStage,
+          partnerId,
+          identity,
+          now,
+          cashReceived: input.cashReceived,
+        });
         return;
       case "reject":
         await reject({ source, work, stage, partnerId, identity, now, input, role: role! });
@@ -846,6 +870,7 @@ async function press(
     partnerId: string;
     identity: Identity;
     now: Date;
+    cashReceived?: boolean;
   }
 ) {
   const { source, work, stage, sourceStage, partnerId, identity, now } = ctx;
@@ -875,6 +900,16 @@ async function press(
     // The result is written on the referrals screen, which is where decision
     // #8 puts «إرفاق النتيجة».
     throw new IncomingError(422, "اكتب نتيجة الإحالة من شاشة «الإحالات» قبل «أرسلت»");
+  }
+  // #28 — «أرسلت» on a lab or radiology referral completes its order: it
+  // needs a price and the cash confirmed, checked before anything moves.
+  if (action === "send" && source.type === "referral") {
+    try {
+      await checkReferralCompletion(source.record.id, ctx.cashReceived === true);
+    } catch (error) {
+      if (error instanceof ReferralBillingError) throw new IncomingError(error.status as 422, error.message);
+      throw error;
+    }
   }
 
   const stamp = STAMP[target];
@@ -906,6 +941,17 @@ async function press(
       await syncLinkedPrescriptions(tx, source.record, partnerId, target, identity, now);
     }
   });
+
+  // #28 — after the commit: price the order «استلمت» opened, and on «أرسلت»
+  // complete it (cash recorded, shares paid).
+  if (source.type === "referral") {
+    const ref = await prisma.complexReferral.findUnique({ where: { id: source.record.id }, select: { orderId: true } });
+    if (ref?.orderId) {
+      const order = await prisma.order.findUnique({ where: { id: ref.orderId }, select: { totalAmount: true } });
+      if (order && order.totalAmount === null) await priceReferralOrder(ref.orderId);
+      if (target === "sent") await completeReferralOrder(source.record.id, identity.userId);
+    }
+  }
 }
 
 async function syncForward(
@@ -940,6 +986,8 @@ async function syncForward(
       },
     });
     if (n.count === 0) raced();
+    // #28 — the lab or radiology centre taking it up opens its order.
+    if (source.status === "sent") await openReferralOrder(tx, source.record.id, identity.userId);
     await tx.referralEvent.create({
       data: { referralId: source.record.id, status: next, byUserId: identity.userId },
     });
@@ -1140,7 +1188,18 @@ async function undo(ctx: {
       }
     }
     if (source.type === "referral" && source.status === REFERRAL_STATUS_AT[step]) {
+      // #28 — a billed referral's «أرسلت» recorded the cash and paid the
+      // shares; that is a finance correction, not a five-minute undo.
+      const ref = await tx.complexReferral.findUnique({
+        where: { id: source.record.id },
+        select: { order: { select: { status: true } } },
+      });
+      if (ref?.order?.status === "COMPLETED") {
+        throw new IncomingError(409, "سُجّل التحصيل والتسوية لهذه الإحالة — لا يمكن التراجع، تواصل مع الإدارة");
+      }
       const prev = REFERRAL_STATUS_AT[back];
+      // Back to «جديد»: the order «استلمت» opened goes with it.
+      if (prev === "sent") await withdrawReferralOrder(tx, source.record.id);
       await tx.complexReferral.updateMany({
         where: { id: source.record.id, status: source.status },
         data: { status: prev },

@@ -21,6 +21,8 @@ const actSchema = z
     reason: z.enum(reasons).optional(),
     note: z.string().trim().max(300).optional(),
     partnerId: z.string().trim().min(1).optional(),
+    /** #28/#38 — «أرسلت» on a billed referral: the patient's cash received. */
+    cashReceived: z.boolean().optional(),
   })
   .strict();
 

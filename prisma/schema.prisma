@@ -542,6 +542,11 @@ model MedicalComplex {
   /// المشتركة», #48) — a link, set by the owner or an employee from their
   /// dashboard. A link rather than an upload: no file storage is configured.
   imageUrl  String?
+  /// #28 — «نسبة داخلية … يتم ضبطها من قِبل الأدمن لكل مجمع»: the percentage
+  /// of a referred order paid to the complex member who referred the patient,
+  /// taken from the provider's share. NULL leaves the provider's contract rule
+  /// to decide.
+  referralRate Decimal? @db.Decimal(5, 2)
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
   deletedAt DateTime?

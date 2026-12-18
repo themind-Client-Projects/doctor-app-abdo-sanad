@@ -680,9 +680,13 @@ function RespondDialog({
     status?: string;
     resultSummary?: string;
     attachments?: ReferralAttachment[];
+    cashReceived?: boolean;
   }) => void;
 }) {
   const [status, setStatus] = useState("");
+  // #28/#38 — a lab or radiology centre finishing a referral bills it: the
+  // patient paid the centre cash, confirmed as on «مكتمل».
+  const [cashReceived, setCashReceived] = useState(false);
   const [resultSummary, setResultSummary] = useState("");
   const [files, setFiles] = useState<ReferralAttachment[]>([]);
   // Remounts the body whenever a different referral is opened, so the fields
@@ -700,6 +704,7 @@ function RespondDialog({
 
   if (referral && loadedFor !== referral.id) {
     setLoadedFor(referral.id);
+    setCashReceived(false);
     setStatus("");
     setResultSummary(referral.resultSummary ?? "");
     setFiles(readAttachments(referral.attachments));
@@ -711,7 +716,9 @@ function RespondDialog({
   const nextStatuses =
     referral && !referral.isExpired ? (RECIPIENT_NEXT[referral.status] ?? []) : [];
   // The server refuses to close a referral with nothing to show for it.
-  const blocked = status === "completed" && resultSummary.trim() === "";
+  const billed =
+    status === "completed" && (referral?.toPartner.type === "LAB" || referral?.toPartner.type === "RADIOLOGY");
+  const blocked = (status === "completed" && resultSummary.trim() === "") || (billed && !cashReceived);
 
   return (
     <FormDialog
@@ -727,6 +734,7 @@ function RespondDialog({
           status: status || undefined,
           resultSummary: resultSummary.trim() || undefined,
           attachments: files,
+          ...(billed && cashReceived ? { cashReceived: true } : {}),
         })
       }
     >
@@ -768,6 +776,23 @@ function RespondDialog({
       </Field>
 
       <AttachmentsField files={files} onChange={setFiles} />
+
+      {billed ? (
+        <label className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-foreground">
+          <input
+            type="checkbox"
+            className="mt-0.5 h-4 w-4 accent-primary"
+            checked={cashReceived}
+            onChange={(e) => setCashReceived(e.target.checked)}
+          />
+          <span>
+            تم استلام المبلغ النقدي من المريض
+            <span className="mt-0.5 block text-xs text-muted-foreground">
+              يُسجَّل كاملاً ديناً للتطبيق بذمتك، وتُضاف حصتك إلى محفظتك ونسبة الإحالة للطبيب المُحيل.
+            </span>
+          </span>
+        </label>
+      ) : null}
     </FormDialog>
   );
 }

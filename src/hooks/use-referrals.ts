@@ -122,6 +122,8 @@ export type RespondInput = {
   status?: string;
   resultSummary?: string;
   attachments?: ReferralAttachment[];
+  /** #28/#38 — finishing a billed referral: the patient's cash received. */
+  cashReceived?: boolean;
 };
 
 export function useReferrals(initialBox: ReferralBox = "inbox") {

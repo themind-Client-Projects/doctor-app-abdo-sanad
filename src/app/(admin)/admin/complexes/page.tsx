@@ -25,6 +25,7 @@ type Complex = {
   partnerId: string;
   name: string;
   imageUrl: string | null;
+  referralRate: number | string | null;
   departments: { id: string; name: string }[];
   partners: { id: string; name: string; type: string }[];
 };
@@ -48,6 +49,7 @@ export default function ComplexesPage() {
   const [managing, setManaging] = useState<Complex | null>(null);
   const [name, setName] = useState("");
   const [imageUrl, setImageUrl] = useState("");
+  const [referralRate, setReferralRate] = useState("");
   const [partnerId, setPartnerId] = useState("");
   /** Free text on create: one section per line. */
   const [departments, setDepartments] = useState("");
@@ -75,7 +77,11 @@ export default function ComplexesPage() {
         ? // Only `name` is writable server-side; sending partnerId would be a 400.
           apiFetch(`/api/complexes/${editing.id}`, {
             method: "PATCH",
-            body: JSON.stringify({ name, imageUrl: imageUrl.trim() || null }),
+            body: JSON.stringify({
+              name,
+              imageUrl: imageUrl.trim() || null,
+              referralRate: referralRate.trim() === "" ? null : Number(referralRate),
+            }),
           })
         : apiFetch("/api/complexes", {
             method: "POST",
@@ -193,6 +199,7 @@ export default function ComplexesPage() {
                 setEditing(r);
                 setName(r.name);
                 setImageUrl(r.imageUrl ?? "");
+                setReferralRate(r.referralRate === null ? "" : String(Number(r.referralRate)));
                 setPartnerId(r.partnerId);
               }}
               onDelete={() => setDeleting(r)}
@@ -221,7 +228,7 @@ export default function ComplexesPage() {
         open={creating || editing !== null}
         title={editing ? "تعديل المجمع" : "مجمع جديد"}
         description={
-          editing ? "الاسم والصورة قابلان للتعديل" : "اختر الشريك المالك للمجمع ثم سمّه"
+          editing ? "الاسم والصورة ونسبة الإحالة قابلة للتعديل" : "اختر الشريك المالك للمجمع ثم سمّه"
         }
         onClose={close}
         onSubmit={() => void save()}
@@ -246,6 +253,27 @@ export default function ComplexesPage() {
               className={fieldClass}
               value={imageUrl}
               onChange={(e) => setImageUrl(e.target.value)}
+            />
+          </Field>
+        ) : null}
+
+        {/* #28 — «نسبة داخلية … يتم ضبطها من قِبل الأدمن لكل مجمع». */}
+        {editing ? (
+          <Field
+            label="نسبة الإحالة الداخلية %"
+            htmlFor="complex-referral-rate"
+            hint="ما يُدفع للطبيب المُحيل من طلب المختبر أو الأشعة داخل المجمع، من حصة الجهة المنفّذة — اتركه فارغاً ليُطبّق عقد كل جهة"
+          >
+            <input
+              id="complex-referral-rate"
+              type="number"
+              min={0}
+              max={100}
+              step="0.5"
+              dir="ltr"
+              className={fieldClass}
+              value={referralRate}
+              onChange={(e) => setReferralRate(e.target.value)}
             />
           </Field>
         ) : null}
