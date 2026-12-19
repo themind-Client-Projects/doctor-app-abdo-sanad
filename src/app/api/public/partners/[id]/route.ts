@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
+import { providerMedia } from "@/server/services/stored-files";
 import { withPublic } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { parseQuery } from "@/lib/validation";
@@ -77,6 +78,8 @@ export const GET = withPublic<Ctx>(async (req, { params }) => {
       id: p.id,
       name: p.name,
       type: p.type,
+      // #54 — the location photos and price list, once the admin approved them.
+      media: await providerMedia(p.id),
       phone: p.phone,
       location: p.governorate?.name ?? "",
       address: p.address ?? "",

@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useState } from 'react';
-import { FileText, Truck, Store, Printer } from 'lucide-react';
+import { FileText, Truck, Store, Printer, Paperclip } from 'lucide-react';
 import { FlexibleHeader } from '@/components/shared/flexible-header';
 import { useDashboardData } from '@/hooks/use-dashboard-data';
 import { apiFetch, useMutation } from '@/hooks/use-mutation';
@@ -131,8 +131,45 @@ export default function MyPrescriptionsPage() {
             </article>
           ))
         )}
+
+        <MyFiles />
       </main>
     </div>
+  );
+}
+
+/**
+ * #30 — «يراه الطبيب الرافع والمريض»: the files my doctors put in my record.
+ * Absent when there are none, rather than another empty state under the first.
+ */
+function MyFiles() {
+  const { data } = useDashboardData<{ id: string; name: string; contentType: string; url: string; uploadedBy: string | null; createdAt: string }[]>({
+    url: '/api/v1/me/files',
+  });
+  if (!data || data.length === 0) return null;
+  return (
+    <section className="rounded-3xl border border-gray-100 bg-white p-4 shadow-sm">
+      <h2 className="mb-2 flex items-center gap-2 font-bold text-gray-900">
+        <Paperclip className="h-4 w-4" /> ملفات من أطبائك
+      </h2>
+      <ul className="space-y-1.5">
+        {data.map((f) => (
+          <li key={f.id}>
+            <a
+              href={f.url}
+              target="_blank"
+              rel="noopener"
+              className="flex items-center justify-between gap-2 rounded-2xl bg-gray-50 px-3 py-2.5 text-sm hover:bg-gray-100"
+            >
+              <span className="truncate font-medium text-gray-800">{f.name}</span>
+              <span className="shrink-0 text-xs text-gray-500">
+                {[f.uploadedBy, formatDate(f.createdAt)].filter(Boolean).join(' · ')}
+              </span>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

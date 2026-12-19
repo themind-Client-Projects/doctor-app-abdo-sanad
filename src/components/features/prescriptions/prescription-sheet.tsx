@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { letterheadFor } from "@/server/services/stored-files";
 import { formatDate, formatDateTime } from "@/lib/format";
 import {
   MEDICATION_FORM_LABELS,
@@ -33,7 +34,9 @@ export async function loadPrescriptionSheet(id: string) {
             select: {
               name: true,
               phone: true,
-              partner: { select: { name: true, address: true, phone: true, complex: { select: { name: true } } } },
+              partner: {
+                select: { id: true, name: true, address: true, phone: true, complex: { select: { id: true, name: true } } },
+              },
             },
           },
         },
@@ -57,16 +60,23 @@ export async function loadPrescriptionSheet(id: string) {
   const practice = doctor.user.partner;
   const issued = row.sentAt ?? row.createdAt;
 
-  return { row, patient, recipient, kind, body, age, doctor, practice, issued, sent: row.status !== "draft" };
+  // #19/#29 — the letterhead operations or the admin uploaded: the doctor's
+  // own, else their complex's. Without one, the text letterhead below stands.
+  const letterhead = await letterheadFor(practice?.id, practice?.complex?.id);
+  return { row, patient, recipient, kind, body, age, doctor, practice, issued, letterhead, sent: row.status !== "draft" };
 }
 
 export type PrescriptionSheetData = NonNullable<Awaited<ReturnType<typeof loadPrescriptionSheet>>>;
 
 export function PrescriptionSheet({ data }: { data: PrescriptionSheetData }) {
-  const { row, patient, recipient, kind, body, age, doctor, practice, issued, sent } = data;
+  const { row, patient, recipient, kind, body, age, doctor, practice, issued, letterhead, sent } = data;
   return (
       <article className="rounded-2xl border border-border bg-card p-8 text-foreground shadow-sm print:rounded-none print:border-0 print:p-0 print:shadow-none">
       {/* ── الترويسة ─────────────────────────────────────────── */}
+      {letterhead ? (
+        // eslint-disable-next-line @next/next/no-img-element -- served by our own file route, printed as is
+        <img src={letterhead} alt="الترويسة" className="mb-3 max-h-40 w-full object-contain" />
+      ) : null}
       <header className="flex items-start justify-between gap-6 border-b-2 border-foreground/80 pb-4">
         <div className="min-w-0">
           {practice?.complex?.name ? (
@@ -133,7 +143,7 @@ export function PrescriptionSheet({ data }: { data: PrescriptionSheetData }) {
                   <td className="py-2">{i + 1}</td>
                   <td className="py-2 font-semibold">{m.name}</td>
                   <td className="py-2">{m.form ? (MEDICATION_FORM_LABELS[m.form] ?? m.form) : "—"}</td>
-                  <td className="py-2">{m.dose}</td>
+                  <td className="py-2">{m.dose || "—"}</td>
                   <td className="py-2">{m.route || "—"}</td>
                   <td className="py-2">{m.duration || "—"}</td>
                 </tr>

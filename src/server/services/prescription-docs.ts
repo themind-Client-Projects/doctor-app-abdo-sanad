@@ -9,10 +9,10 @@ import { MEDICATION_FORMS, RADIOLOGY_EXAM_LABELS } from "@/server/services/refer
  *  - the five kinds live on `Prescription` rather than being split across it
  *    and `ComplexReferral`; the الإحالات screen stays the member-to-member
  *    referral of answer #31;
- *  - #22 loosens every field but one: a medicine still needs its DOSE. A
- *    doseless prescription once reached a pharmacy and the pharmacist had to
- *    phone the doctor to learn what to hand over. The owner has not ruled on
- *    that narrowing; every other field of every kind is optional, as he asked.
+ *  - #22 is applied as the owner wrote it (his ruling, 2026-12-19): the
+ *    minimum is the patient, the kind and one item; every detail — the dose
+ *    and the duration included — is optional, «حتى لا يتعطل الطبيب أثناء
+ *    المعاينة إذا كتب التعليمات في الملاحظات». A medicine needs its name.
  */
 
 export const PRESCRIPTION_KINDS = ["PHARMACY", "LAB", "RADIOLOGY", "DOCTOR", "OTHER"] as const;
@@ -77,7 +77,7 @@ export const ROUTE_LABELS: Record<PrescriptionRoute, string> = {
 const text = (max: number) => z.string().trim().max(max).optional();
 
 /**
- * One medicine. Name and dose only are required — see the header. The form
+ * One medicine. Only the name is required — see the header. The form
  * is the same closed menu the referral form uses; an empty string from an
  * untouched select means "not given".
  */
@@ -85,7 +85,7 @@ export const looseMedicationSchema = z
   .object({
     name: z.string().trim().min(1, { message: "اسم الدواء مطلوب" }).max(160),
     form: z.union([z.enum(MEDICATION_FORMS), z.literal("")]).optional(),
-    dose: z.string().trim().min(1, { message: "الجرعة مطلوبة لكل دواء" }).max(80),
+    dose: text(80),
     route: text(120),
     duration: text(80),
     notes: text(240),
@@ -203,15 +203,15 @@ export function itemCount(body: DocumentBody): number {
 export function readBody(kind: string, medications: unknown, details: unknown): DocumentBody {
   if (kind === "PHARMACY" || !(kind in DETAILS_SCHEMA)) {
     const meds = z.array(z.unknown()).safeParse(medications);
-    // Lenient on READ: the dose rule is enforced when a prescription is
-    // written, and rows written before it (the seed's `{ name, qty }`) must
-    // still show their medicines — a reader that drops a drug it cannot fully
-    // parse hides what the patient was actually prescribed.
+    // Lenient on READ: rows written before the schema (the seed's
+    // `{ name, qty }`) must still show their medicines — a reader that drops a
+    // drug it cannot fully parse hides what the patient was prescribed. A
+    // missing dose is simply absent; the screens print «—» for it.
     const rows = (meds.success ? meds.data : []).flatMap((m) => {
       const raw = (stripExtra(m) ?? {}) as Record<string, unknown>;
       const r = looseMedicationSchema.safeParse({
         ...raw,
-        dose: typeof raw.dose === "string" && raw.dose.trim() ? raw.dose : "—",
+        dose: typeof raw.dose === "string" && raw.dose.trim() && raw.dose.trim() !== "—" ? raw.dose : undefined,
       });
       return r.success ? [r.data] : [];
     });

@@ -1958,3 +1958,39 @@ model PaymentIntent {
   @@index([walletId, createdAt(sort: Desc)])
   @@index([status])
 }
+
+/// A file kept in storage (private bucket) — owner's answers #19, #29, #30,
+/// #41, #54. The bytes live in Supabase Storage under `storageKey`; this row is
+/// who may see them. Every read goes through /api/files/[id], which checks the
+/// row and hands out a short-lived signed link — the bucket is never public.
+model StoredFile {
+  id          String   @id @default(cuid())
+  /// Path inside the bucket. Never shown to a client.
+  storageKey  String   @unique
+  /// PATIENT_FILE (#30) · PROFILE_PHOTO (#41/#54) · LOCATION_PHOTO · PRICE_LIST
+  /// (#54) · LETTERHEAD (#19/#29).
+  purpose     String
+  name        String
+  contentType String
+  size        Int
+  uploadedById String
+  /// #30 — a file in this patient's record.
+  patientId   String?
+  /// #41/#54 — the provider it shows for; #19/#29 — whose letterhead.
+  partnerId   String?
+  /// #19/#29 — a complex's own letterhead.
+  complexId   String?
+  /// APPROVED · PENDING · REJECTED. A provider's photos and price list wait for
+  /// the admin (#41, #54); what staff upload is approved as it is uploaded.
+  status      String   @default("APPROVED")
+  reviewNote  String?
+  reviewedById String?
+  reviewedAt  DateTime?
+  createdAt   DateTime @default(now())
+  deletedAt   DateTime?
+
+  @@index([patientId, deletedAt])
+  @@index([partnerId, purpose, status])
+  @@index([complexId, purpose])
+  @@index([status, purpose])
+}

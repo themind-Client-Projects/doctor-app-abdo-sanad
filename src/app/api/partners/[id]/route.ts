@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
+import { storageReady } from "@/server/services/file-storage";
+import { hasApprovedPhoto } from "@/server/services/stored-files";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { nonEmpty, parseBody } from "@/lib/validation";
@@ -55,6 +57,22 @@ export const PATCH = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params 
   const requestId = req.headers.get("x-request-id") ?? undefined;
   const { id } = await params;
   const input = await parseBody(req, updatePartnerSchema);
+
+  // #41 — «صورة مقدم الخدمة عند التسجيل: حقل إجباري لإتمام التسجيل … تُعتمد من
+  // قِبل الأدمن عند تفعيل الحساب». Activating a provider needs an approved
+  // photo. Only once storage is on: without it no photo can exist, and the
+  // rule would freeze every activation.
+  if (input.status === "ACTIVE" && storageReady()) {
+    const current = await prisma.partner.findUnique({ where: { id }, select: { status: true } });
+    if (current && current.status !== "ACTIVE" && !(await hasApprovedPhoto(id))) {
+      return fail(
+        ErrorCode.BUSINESS_RULE_VIOLATION,
+        422,
+        "لا يُفعَّل الحساب قبل اعتماد صورة مقدم الخدمة — اعتمدها من «اعتماد الصور» أو ارفعها له",
+        { requestId }
+      );
+    }
+  }
 
   const partner = await prisma.$transaction(async (tx) => {
     const updated = await tx.partner.update({

@@ -1,8 +1,9 @@
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { storageReady } from "@/server/services/file-storage";
 import { ROLES, withAuth } from "@/lib/api-auth";
-import { keysetArgs, ok, okList, toPage } from "@/lib/api-response";
+import { ErrorCode, fail, keysetArgs, ok, okList, toPage } from "@/lib/api-response";
 import { nonEmpty, paginationSchema, parseBody, parseQuery } from "@/lib/validation";
 
 const partnerType = z.enum(
@@ -176,6 +177,17 @@ export const GET = withAuth({ roles: ROLES.OPERATIONS }, async (req) => {
 export const POST = withAuth({ roles: ROLES.ADMIN }, async (req) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
   const input = await parseBody(req, createPartnerSchema);
+
+  // #41 — a provider is activated only with an approved photo, so once storage
+  // is on, an account is created pending and activated after its photo.
+  if (input.status === "ACTIVE" && storageReady()) {
+    return fail(
+      ErrorCode.BUSINESS_RULE_VIOLATION,
+      422,
+      "أنشئ الحساب معلّقاً، ثم فعّله بعد رفع صورة مقدم الخدمة واعتمادها",
+      { requestId }
+    );
+  }
 
   const partner = await prisma.partner.create({
     // Explicit allow-list — never spread the request body into Prisma.

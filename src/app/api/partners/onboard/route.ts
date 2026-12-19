@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { prisma, TX_OPTIONS } from "@/lib/prisma";
+import { storageReady } from "@/server/services/file-storage";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { parseBody, serviceTypeSchema } from "@/lib/validation";
@@ -89,6 +90,17 @@ const onboardSchema = z
 export const POST = withAuth({ roles: ROLES.ADMIN }, async (req, _ctx, identity) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
   const input = await parseBody(req, onboardSchema);
+
+  // #41 — a provider is activated only with an approved photo, so once storage
+  // is on, an account is created pending and activated after its photo.
+  if (input.status === "ACTIVE" && storageReady()) {
+    return fail(
+      ErrorCode.BUSINESS_RULE_VIOLATION,
+      422,
+      "أنشئ الحساب معلّقاً، ثم فعّله بعد رفع صورة مقدم الخدمة واعتمادها",
+      { requestId }
+    );
+  }
 
   // `User.phone` and `User.email` are @unique. Checking first turns the common
   // mistake — re-adding someone who already exists — into a message naming the

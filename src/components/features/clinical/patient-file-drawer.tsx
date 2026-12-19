@@ -5,6 +5,7 @@ import { ClipboardList, FlaskConical, Scan, Send } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
 import { FormDialog } from "@/components/data/form-dialog";
+import { PatientFilesPanel } from "@/components/features/clinical/patient-files-panel";
 import { Pill, type PillTone } from "@/components/data/crud-kit";
 import {
   LAB_SAMPLE_STATUS_LABELS,
@@ -313,6 +314,9 @@ export function PatientFileDrawer({
           )}
         </div>
       )}
+
+      {/* #30 — the files in this record, and the doctor's upload. */}
+      {patientId && data ? <PatientFilesPanel patientId={patientId} canUpload={Boolean(data.can?.uploadFile)} /> : null}
     </FormDialog>
   );
 }

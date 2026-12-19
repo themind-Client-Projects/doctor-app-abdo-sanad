@@ -317,7 +317,7 @@ function DocumentDialog({ draft, onClose, onDone }: { draft: Doc | null; onClose
     initial?.kind === "PHARMACY" && initial.medications.length
       ? initial.medications.map((m) => ({
           name: m.name,
-          dose: m.dose,
+          dose: m.dose ?? "",
           form: m.form ?? "",
           route: m.route ?? "",
           duration: m.duration ?? "",
@@ -391,7 +391,7 @@ function DocumentDialog({ draft, onClose, onDone }: { draft: Doc | null; onClose
             .filter((m) => m.name.trim() || m.dose.trim())
             .map((m) => ({
               name: m.name.trim(),
-              dose: m.dose.trim(),
+              ...(m.dose.trim() ? { dose: m.dose.trim() } : {}),
               ...(m.form ? { form: m.form } : {}),
               ...(m.route.trim() ? { route: m.route.trim() } : {}),
               ...(m.duration.trim() ? { duration: m.duration.trim() } : {}),
@@ -428,7 +428,8 @@ function DocumentDialog({ draft, onClose, onDone }: { draft: Doc | null; onClose
   const items = (() => {
     switch (kind) {
       case "PHARMACY":
-        return meds.filter((m) => m.name.trim() && m.dose.trim()).length;
+        // #22 — a medicine needs its name; the dose is optional.
+        return meds.filter((m) => m.name.trim()).length;
       case "LAB":
         return tests.length;
       case "RADIOLOGY":
@@ -439,7 +440,8 @@ function DocumentDialog({ draft, onClose, onDone }: { draft: Doc | null; onClose
         return [title, instructions].filter((v) => v.trim()).length;
     }
   })();
-  const medsValid = kind !== "PHARMACY" || meds.every((m) => !(m.name.trim() || m.dose.trim()) || (m.name.trim() && m.dose.trim()));
+  // A row with a dose but no name is the one half-filled row the server refuses.
+  const medsValid = kind !== "PHARMACY" || meds.every((m) => !m.dose.trim() || m.name.trim());
   const routeChosen = route !== "" && (route !== "DIRECT" || recipientId !== "");
   const canSend = patientId !== "" && items > 0 && medsValid && routeChosen;
   const canSave = patientId !== "" && medsValid;
@@ -753,8 +755,8 @@ function DocumentDialog({ draft, onClose, onDone }: { draft: Doc | null; onClose
 }
 
 /**
- * The medicine table, with #22's looseness: a row needs a name and a dose, and
- * nothing else. The dose stays because a doseless prescription once reached a
+ * The medicine table, with #22's looseness: a row needs a name, and nothing
+ * else (the owner's ruling, 2026-12-19). Formerly the dose stayed because a doseless prescription once reached a
  * pharmacy and had to be phoned back to the doctor.
  */
 function MedicineRows({ value, onChange }: { value: Med[]; onChange: (next: Med[]) => void }) {
@@ -776,7 +778,7 @@ function MedicineRows({ value, onChange }: { value: Med[]; onChange: (next: Med[
             <input
               aria-label={`الجرعة ${i + 1}`}
               className={`${fieldClass} flex-1`}
-              placeholder="الجرعة *"
+              placeholder="الجرعة (اختياري)"
               value={m.dose}
               maxLength={80}
               onChange={(e) => set(i, { dose: e.target.value })}

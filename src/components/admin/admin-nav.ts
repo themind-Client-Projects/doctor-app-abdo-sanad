@@ -1,5 +1,7 @@
 import type { LucideIcon } from "lucide-react";
 import {
+  FileImage,
+  Image as ImageIcon,
   Activity,
   Layers,
   Megaphone,
@@ -62,6 +64,10 @@ export const ADMIN_NAV: AdminNavGroup[] = [
       { label: "الأسعار", href: "/admin/pricing", icon: Tags, ready: true },
       { label: "العمولات والنسب", href: "/admin/commissions", icon: Percent, ready: true },
       { label: "المجمعات الطبية", href: "/admin/complexes", icon: Building2, ready: true },
+      // #41/#54 — providers' photos and price lists awaiting approval.
+      { label: "اعتماد الصور", href: "/admin/files", icon: ImageIcon, ready: true },
+      // #19/#29 — doctors' and complexes' letterheads.
+      { label: "الترويسات", href: "/admin/letterheads", icon: FileImage, ready: true },
       { label: "مصرف الدم", href: "/admin/blood-bank", icon: Droplet, ready: true },
       { label: "العمل الوارد للأقسام", href: "/admin/incoming", icon: Inbox, ready: true },
     ],

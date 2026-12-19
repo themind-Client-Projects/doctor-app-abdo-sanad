@@ -262,13 +262,13 @@ describe("after sending: no edits, cancel only before «استلمت» (#25)", (
 });
 
 describe("a prescription with no pharmacy named goes to the patient (#24)", () => {
-  it("needs a dose on every medicine, and nothing else", async () => {
+  it("needs a medicine's name and nothing else — the dose is optional (#22)", async () => {
     if (!ready()) return console.warn("SKIP: fixtures missing");
-    const noDose = await create({ kind: "PHARMACY", medications: [{ name: "باراسيتامول", dose: "" }] });
-    expect(noDose.status).toBe(400);
-    const loose = await create({ kind: "PHARMACY", medications: [{ name: "باراسيتامول", dose: "500mg" }] });
-    expect(loose.status).toBe(201);
-    expect(loose.data.routeVia).toBe("PATIENT");
+    const noName = await create({ kind: "PHARMACY", medications: [{ name: "", dose: "500mg" }] });
+    expect(noName.status).toBe(400);
+    const noDose = await create({ kind: "PHARMACY", medications: [{ name: "باراسيتامول" }], notes: "حبة عند الحاجة" });
+    expect(noDose.status).toBe(201);
+    expect(noDose.data.routeVia).toBe("PATIENT");
   });
 
   it("lets the patient pick a pharmacy, which then holds it", async () => {

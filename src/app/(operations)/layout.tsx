@@ -31,6 +31,8 @@ const opsMenu = [
   { label: "الصيدليات", icon: <Pill size={18} />, href: "/operations/pharmacy" },
   { label: "طلبات الأطباء", icon: <FileText size={18} />, href: "/operations/doctor-requests" },
   { label: "صور المجمعات", icon: <ImageIcon size={18} />, href: "/operations/complexes" },
+  // #19/#29 — letterheads, managed by operations and the admin.
+  { label: "الترويسات", icon: <ImageIcon size={18} />, href: "/operations/letterheads" },
 ];
 
 export default function OperationsLayout({

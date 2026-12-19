@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
+import { providerMedia } from "@/server/services/stored-files";
 import { baghdadDayKey, startOfBaghdadDay } from "@/lib/time";
 import { ownPriceOf } from "@/server/services/pricing";
 import { withPublic } from "@/lib/api-auth";
@@ -132,6 +133,8 @@ export const GET = withPublic<Ctx>(async (req, { params }) => {
       // The `Doctor` shape the existing cards and drawer already render.
       id: d.id,
       partnerId: d.user.partner?.id ?? null,
+      // #54 — the clinic's photos and price list, once the admin approved them.
+      media: d.user.partner?.id ? await providerMedia(d.user.partner.id) : { photos: [], priceList: null },
       name: d.user.name ?? "",
       specialty: d.specialty?.name ?? "",
       specialtyId: d.specialty?.slug ?? "",

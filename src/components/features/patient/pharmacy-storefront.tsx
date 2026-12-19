@@ -1,6 +1,7 @@
 'use client';
 
 import { Suspense, useMemo, useState } from 'react';
+import { ProviderGallery, type ProviderMedia } from '@/components/shared/provider-gallery';
 import { MapPin, Clock, Star, ShoppingBag, Phone, Pill } from 'lucide-react';
 
 import { ProductCard } from '@/components/shared/ecommerce/product-card';
@@ -45,6 +46,8 @@ type Pharmacy = {
   location: string;
   address: string;
   rating: number;
+  /** #54 — the pharmacy's approved photos and price list. */
+  media?: ProviderMedia;
 };
 
 function PharmacyContent({ pharmacyId, channel }: { pharmacyId: string; channel: Channel }) {
@@ -168,6 +171,9 @@ function PharmacyContent({ pharmacyId, channel }: { pharmacyId: string; channel:
           </div>
         </div>
       </header>
+
+      {/* #54 — the pharmacy's photos and price list, once approved. */}
+      <ProviderGallery media={pharmacyReq.data?.media} />
 
       <main className="flex-1 mt-6">
         {/* ── Search & Filters ── */}

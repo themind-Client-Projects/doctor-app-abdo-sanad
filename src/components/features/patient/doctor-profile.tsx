@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useMemo } from 'react';
+import { ProviderGallery, type ProviderMedia } from '@/components/shared/provider-gallery';
 import { apiFetch } from '@/hooks/use-mutation';
 import { useRouter } from 'next/navigation';
 import Image from 'next/image';
@@ -13,6 +14,8 @@ import type { StorefrontChannel } from '@/lib/channel-routes';
 
 /** What the profile adds on top of the list's `Doctor`. */
 type DoctorDetail = Doctor & {
+  /** #54 — the clinic's approved photos and price list. */
+  media?: ProviderMedia;
   services: { serviceType: string; name: string }[];
   schedules: { dayOfWeek: number; startTime: string; endTime: string }[];
 };
@@ -156,6 +159,9 @@ export function DoctorProfile({ id, channel = 'DIRECT' }: { id: string; channel?
           </div>
         </div>
       </div>
+
+      {/* #54 — the clinic's photos and price list, once approved. */}
+      <ProviderGallery media={doctor.media} />
 
       {/* ── Tabs ── */}
       <div className="bg-white flex border-b border-gray-200 px-5">
