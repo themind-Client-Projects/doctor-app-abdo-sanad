@@ -32,8 +32,20 @@ export const GET = withAuth({ roles: ROLES.STAFF }, async (req, _ctx, identity) 
       // looked up — the same hydration the appointments list already does.
       rows = await withPatients(
         await prisma.appointment.findMany({
-          where: { date: { gte: today }, doctorId: doctorScopeId },
-          orderBy: { time: "asc" },
+          where: {
+            date: { gte: today },
+            doctorId: doctorScopeId,
+            // A cancelled or finished visit is not outstanding work. Every
+            // other role filters its own done pile — «A cancelled prescription
+            // (#25) is no longer a task» below — and this branch did not, so a
+            // doctor's «المرضى الحاليون» listed visits that were over or called
+            // off. Seen: three of seven rows cancelled or completed.
+            status: { notIn: ["cancelled", "completed", "no_show"] },
+          },
+          // By DAY first. `time` alone sorts across dates by the clock, so a
+          // 10:00 appointment three days out rose above an 11:00 one today and
+          // the list read as today's when it was not.
+          orderBy: [{ date: "asc" }, { time: "asc" }],
           take: 20,
         })
       );

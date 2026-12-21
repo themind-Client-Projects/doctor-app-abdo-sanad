@@ -12,6 +12,7 @@ const doctorColumns: TaskColumn[] = [
   { key: "patientName", label: "المريض" },
   { key: "serviceType", label: "نوع الخدمة" },
   { key: "status", label: "الحالة" },
+  { key: "date", label: "اليوم" },
   { key: "time", label: "الوقت" },
 ];
 

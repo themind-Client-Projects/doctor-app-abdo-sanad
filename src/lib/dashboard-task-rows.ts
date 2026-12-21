@@ -41,6 +41,9 @@ export function shapeTaskRows(role: string, rows: readonly Row[]): Row[] {
         // ServiceType, which an Appointment does not have.
         serviceType: labelOf(APPOINTMENT_TYPE_LABELS, str(r.type)),
         status: r.status,
+        // The list runs from today forward, so the day has to be on the row:
+        // «حضوري 10:00» with no date reads as this morning whichever day it is.
+        date: formatDate(r.date as string),
         time: r.time,
       }));
 
