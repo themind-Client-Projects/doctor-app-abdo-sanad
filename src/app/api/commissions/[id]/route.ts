@@ -2,15 +2,18 @@ import { z } from "zod";
 import { prisma, TX_OPTIONS } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
-import { nonEmpty, parseBody, percentage, serviceTypeSchema } from "@/lib/validation";
+import { parseBody, percentage } from "@/lib/validation";
+import { SERVICE_TYPE_LABELS } from "@/lib/labels";
+import { roundShare, sumShares } from "@/lib/shares";
+import { changesOf, logAction } from "@/server/services/audit";
 
 type Ctx = { params: Promise<{ id: string }> };
 
 // `contractId` is deliberately absent — a rule must not be repointed at another
-// partner's contract. `.strict()` makes an attempt to do so a 400.
+// partner's contract. So is `serviceType`: changing it closed the old service's
+// rule and left that service with none. `.strict()` makes either a 400.
 const updateCommissionSchema = z
   .object({
-    serviceType: serviceTypeSchema.optional(),
     partnerShare: percentage.optional(),
     complexShare: percentage.optional(),
     waridShare: percentage.optional(),
@@ -26,7 +29,7 @@ class SupersededError extends Error {}
 // PUT /api/commissions/[id] — update a commission rule.
 // The body used to be spread into update, so `contractId` could be repointed at
 // another partner's contract and the shares accepted any value.
-export const PUT = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params }) => {
+export const PUT = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params }, identity) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
   const { id } = await params;
   const input = await parseBody(req, updateCommissionSchema);
@@ -47,6 +50,7 @@ export const PUT = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params })
       driverShare: true,
       referralShare: true,
       effectiveTo: true,
+      contract: { select: { partner: { select: { name: true } } } },
     },
   });
   if (!current) {
@@ -63,21 +67,23 @@ export const PUT = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params })
     );
   }
 
-  const merged = {
-    partnerShare: input.partnerShare ?? Number(current.partnerShare),
-    complexShare: input.complexShare ?? Number(current.complexShare),
-    waridShare: input.waridShare ?? Number(current.waridShare),
-    nurseShare: input.nurseShare ?? Number(current.nurseShare),
-    driverShare: input.driverShare ?? Number(current.driverShare),
-    referralShare: input.referralShare ?? Number(current.referralShare),
+  const before = {
+    partnerShare: Number(current.partnerShare),
+    complexShare: Number(current.complexShare),
+    waridShare: Number(current.waridShare),
+    nurseShare: Number(current.nurseShare),
+    driverShare: Number(current.driverShare),
+    referralShare: Number(current.referralShare),
   };
-  const total =
-    merged.partnerShare +
-    merged.complexShare +
-    merged.waridShare +
-    merged.nurseShare +
-    merged.driverShare +
-    merged.referralShare;
+  const merged = {
+    partnerShare: roundShare(input.partnerShare ?? before.partnerShare),
+    complexShare: roundShare(input.complexShare ?? before.complexShare),
+    waridShare: roundShare(input.waridShare ?? before.waridShare),
+    nurseShare: roundShare(input.nurseShare ?? before.nurseShare),
+    driverShare: roundShare(input.driverShare ?? before.driverShare),
+    referralShare: roundShare(input.referralShare ?? before.referralShare),
+  };
+  const total = sumShares(Object.values(merged));
 
   if (total !== 100) {
     return fail(
@@ -88,14 +94,10 @@ export const PUT = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params })
     );
   }
 
-  // A rate change CLOSES the current version and opens a new one — it never
-  // rewrites the row.
-  //
-  // Overwriting destroyed the answer to "what was this partner's share last
-  // month", and worse: settlement resolves the rule in force at the ORDER's
-  // creation date, so an in-place edit silently re-priced every order already
-  // delivered but not yet settled. Versioning makes the change apply from now
-  // on and leaves everything before it alone.
+  // Saving the form unchanged must not open an identical version.
+  const changes = changesOf<Record<string, unknown>>(before, merged);
+  if (Object.keys(changes).length === 0) return ok({ id }, { requestId });
+
   // A rate change CLOSES the current version and opens a new one — it never
   // rewrites the row.
   //
@@ -116,19 +118,21 @@ export const PUT = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params })
       });
       if (closed.count === 0) throw new SupersededError();
 
-      return tx.commissionRule.create({
-        data: {
-          contractId: current.contractId,
-          serviceType: input.serviceType ?? current.serviceType,
-          partnerShare: merged.partnerShare,
-          complexShare: merged.complexShare,
-          waridShare: merged.waridShare,
-          nurseShare: merged.nurseShare,
-          driverShare: merged.driverShare,
-          referralShare: merged.referralShare,
-          effectiveFrom: now,
-        },
+      const rule = await tx.commissionRule.create({
+        data: { contractId: current.contractId, serviceType: current.serviceType, ...merged, effectiveFrom: now },
       });
+      await logAction(
+        {
+          userId: identity.userId,
+          action: `تعديل نسب «${SERVICE_TYPE_LABELS[current.serviceType]}»`,
+          entityType: "commission_rule",
+          entityId: rule.id,
+          subject: current.contract.partner.name,
+          changes,
+        },
+        tx
+      );
+      return rule;
     }, TX_OPTIONS);
 
     return ok(data, { requestId });
@@ -151,7 +155,7 @@ export const PUT = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params })
 // percentages of every ALREADY-SETTLED order down with it, since settlement
 // resolves by the order's date — the history has to survive for those orders to
 // remain explainable.
-export const DELETE = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params }) => {
+export const DELETE = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params }, identity) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
   const { id } = await params;
 
@@ -162,6 +166,17 @@ export const DELETE = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params
   if (closed.count === 0) {
     return fail(ErrorCode.NOT_FOUND, 404, "القاعدة غير موجودة أو مغلقة مسبقاً", { requestId });
   }
+  const rule = await prisma.commissionRule.findUniqueOrThrow({
+    where: { id },
+    select: { serviceType: true, contract: { select: { partner: { select: { name: true } } } } },
+  });
+  await logAction({
+    userId: identity.userId,
+    action: `إيقاف نسب «${SERVICE_TYPE_LABELS[rule.serviceType]}»`,
+    entityType: "commission_rule",
+    entityId: id,
+    subject: rule.contract.partner.name,
+  });
 
   return ok({ message: "تم إيقاف العمل بالقاعدة" }, { requestId });
 });

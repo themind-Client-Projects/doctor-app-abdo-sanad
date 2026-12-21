@@ -1,8 +1,9 @@
 import { z } from "zod";
-import { prisma } from "@/lib/prisma";
+import { TX_OPTIONS, prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { parseBody } from "@/lib/validation";
+import { changesOf, logAction } from "@/server/services/audit";
 
 type Ctx = { params: Promise<{ key: string }> };
 
@@ -14,7 +15,8 @@ type Ctx = { params: Promise<{ key: string }> };
 const updateSchema = z
   .object({
     isEnabled: z.boolean().optional(),
-    numericValue: z.number().finite().nonnegative().nullable().optional(),
+    // Never null: an emptied price made the taxi's nurse free of charge.
+    numericValue: z.number({ message: "أدخل السعر" }).finite().nonnegative({ message: "السعر لا يقل عن صفر" }).optional(),
   })
   .strict();
 
@@ -26,26 +28,25 @@ export const PATCH = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params 
   const existing = await prisma.featureFlag.findUnique({ where: { key } });
   if (!existing) return fail(ErrorCode.NOT_FOUND, 404, "الخيار غير موجود", { requestId });
 
-  const [data] = await prisma.$transaction([
-    prisma.featureFlag.update({
+  const data = await prisma.$transaction(async (tx) => {
+    const updated = await tx.featureFlag.update({
       where: { key },
       data: { isEnabled: input.isEnabled, numericValue: input.numericValue },
-    }),
-    // Switching a payment or booking behaviour on for every user is exactly the
+    });
+    // Switching a payment or booking behaviour for every user is exactly the
     // change you need to be able to attribute later.
-    prisma.activityLog.create({
-      data: {
-        userId: identity.userId,
-        action: `تغيير خيار النظام: ${existing.label}`,
-        entityType: "feature_flag",
-        entityId: key,
-        details: {
-          from: { isEnabled: existing.isEnabled, numericValue: existing.numericValue?.toString() ?? null },
-          to: { isEnabled: input.isEnabled ?? existing.isEnabled, numericValue: input.numericValue ?? null },
-        },
-      },
-    }),
-  ]);
+    const changes = changesOf(
+      { isEnabled: existing.isEnabled, numericValue: existing.numericValue === null ? null : Number(existing.numericValue) },
+      input
+    );
+    if (Object.keys(changes).length > 0) {
+      await logAction(
+        { userId: identity.userId, action: "تغيير خيار نظام", entityType: "feature_flag", entityId: key, subject: existing.label, changes },
+        tx
+      );
+    }
+    return updated;
+  }, TX_OPTIONS);
 
   return ok(data, { requestId });
 });

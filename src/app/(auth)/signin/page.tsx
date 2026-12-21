@@ -225,7 +225,7 @@ function SignInFlow() {
               أدخل رقم هاتفك وسنرسل لك رمز تحقق عبر واتساب.
             </p>
 
-            <form onSubmit={handlePhoneSubmit} className="mt-7">
+            <form method="post" onSubmit={handlePhoneSubmit} className="mt-7">
               <label htmlFor="phone" className="mb-1.5 block text-sm font-bold text-gray-700">
                 رقم الهاتف
               </label>

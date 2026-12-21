@@ -1,9 +1,11 @@
 import { z } from "zod";
 import { Prisma, ServiceType } from "@prisma/client";
-import { prisma } from "@/lib/prisma";
+import { TX_OPTIONS, prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { parseBody } from "@/lib/validation";
+import { SERVICE_TYPE_LABELS } from "@/lib/labels";
+import { logAction } from "@/server/services/audit";
 import { BENEFIT_STATES, PLAN_INCLUDE } from "@/server/services/membership";
 
 /**
@@ -70,7 +72,8 @@ function duplicateServiceType(benefits: { serviceType: ServiceType | null }[]) {
   const seen = new Set<ServiceType>();
   for (const benefit of benefits) {
     if (!benefit.serviceType) continue;
-    if (seen.has(benefit.serviceType)) return benefit.serviceType;
+    // Named as the form names it, not by the enum.
+    if (seen.has(benefit.serviceType)) return SERVICE_TYPE_LABELS[benefit.serviceType];
     seen.add(benefit.serviceType);
   }
   return null;
@@ -80,14 +83,18 @@ export const GET = withAuth({ roles: ROLES.ADMIN }, async (req) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
 
   const data = await prisma.healthPlan.findMany({
-    include: PLAN_INCLUDE,
+    include: { ...PLAN_INCLUDE, _count: { select: { memberships: true } } },
     orderBy: [{ sortOrder: "asc" }, { price: "asc" }],
   });
 
-  return ok(data, { requestId });
+  // `sold` decides whether the code may still change, and whether «حذف» deletes.
+  return ok(
+    data.map(({ _count, ...plan }) => ({ ...plan, sold: _count.memberships })),
+    { requestId }
+  );
 });
 
-export const POST = withAuth({ roles: ROLES.ADMIN }, async (req) => {
+export const POST = withAuth({ roles: ROLES.ADMIN }, async (req, _ctx, identity) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
   const input = await parseBody(req, createSchema);
 
@@ -98,25 +105,39 @@ export const POST = withAuth({ roles: ROLES.ADMIN }, async (req) => {
     });
   }
 
-  const data = await prisma.healthPlan.create({
-    // Explicit allow-list — never spread the request body into Prisma.
-    data: {
-      code: input.code,
-      name: input.name,
-      description: input.description ?? null,
-      price: new Prisma.Decimal(input.price),
-      durationDays: input.durationDays,
-      discountPercent: new Prisma.Decimal(input.discountPercent),
-      accent: input.accent,
-      icon: input.icon,
-      isPopular: input.isPopular,
-      isActive: input.isActive,
-      isComingSoon: input.isComingSoon,
-      sortOrder: input.sortOrder,
-      benefits: { create: input.benefits },
-    },
-    include: PLAN_INCLUDE,
-  });
+  const data = await prisma.$transaction(async (tx) => {
+    const plan = await tx.healthPlan.create({
+      // Explicit allow-list — never spread the request body into Prisma.
+      data: {
+        code: input.code,
+        name: input.name,
+        description: input.description ?? null,
+        price: new Prisma.Decimal(input.price),
+        durationDays: input.durationDays,
+        discountPercent: new Prisma.Decimal(input.discountPercent),
+        accent: input.accent,
+        icon: input.icon,
+        isPopular: input.isPopular,
+        isActive: input.isActive,
+        isComingSoon: input.isComingSoon,
+        sortOrder: input.sortOrder,
+        benefits: { create: input.benefits },
+      },
+      include: PLAN_INCLUDE,
+    });
+    await logAction(
+      {
+        userId: identity.userId,
+        action: "إضافة باقة",
+        entityType: "plan",
+        entityId: plan.id,
+        subject: plan.name,
+        details: { price: input.price, durationDays: input.durationDays, discountPercent: input.discountPercent },
+      },
+      tx
+    );
+    return plan;
+  }, TX_OPTIONS);
 
   return ok(data, { status: 201, requestId });
 });

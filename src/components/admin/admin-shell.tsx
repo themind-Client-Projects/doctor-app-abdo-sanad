@@ -5,16 +5,17 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { signOut } from "next-auth/react";
 import {
-  Bell,
   LogOut,
   Menu,
   Moon,
   Sun,
   X,
 } from "lucide-react";
+import { AdminInboxBell } from "./admin-inbox-bell";
 import { ADMIN_NAV } from "./admin-nav";
 import { useDarkMode } from "@/hooks/use-dark-mode";
 import { useRole } from "@/hooks/use-role";
+import { USER_ROLE_LABELS, labelOf } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
 /**
@@ -34,13 +35,20 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
   // overlay covering the page you just opened.
   useEffect(() => setNavOpen(false), [pathname]);
 
+  useEffect(() => {
+    if (!navOpen) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setNavOpen(false);
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [navOpen]);
+
   return (
-    <div className="min-h-screen bg-muted/30" dir="rtl">
+    <div className="min-h-screen bg-muted/30 print:bg-white" dir="rtl">
       <AdminSidebar open={navOpen} onClose={() => setNavOpen(false)} pathname={pathname} />
 
       {/* Offset on the START side — the sidebar docks right in RTL.
           Only applied once it is actually docked. */}
-      <div className="lg:ps-72">
+      <div className="lg:ps-72 print:ps-0">
         <AdminHeader onOpenNav={() => setNavOpen(true)} />
         <main className="mx-auto max-w-[1600px] p-4 sm:p-6">{children}</main>
       </div>
@@ -70,11 +78,13 @@ function AdminSidebar({
 
       <aside
         className={cn(
-          "fixed inset-y-0 start-0 z-50 flex w-72 flex-col border-e border-border bg-card transition-transform duration-200",
+          "fixed inset-y-0 start-0 z-50 flex w-72 flex-col border-e border-border bg-card transition-transform duration-200 print:hidden",
           // Off-canvas by default; docked from lg up. Transforms are physical,
           // not direction-aware, so +X pushes a right-docked panel off-screen.
-          open ? "translate-x-0" : "translate-x-full",
-          "lg:translate-x-0"
+          // Hidden as well as moved: the links of a closed drawer were still
+          // reached with Tab.
+          open ? "translate-x-0" : "invisible translate-x-full",
+          "lg:visible lg:translate-x-0"
         )}
         aria-label="التنقل الرئيسي"
       >
@@ -109,27 +119,8 @@ function AdminSidebar({
                   const active =
                     item.href === "/admin"
                       ? pathname === "/admin"
-                      : pathname.startsWith(item.href);
+                      : pathname === item.href || pathname.startsWith(`${item.href}/`);
                   const Icon = item.icon;
-
-                  // Not built yet — render disabled rather than as a link that
-                  // 404s, so an unbuilt page is distinguishable from a broken one.
-                  if (!item.ready) {
-                    return (
-                      <li key={item.href}>
-                        <span
-                          className="flex cursor-not-allowed items-center gap-3 rounded-xl px-3 py-2 text-sm text-muted-foreground/45"
-                          title="قيد التطوير"
-                        >
-                          <Icon size={17} className="shrink-0" />
-                          <span className="truncate">{item.label}</span>
-                          <span className="ms-auto rounded-md bg-muted px-1.5 py-0.5 text-[10px]">
-                            قريباً
-                          </span>
-                        </span>
-                      </li>
-                    );
-                  }
 
                   return (
                     <li key={item.href}>
@@ -171,7 +162,7 @@ function SidebarFooter() {
         <span className="min-w-0 flex-1 leading-tight">
           <span className="block truncate text-sm font-semibold text-foreground">{userName}</span>
           <span className="block text-[11px] text-muted-foreground">
-            {role === "SUPER_ADMIN" ? "مدير عام" : role}
+            {labelOf(USER_ROLE_LABELS, role)}
           </span>
         </span>
         {/* Logout actually works now — signOut was exported and never imported,
@@ -193,7 +184,7 @@ function AdminHeader({ onOpenNav }: { onOpenNav: () => void }) {
   const { isDark, toggle, mounted } = useDarkMode();
 
   return (
-    <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b border-border bg-card/80 px-4 backdrop-blur sm:px-6">
+    <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b border-border bg-card/80 px-4 backdrop-blur print:hidden sm:px-6">
       <button
         onClick={onOpenNav}
         className="rounded-lg p-2 text-muted-foreground hover:bg-accent lg:hidden"
@@ -226,13 +217,7 @@ function AdminHeader({ onOpenNav }: { onOpenNav: () => void }) {
           )}
         </button>
 
-        <Link
-          href="/admin/monitoring"
-          className="relative rounded-lg p-2 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-          aria-label="الإشعارات"
-        >
-          <Bell size={18} />
-        </Link>
+        <AdminInboxBell />
       </div>
     </header>
   );

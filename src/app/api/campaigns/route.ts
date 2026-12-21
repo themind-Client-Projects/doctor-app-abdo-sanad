@@ -4,6 +4,8 @@ import { prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { keysetArgs, ok, okList, toPage } from "@/lib/api-response";
 import { jsonValue, parseBody, parseQuery, safeUrl } from "@/lib/validation";
+import { logAction } from "@/server/services/audit";
+import { discountType, discountValue, percentageCap } from "@/server/services/coupon-rules";
 
 /** #52 — an offer waits for the admin when a provider submits it. */
 export const CAMPAIGN_STATUSES = ["APPROVED", "PENDING", "REJECTED"] as const;
@@ -13,13 +15,6 @@ const listQuerySchema = z.object({
   status: z.enum(CAMPAIGN_STATUSES).optional(),
   limit: z.coerce.number().int().min(1).max(100).default(20),
 });
-
-const discountType = z.enum(["PERCENTAGE", "FIXED"], { message: "نوع الخصم غير صالح" });
-
-const discountValue = z
-  .number({ message: "قيمة الخصم غير صالحة" })
-  .finite({ message: "قيمة الخصم غير صالحة" })
-  .nonnegative({ message: "قيمة الخصم غير صالحة" });
 
 /** `dateish`, carrying the message this route already returned. */
 const requiredDate = z.coerce.date({ message: "تاريخ البداية وتاريخ الانتهاء مطلوبان" });
@@ -32,7 +27,7 @@ const jsonInput = jsonValue
 const createCampaignSchema = z
   .object({
     name: z.string().trim().min(1, { message: "اسم الحملة مطلوب" }),
-    description: z.string().optional(),
+    description: z.string().trim().max(1000).nullable().optional(),
     discountType,
     discountValue,
     startDate: requiredDate,
@@ -45,7 +40,11 @@ const createCampaignSchema = z
     partnerId: z.string().trim().min(1).nullable().optional(),
     imageUrl: safeUrl.nullable().optional(),
   })
-  .strict();
+  .strict()
+  // The same two rules a provider's own offer passes. Without them a mistyped
+  // 200% was capped at the price — that is, free for everyone.
+  .refine(percentageCap, { message: "نسبة الخصم لا تتجاوز 100%", path: ["discountValue"] })
+  .refine((v) => v.endDate > v.startDate, { message: "تاريخ الانتهاء بعد تاريخ البداية", path: ["endDate"] });
 
 // GET /api/campaigns — was unbounded: campaigns are kept after they end, so the
 // list grows with every marketing push.
@@ -66,15 +65,16 @@ export const GET = withAuth({ roles: ROLES.ADMIN }, async (req) => {
 });
 
 // POST /api/campaigns — the body used to be spread straight into create.
-export const POST = withAuth({ roles: ROLES.ADMIN }, async (req) => {
+export const POST = withAuth({ roles: ROLES.ADMIN }, async (req, _ctx, identity) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
   const input = await parseBody(req, createCampaignSchema);
 
-  const data = await prisma.campaign.create({
+  const data = await prisma.$transaction(async (tx) => {
+    const campaign = await tx.campaign.create({
     // Explicit allow-list — never spread the request body into Prisma.
     data: {
       name: input.name,
-      description: input.description ?? null,
+      description: input.description || null,
       discountType: input.discountType,
       discountValue: input.discountValue,
       startDate: input.startDate,
@@ -87,6 +87,19 @@ export const POST = withAuth({ roles: ROLES.ADMIN }, async (req) => {
       // The admin's own offer needs no approval.
       status: "APPROVED",
     },
+  });
+    await logAction(
+      {
+        userId: identity.userId,
+        action: "إضافة عرض",
+        entityType: "campaign",
+        entityId: campaign.id,
+        subject: campaign.name,
+        details: { discountType: input.discountType, discountValue: input.discountValue },
+      },
+      tx
+    );
+    return campaign;
   });
 
   return ok(data, { status: 201, requestId });

@@ -2,11 +2,13 @@
 
 import { useCallback, useMemo, useState } from "react";
 import { useCrudDialogs } from "@/hooks/use-crud-dialogs";
-import { AlertCircle, Calculator, Loader2, Percent } from "lucide-react";
+import { AlertCircle, Calculator, History, Loader2, Percent } from "lucide-react";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
+import { useAllRows } from "@/hooks/use-all-rows";
 import { apiFetch, useMutation } from "@/hooks/use-mutation";
 import { DataTable, type Column } from "@/components/data/data-table";
 import { Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
+import { SearchableSelect, type SelectOption } from "@/components/data/searchable-select";
 import { PageHeader, Pill, RowActions } from "@/components/data/crud-kit";
 import {
   PARTNER_TYPE_LABELS,
@@ -15,14 +17,11 @@ import {
   labelOf,
   optionsOf,
 } from "@/lib/labels";
-import { formatNumber } from "@/lib/format";
+import { formatDateTime, formatNumber } from "@/lib/format";
+import { sumShares } from "@/lib/shares";
 
 // ─────────────────────────────────────────────────────────────
 // محرك النسب (req L210-230) — "أهم جزء في وريد"
-//
-// The rules were read-only: the screen listed them and simulated a split, but
-// the percentages that decide who gets paid could only be changed by editing
-// the seed. POST / PUT / DELETE have existed on /api/commissions all along.
 //
 // The one rule that governs this whole screen: the five shares must total
 // exactly 100%. The server enforces it on save AND on update against the merged
@@ -48,16 +47,19 @@ const PARTY_COLORS: Record<string, string> = {
   WARID: "bg-purple-500",
 };
 
-type CommissionRule = {
-  id: string;
-  contractId: string;
-  serviceType: string;
+type Shares = {
   partnerShare: number | string;
   complexShare: number | string;
   waridShare: number | string;
   nurseShare: number | string;
   driverShare: number | string;
   referralShare: number | string;
+};
+
+type CommissionRule = Shares & {
+  id: string;
+  contractId: string;
+  serviceType: string;
   effectiveFrom: string;
   contract: {
     partnerId: string;
@@ -100,7 +102,7 @@ const EMPTY: FormState = {
 };
 
 /** The five share columns as the parties that actually take a cut. */
-function partiesOf(rule: CommissionRule) {
+function partiesOf(rule: Shares) {
   return (
     [
       { party: "PARTNER", pct: Number(rule.partnerShare) },
@@ -118,13 +120,10 @@ const num = (v: string) => {
   return Number.isFinite(n) ? n : 0;
 };
 
-const ruleTotal = (r: CommissionRule) =>
-  Number(r.partnerShare) +
-  Number(r.complexShare) +
-  Number(r.waridShare) +
-  Number(r.nurseShare) +
-  Number(r.driverShare) +
-  Number(r.referralShare);
+const ruleTotal = (r: Shares) =>
+  sumShares(
+    [r.partnerShare, r.complexShare, r.waridShare, r.nurseShare, r.driverShare, r.referralShare].map(Number)
+  );
 
 const contractLive = (c: { isActive: boolean; endDate: string }) =>
   c.isActive && new Date(c.endDate) > new Date();
@@ -136,10 +135,7 @@ export default function CommissionsPage() {
 
   // Contracts come from the partner directory — a rule hangs off a contract,
   // and there is no other list of them.
-  const { data: partners } = useDashboardData<Partner[]>({
-    url: "/api/partners",
-    params: { limit: "100" },
-  });
+  const { data: partners } = useAllRows<Partner>({ url: "/api/partners" });
 
   // Dialog state, form state, close and done — all of it is the same on every
   // CRUD screen, so none of it is written here.
@@ -148,6 +144,7 @@ export default function CommissionsPage() {
 
   const [amount, setAmount] = useState("100000");
   const [selectedRuleId, setSelectedRuleId] = useState("");
+  const [historyOf, setHistoryOf] = useState<CommissionRule | null>(null);
   const [preview, setPreview] = useState<PreviewResult | null>(null);
 
   const withContract = useMemo(
@@ -155,6 +152,25 @@ export default function CommissionsPage() {
       p.contract !== null
     ),
     [partners]
+  );
+
+  const contractOptions = useMemo<SelectOption[]>(
+    () =>
+      withContract.map((p) => ({
+        value: p.contract.id,
+        label: p.name,
+        hint: labelOf(PARTNER_TYPE_LABELS, p.type) + (contractLive(p.contract) ? "" : " — عقد غير فعّال"),
+      })),
+    [withContract]
+  );
+  const ruleOptions = useMemo<SelectOption[]>(
+    () =>
+      (rules ?? []).map((r) => ({
+        value: r.id,
+        label: r.contract.partner?.name ?? "—",
+        hint: labelOf(SERVICE_TYPE_LABELS, r.serviceType),
+      })),
+    [rules]
   );
 
   // One rule per service per contract (@@unique). Offering a service the
@@ -172,19 +188,13 @@ export default function CommissionsPage() {
   const availableServices = useMemo(() => {
     if (!form.contractId) return SERVICE_TYPE_KEYS;
     const taken = takenForContract.get(form.contractId) ?? new Set<string>();
-    // While editing, the rule's own service must stay selectable.
-    return SERVICE_TYPE_KEYS.filter(
-      (t) => !taken.has(t) || (editing && t === editing.serviceType)
-    );
-  }, [form.contractId, takenForContract, editing]);
+    return SERVICE_TYPE_KEYS.filter((t) => !taken.has(t));
+  }, [form.contractId, takenForContract]);
 
-  const total =
-    num(form.partnerShare) +
-    num(form.complexShare) +
-    num(form.waridShare) +
-    num(form.nurseShare) +
-    num(form.driverShare) +
-    num(form.referralShare);
+  // Added as they are stored: 50.1 + 49.7 + 0.2 is not 100 in floating point.
+  const total = sumShares(
+    [form.partnerShare, form.complexShare, form.waridShare, form.nurseShare, form.driverShare, form.referralShare].map(num)
+  );
   const totalValid = total === 100;
 
   const { mutate: save, isPending: saving } = useMutation(
@@ -200,9 +210,9 @@ export default function CommissionsPage() {
       return editing
         ? apiFetch(`/api/commissions/${editing.id}`, {
             method: "PUT",
-            // `contractId` is not accepted here — a rule must not be repointed
-            // at another partner's contract.
-            body: JSON.stringify({ serviceType: form.serviceType, ...shares }),
+            // Neither the contract nor the service may change here: a rule moved
+            // to another service leaves its own with none.
+            body: JSON.stringify(shares),
           })
         : apiFetch("/api/commissions", {
             method: "POST",
@@ -264,7 +274,7 @@ export default function CommissionsPage() {
         render: (r) => (
           <div className="min-w-0">
             <p className="truncate font-medium text-foreground">
-              {r.contract.partner?.name ?? r.contract.partnerId}
+              {r.contract.partner?.name ?? "—"}
             </p>
             <p className="truncate text-xs text-muted-foreground">
               {labelOf(PARTNER_TYPE_LABELS, r.contract.partner?.type)}
@@ -321,7 +331,7 @@ export default function CommissionsPage() {
           // A rule that does not total 100 cannot settle — the engine refuses
           // it, so it is flagged here rather than at payout time.
           return t === 100 ? (
-            <span className="tabular-nums text-muted-foreground">١٠٠٪</span>
+            <span className="tabular-nums text-muted-foreground">100%</span>
           ) : (
             <Pill tone="danger">{formatNumber(t)}% — لا تُسوّى</Pill>
           );
@@ -347,7 +357,7 @@ export default function CommissionsPage() {
     <div className="space-y-5">
       <PageHeader
         title="محرك النسب"
-        subtitle="النسب تُقرأ من عقد كل شريك — مجموع كل قاعدة يجب أن يساوي ١٠٠٪"
+        subtitle="النسب تُقرأ من عقد كل شريك — مجموع كل قاعدة يجب أن يساوي 100%"
         icon={Percent}
         action={
           withContract.length > 0
@@ -371,23 +381,16 @@ export default function CommissionsPage() {
             <label htmlFor="rule" className="mb-1.5 block text-[13px] font-semibold text-foreground">
               القاعدة
             </label>
-            <select
+            <SearchableSelect
               id="rule"
               value={selectedRuleId}
-              onChange={(e) => {
-                setSelectedRuleId(e.target.value);
+              options={ruleOptions}
+              onChange={(v) => {
+                setSelectedRuleId(v);
                 setPreview(null);
               }}
-              className={fieldClass}
-            >
-              <option value="">— اختر —</option>
-              {(rules ?? []).map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.contract.partner?.name ?? r.contract.partnerId} —{" "}
-                  {labelOf(SERVICE_TYPE_LABELS, r.serviceType)}
-                </option>
-              ))}
-            </select>
+              searchPlaceholder="ابحث بالشريك أو الخدمة..."
+            />
           </div>
 
           <div>
@@ -402,7 +405,11 @@ export default function CommissionsPage() {
               type="number"
               min={1}
               value={amount}
-              onChange={(e) => setAmount(e.target.value)}
+              onChange={(e) => {
+                setAmount(e.target.value);
+                // The split below was of the previous amount.
+                setPreview(null);
+              }}
               dir="ltr"
               className={fieldClass}
             />
@@ -412,7 +419,7 @@ export default function CommissionsPage() {
         <button
           type="button"
           onClick={() => void runPreview()}
-          disabled={!selectedRuleId || previewing}
+          disabled={!selectedRuleId || previewing || !(Number(amount) > 0)}
           className="mt-4 inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[hsl(var(--primary))] px-5 text-sm font-semibold text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
         >
           {previewing ? <Loader2 size={16} className="animate-spin" aria-hidden /> : null}
@@ -467,7 +474,7 @@ export default function CommissionsPage() {
             key: "health",
             label: "كل القواعد",
             options: [
-              { value: "broken", label: "لا تساوي ١٠٠٪" },
+              { value: "broken", label: "لا تساوي 100%" },
               { value: "expired", label: "عقد غير فعّال" },
             ],
             match: (r, v) =>
@@ -476,11 +483,20 @@ export default function CommissionsPage() {
         ]}
         emptyMessage="لا توجد قواعد نسب بعد — أضف قاعدة لعقد شريك"
         actions={(r) => (
-          <RowActions
-            label={`${r.contract.partner?.name ?? ""} — ${labelOf(SERVICE_TYPE_LABELS, r.serviceType)}`}
-            onEdit={() => crud.openEdit(r, seedForm)}
-            onDelete={() => crud.openDelete(r)}
-          />
+          <div className="flex items-center justify-end gap-1">
+            <button
+              type="button"
+              onClick={() => setHistoryOf(r)}
+              className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            >
+              <History size={13} aria-hidden /> السجل
+            </button>
+            <RowActions
+              label={`${r.contract.partner?.name ?? ""} — ${labelOf(SERVICE_TYPE_LABELS, r.serviceType)}`}
+              onEdit={() => crud.openEdit(r, seedForm)}
+              onDelete={() => crud.openDelete(r)}
+            />
+          </div>
         )}
       />
 
@@ -490,55 +506,50 @@ export default function CommissionsPage() {
         description={
           editing
             ? `${editing.contract.partner?.name ?? ""} — ${labelOf(SERVICE_TYPE_LABELS, editing.serviceType)} · الحفظ يفتح نسخة جديدة سارية من الآن، والطلبات السابقة تبقى على نسبتها`
-            : "نسبة كل طرف من قيمة الطلب. المجموع يجب أن يساوي ١٠٠٪ بالضبط."
+            : "نسبة كل طرف من قيمة الطلب. المجموع يجب أن يساوي 100% بالضبط."
         }
         onClose={crud.close}
         onSubmit={() => void save()}
         isPending={saving}
         submitDisabled={!totalValid || !form.serviceType || (!editing && !form.contractId)}
       >
-        <Field label="الشريك (العقد)" htmlFor="c-contract">
-          <select
-            id="c-contract"
-            className={fieldClass}
-            value={form.contractId}
-            // A rule cannot be moved to another partner's contract — the API
-            // refuses `contractId` on update.
-            disabled={editing !== null}
-            onChange={(e) =>
-              setForm((f) => ({ ...f, contractId: e.target.value, serviceType: "" }))
-            }
-          >
-            <option value="">— اختر —</option>
-            {withContract.map((p) => (
-              <option key={p.contract.id} value={p.contract.id}>
-                {p.name} — {labelOf(PARTNER_TYPE_LABELS, p.type)}
-                {contractLive(p.contract) ? "" : " (عقد غير فعّال)"}
-              </option>
-            ))}
-          </select>
-        </Field>
+        {/* While editing, the partner and the service are in the title: neither
+            may change on an existing rule. */}
+        {editing ? null : (
+          <>
+          <Field label="الشريك (العقد)" htmlFor="c-contract">
+            <SearchableSelect
+              id="c-contract"
+              value={form.contractId}
+              options={contractOptions}
+              onChange={(v) => setForm((f) => ({ ...f, contractId: v, serviceType: "" }))}
+              searchPlaceholder="ابحث باسم الشريك أو نوعه..."
+              emptyMessage="لا شريك له عقد بهذا الاسم"
+            />
+          </Field>
 
-        <Field
-          label="الخدمة"
-          htmlFor="c-service"
-          hint="لكل خدمة قاعدة واحدة في العقد — الخدمات المُسعّرة مسبقاً لا تظهر"
-        >
-          <select
-            id="c-service"
-            className={fieldClass}
-            value={form.serviceType}
-            disabled={!form.contractId}
-            onChange={(e) => setForm((f) => ({ ...f, serviceType: e.target.value }))}
+          <Field
+            label="الخدمة"
+            htmlFor="c-service"
+            hint="لكل خدمة قاعدة واحدة في العقد — الخدمات المُسعّرة مسبقاً لا تظهر"
           >
-            <option value="">— اختر —</option>
-            {availableServices.map((t) => (
-              <option key={t} value={t}>
-                {labelOf(SERVICE_TYPE_LABELS, t)}
-              </option>
-            ))}
-          </select>
-        </Field>
+            <select
+              id="c-service"
+              className={fieldClass}
+              value={form.serviceType}
+              disabled={!form.contractId}
+              onChange={(e) => setForm((f) => ({ ...f, serviceType: e.target.value }))}
+            >
+              <option value="">— اختر —</option>
+              {availableServices.map((t) => (
+                <option key={t} value={t}>
+                  {labelOf(SERVICE_TYPE_LABELS, t)}
+                </option>
+              ))}
+            </select>
+          </Field>
+          </>
+        )}
 
         <div className="grid grid-cols-2 gap-3">
           <ShareField
@@ -598,7 +609,7 @@ export default function CommissionsPage() {
             {formatNumber(total)}%
             {!totalValid ? (
               <span className="text-xs font-normal">
-                (يجب ١٠٠٪ — {total > 100 ? "زائد" : "ناقص"} {formatNumber(Math.abs(100 - total))})
+                (يجب 100% — {total > 100 ? "زائد" : "ناقص"} {formatNumber(Math.abs(100 - total))})
               </span>
             ) : null}
           </span>
@@ -621,7 +632,57 @@ export default function CommissionsPage() {
         onSubmit={() => void remove()}
         isPending={removing}
       />
+
+      {historyOf ? <HistoryDialog rule={historyOf} onClose={() => setHistoryOf(null)} /> : null}
     </div>
+  );
+}
+
+/** Every percentage this service has had in this contract, newest first. */
+function HistoryDialog({ rule, onClose }: { rule: CommissionRule; onClose: () => void }) {
+  const { data, isLoading, error, refetch } = useDashboardData<
+    (Shares & { id: string; effectiveFrom: string; effectiveTo: string | null })[]
+  >({ url: `/api/commissions/by-contract/${rule.contractId}`, params: { serviceType: rule.serviceType } });
+
+  return (
+    <FormDialog
+      open
+      readOnly
+      title="سجل النسب"
+      description={`${rule.contract.partner?.name ?? ""} — ${labelOf(SERVICE_TYPE_LABELS, rule.serviceType)}. كل طلب يُسوّى بالنسبة التي كانت سارية وقت إنشائه.`}
+      onClose={onClose}
+      onSubmit={onClose}
+    >
+      {error && !data ? (
+        <p className="text-sm text-destructive">
+          تعذّر تحميل السجل —{" "}
+          <button type="button" className="underline" onClick={() => void refetch()}>
+            إعادة المحاولة
+          </button>
+        </p>
+      ) : isLoading ? (
+        <p className="text-sm text-muted-foreground">جارٍ التحميل…</p>
+      ) : (
+        <ul className="divide-y divide-border rounded-xl border border-border">
+          {(data ?? []).map((v) => (
+            <li key={v.id} className="space-y-1 px-3 py-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs text-muted-foreground">
+                  من {formatDateTime(v.effectiveFrom)}
+                  {v.effectiveTo ? ` إلى ${formatDateTime(v.effectiveTo)}` : ""}
+                </span>
+                {v.effectiveTo ? null : <Pill tone="positive">سارية</Pill>}
+              </div>
+              <p className="text-sm text-foreground">
+                {partiesOf(v)
+                  .map((p) => `${PARTY_LABELS[p.party]} ${p.pct}%`)
+                  .join(" · ")}
+              </p>
+            </li>
+          ))}
+        </ul>
+      )}
+    </FormDialog>
   );
 }
 

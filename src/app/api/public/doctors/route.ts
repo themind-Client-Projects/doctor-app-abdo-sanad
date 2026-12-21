@@ -1,3 +1,4 @@
+import { completedOrdersOf } from "@/server/services/platform-figures";
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -186,7 +187,6 @@ export const GET = withPublic(async (req) => {
               phone: true,
               governorate: { select: { name: true } },
               rating: true,
-              totalTasks: true,
               address: true,
               status: true,
               // The consultation price the patient is quoted comes from the
@@ -210,6 +210,7 @@ export const GET = withPublic(async (req) => {
   });
   const { items, page } = toPage(rows, limit);
 
+  const done = await completedOrdersOf(items.flatMap((d) => (d.user.partner ? [d.user.partner.id] : [])));
   const data = items.map((d) => ({
     id: d.id,
     /** `Partner.id` — what POST /api/v1/me/bookings needs as `providerId`. */
@@ -218,10 +219,8 @@ export const GET = withPublic(async (req) => {
     specialty: d.specialty?.name ?? "",
     specialtyId: d.specialty?.slug ?? "",
     rating: d.user.partner?.rating ?? 0,
-    /** `Partner.totalTasks` — COMPLETED TASKS. Nothing in the schema counts
-     *  reviews, and this was served as `reviewCount`, which two screens then
-     *  printed as «مراجعة» and «من N زائر». Renamed for what it holds. */
-    completedTasks: d.user.partner?.totalTasks ?? 0,
+    /** Orders really completed. */
+    completedTasks: done.get(d.user.partner?.id ?? "") ?? 0,
     location: d.user.partner?.governorate?.name ?? d.user.governorate?.name ?? "",
     clinic: d.user.partner?.address ?? "",
     phone: publicPhone(d.user.partner?.phone || d.user.phone),

@@ -4,6 +4,7 @@ import { useCallback, useState } from "react";
 import { BadgeCheck, Crown, Gift, TrendingUp, Wallet } from "lucide-react";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
 import { useServerFilters } from "@/hooks/use-server-filters";
+import { useServerList } from "@/hooks/use-server-list";
 import { apiFetch, useMutation } from "@/hooks/use-mutation";
 import { DataTable, type Column } from "@/components/data/data-table";
 import { Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
@@ -22,8 +23,8 @@ import { formatCurrency, formatDate, formatNumber } from "@/lib/format";
 // Before this, the only admin-side read of `Membership` was a count guarding
 // plan deletion. The owner could sell memberships and not see a single one.
 //
-// Revenue is money RECEIVED (`pricePaid`), and a granted membership records
-// zero — so comps never inflate the figure by their list price.
+// Revenue is money received less money given back, read from the patients'
+// ledger — a grant moves none, so comps never inflate it.
 // ─────────────────────────────────────────────────────────────
 
 type Entitlement = {
@@ -60,7 +61,7 @@ type Summary = {
   activeByPlan: { planId: string; planName: string; count: number }[];
 };
 
-type Plan = { id: string; name: string; price: number; durationDays: number; isActive: boolean; isComingSoon: boolean };
+type Plan = { id: string; name: string; price: number; durationDays: number; discountPercent: number; isActive: boolean; isComingSoon: boolean };
 type Patient = { id: string; name: string | null; phone: string | null };
 
 const STATUS: Record<Membership["effectiveStatus"], { label: string; tone: "positive" | "neutral" | "danger" }> = {
@@ -76,13 +77,11 @@ const daysLeft = (iso: string) =>
 
 export default function MembershipsPage() {
   const filters = useServerFilters(EMPTY_FILTERS);
-  const { data, meta, isLoading, error, refetch } = useDashboardData<Membership[]>({
+  const { data, summary, isPartial, isLoading, error, refetch } = useServerList<Membership, Summary>({
     url: "/api/memberships",
-    params: { limit: "100", ...filters.params },
+    params: filters.params,
   });
   const { data: plans } = useDashboardData<Plan[]>({ url: "/api/plans" });
-
-  const summary = (meta?.summary ?? null) as Summary | null;
 
   const [grantOpen, setGrantOpen] = useState(false);
   const [ending, setEnding] = useState<Membership | null>(null);
@@ -192,15 +191,15 @@ export default function MembershipsPage() {
         />
         <StatTile
           icon={Wallet}
-          label="إجمالي الإيراد"
+          label="صافي الإيراد"
           value={summary ? formatCurrency(summary.revenue) : "—"}
-          hint={summary ? `${formatNumber(summary.sold)} عضوية منذ البداية` : undefined}
+          hint={summary ? `${formatNumber(summary.sold)} عضوية، بعد خصم المسترد` : undefined}
         />
         <StatTile
           icon={TrendingUp}
           label="إيراد هذا الشهر"
           value={summary ? formatCurrency(summary.monthRevenue) : "—"}
-          hint={summary ? `${formatNumber(summary.monthSold)} عضوية` : undefined}
+          hint={summary ? `${formatNumber(summary.monthSold)} عضوية جديدة، والتجديد محسوب` : undefined}
         />
         <StatTile
           icon={Gift}
@@ -247,6 +246,7 @@ export default function MembershipsPage() {
         isLoading={isLoading}
         error={error}
         onRetry={refetch}
+        isPartial={isPartial}
         emptyMessage={filters.isActive ? "لا عضويات تطابق البحث" : "لم تُبع أي عضوية بعد"}
         actions={(m) =>
           m.effectiveStatus === "active" ? (
@@ -333,6 +333,22 @@ function GrantDialog({
     }
   );
 
+  // What the patient already holds decides what a grant does, so it is said
+  // before the button is pressed: the same package is extended on the terms it
+  // was sold with, another one is refused.
+  const { data: held } = useDashboardData<Membership[]>({
+    url: "/api/memberships",
+    params: { userId: patient?.id, status: "active", limit: "1" },
+    enabled: open && patient !== null,
+  });
+  const current = patient ? (held?.[0] ?? null) : null;
+  const plan = plans.find((p) => p.id === planId) ?? null;
+  const refused = Boolean(current && plan && current.planId !== plan.id);
+  const extended =
+    current && plan && !refused
+      ? new Date(new Date(current.expiresAt).getTime() + plan.durationDays * 86_400_000)
+      : null;
+
   return (
     <FormDialog
       open={open}
@@ -345,7 +361,7 @@ function GrantDialog({
       onSubmit={() => void grant()}
       isPending={isPending}
       submitLabel="منح"
-      submitDisabled={!patient || !planId}
+      submitDisabled={!patient || !planId || refused}
     >
       <Field label="المريض" htmlFor="grant-patient" hint="ابحث بالاسم أو رقم الهاتف">
         {patient ? (
@@ -405,7 +421,6 @@ function GrantDialog({
       <Field
         label="الباقة"
         htmlFor="grant-plan"
-        hint="إن كان لديه عضوية سارية بنفس الباقة تُمدَّد، وإن كانت بباقة أخرى يُرفض المنح"
       >
         <select id="grant-plan" className={fieldClass} value={planId} onChange={(e) => setPlanId(e.target.value)}>
           <option value="">— اختر الباقة —</option>
@@ -416,6 +431,24 @@ function GrantDialog({
           ))}
         </select>
       </Field>
+
+      {current ? (
+        <p
+          className={`rounded-lg px-3 py-2 text-xs leading-relaxed ${
+            refused ? "bg-destructive/10 text-destructive" : "bg-muted/50 text-muted-foreground"
+          }`}
+        >
+          {refused
+            ? `لديه «${current.planName}» سارية حتى ${formatDate(current.expiresAt)} — لا تُمنح باقة أخرى قبل إنهائها أو انتهائها.`
+            : extended && plan
+              ? `لديه هذه الباقة حتى ${formatDate(current.expiresAt)} — تُمدَّد إلى ${formatDate(extended)}. يبقى خصمها ${current.discountPercent}% ومزاياها كما بيعت له${
+                  Number(current.discountPercent) !== Number(plan.discountPercent)
+                    ? `، لا خصم الباقة الحالي ${plan.discountPercent}%`
+                    : ""
+                }.`
+              : `لديه «${current.planName}» سارية حتى ${formatDate(current.expiresAt)}.`}
+        </p>
+      ) : null}
     </FormDialog>
   );
 }

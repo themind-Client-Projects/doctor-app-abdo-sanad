@@ -1,15 +1,17 @@
 "use client";
 
 import { useCallback, useMemo, useState } from "react";
-import { Building2, X } from "lucide-react";
-import { useDashboardData } from "@/hooks/use-dashboard-data";
+import Link from "next/link";
+import { Building2 } from "lucide-react";
+import { useAllRows } from "@/hooks/use-all-rows";
 import { apiFetch, useMutation } from "@/hooks/use-mutation";
 import { DataTable, type Column } from "@/components/data/data-table";
 import { Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
 import { SearchableSelect, type SelectOption } from "@/components/data/searchable-select";
-import { PageHeader, Pill, RowActions } from "@/components/data/crud-kit";
-import { PARTNER_TYPE_LABELS, labelOf } from "@/lib/labels";
+import { PageHeader, Pill, RowActions, toneForStatus } from "@/components/data/crud-kit";
+import { PARTNER_STATUS_LABELS, PARTNER_TYPE_LABELS, labelOf, optionsOf } from "@/lib/labels";
 import { formatNumber } from "@/lib/format";
+import { DepartmentsDialog, FiguresDialog, MembersDialog, type Complex } from "./dialogs";
 
 // ─────────────────────────────────────────────────────────────
 // المجمعات الطبية (req L130-139)
@@ -20,28 +22,17 @@ import { formatNumber } from "@/lib/format";
 // department with it.
 // ─────────────────────────────────────────────────────────────
 
-type Complex = {
+type Partner = {
   id: string;
-  partnerId: string;
   name: string;
-  imageUrl: string | null;
-  referralRate: number | string | null;
-  departments: { id: string; name: string }[];
-  partners: { id: string; name: string; type: string }[];
+  type: string;
+  complexId: string | null;
+  ownedComplex: { id: string } | null;
 };
 
-type Partner = { id: string; name: string; type: string };
-
 export default function ComplexesPage() {
-  const { data, isLoading, error, refetch } = useDashboardData<Complex[]>({
-    url: "/api/complexes",
-    params: { limit: "100" },
-  });
-
-  const { data: partners } = useDashboardData<Partner[]>({
-    url: "/api/partners",
-    params: { limit: "100" },
-  });
+  const { data, isLoading, error, refetch, complete } = useAllRows<Complex>({ url: "/api/complexes" });
+  const { data: partners } = useAllRows<Partner>({ url: "/api/partners" });
 
   const [editing, setEditing] = useState<Complex | null>(null);
   const [creating, setCreating] = useState(false);
@@ -54,6 +45,8 @@ export default function ComplexesPage() {
   /** Free text on create: one section per line. */
   const [departments, setDepartments] = useState("");
   const [members, setMembers] = useState<Complex | null>(null);
+  const [figures, setFigures] = useState<Complex | null>(null);
+  const [suspending, setSuspending] = useState<Complex | null>(null);
 
   const close = useCallback(() => {
     setEditing(null);
@@ -64,6 +57,8 @@ export default function ComplexesPage() {
     setPartnerId("");
     setDepartments("");
     setMembers(null);
+    setFigures(null);
+    setSuspending(null);
   }, []);
 
   const done = useCallback(() => {
@@ -105,12 +100,47 @@ export default function ComplexesPage() {
     { successMessage: "تم حذف المجمع", onSuccess: done }
   );
 
+  // «تعليق المجمع · تفعيل المجمع» (req L133-134): a complex is listed in the app
+  // while the partner who owns it is active, so that is what is switched.
+  const { mutate: setStatus, isPending: statusPending } = useMutation(
+    async (ownerId: string, status: string) =>
+      apiFetch(`/api/partners/${ownerId}`, { method: "PATCH", body: JSON.stringify({ status }) }),
+    { successMessage: "تم تحديث حالة المجمع", onSuccess: done }
+  );
+
+  // Someone who already owns or belongs to a complex would be refused.
+  const ownerOptions = useMemo<SelectOption[]>(
+    () =>
+      (partners ?? [])
+        .filter((p) => !p.ownedComplex && !p.complexId)
+        .map((p) => ({ value: p.id, label: p.name, hint: labelOf(PARTNER_TYPE_LABELS, p.type) })),
+    [partners]
+  );
+  const rate = Number(referralRate);
+  const invalid = editing
+    ? name.trim().length < 2 || !(rate >= 0 && rate <= 100)
+    : name.trim().length < 2 || partnerId === "";
+
   const columns: Column<Complex>[] = [
     {
       key: "name",
       header: "المجمع",
-      render: (r) => <span className="font-medium text-foreground">{r.name}</span>,
+      render: (r) => (
+        <div className="min-w-0">
+          <p className="truncate font-medium text-foreground">{r.name}</p>
+          <Link href={`/admin/partners/${r.partner.id}`} className="block truncate text-xs text-primary hover:underline">
+            المالك: {r.partner.name}
+          </Link>
+        </div>
+      ),
       sortValue: (r) => r.name,
+    },
+    {
+      key: "status",
+      header: "الحالة",
+      render: (r) => (
+        <Pill tone={toneForStatus(r.partner.status)}>{labelOf(PARTNER_STATUS_LABELS, r.partner.status)}</Pill>
+      ),
     },
     {
       key: "departments",
@@ -137,7 +167,7 @@ export default function ComplexesPage() {
     },
     {
       key: "types",
-      header: "التخصصات",
+      header: "أنواع المنتسبين",
       secondary: true,
       render: (r) => {
         const types = [...new Set((r.partners ?? []).map((p) => p.type))];
@@ -163,6 +193,7 @@ export default function ComplexesPage() {
           onClick: () => {
             setName("");
             setPartnerId("");
+            setDepartments("");
             setCreating(true);
           },
         }}
@@ -174,11 +205,45 @@ export default function ComplexesPage() {
         isLoading={isLoading}
         error={error}
         onRetry={refetch}
-        searchable={(r) => r.name}
-        searchPlaceholder="بحث باسم المجمع..."
+        searchable={(r) => `${r.name} ${r.partner.name}`}
+        searchPlaceholder="بحث باسم المجمع أو مالكه..."
+        filters={[
+          {
+            key: "status",
+            label: "كل الحالات",
+            options: optionsOf(PARTNER_STATUS_LABELS),
+            match: (r, v) => r.partner.status === v,
+          },
+        ]}
+        isPartial={!complete}
         emptyMessage="لا توجد مجمعات طبية بعد"
         actions={(r) => (
           <div className="flex items-center justify-end gap-1">
+            {r.partner.status === "ACTIVE" ? (
+              <button
+                type="button"
+                onClick={() => setSuspending(r)}
+                className="whitespace-nowrap rounded-lg px-2 py-1.5 text-xs font-medium text-red-600 transition-colors hover:bg-red-500/10 dark:text-red-400"
+              >
+                تعليق
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={statusPending}
+                onClick={() => void setStatus(r.partner.id, "ACTIVE")}
+                className="whitespace-nowrap rounded-lg px-2 py-1.5 text-xs font-medium text-emerald-600 transition-colors hover:bg-emerald-500/10 disabled:opacity-50 dark:text-emerald-400"
+              >
+                تفعيل
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setFigures(r)}
+              className="whitespace-nowrap rounded-lg px-2 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            >
+              الأرقام
+            </button>
             <button
               type="button"
               onClick={() => setManaging(r)}
@@ -224,6 +289,8 @@ export default function ComplexesPage() {
         />
       ) : null}
 
+      {figures ? <FiguresDialog complex={figures} onClose={close} /> : null}
+
       <FormDialog
         open={creating || editing !== null}
         title={editing ? "تعديل المجمع" : "مجمع جديد"}
@@ -233,6 +300,7 @@ export default function ComplexesPage() {
         onClose={close}
         onSubmit={() => void save()}
         isPending={saving}
+        submitDisabled={invalid}
       >
         <Field label="اسم المجمع" htmlFor="complex-name">
           <input
@@ -299,21 +367,16 @@ export default function ComplexesPage() {
           <Field
             label="الشريك المالك"
             htmlFor="complex-partner"
-            hint="لا يمكن تغييره بعد الإنشاء"
+            hint="لا يتغيّر بعد الإنشاء، ويتبع المجمع حالته: بتعليقه يختفي المجمع"
           >
-            <select
+            <SearchableSelect
               id="complex-partner"
-              className={fieldClass}
               value={partnerId}
-              onChange={(e) => setPartnerId(e.target.value)}
-            >
-              <option value="">— اختر —</option>
-              {(partners ?? []).map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name} — {labelOf(PARTNER_TYPE_LABELS, p.type)}
-                </option>
-              ))}
-            </select>
+              options={ownerOptions}
+              onChange={setPartnerId}
+              searchPlaceholder="ابحث باسم الشريك..."
+              emptyMessage="لا شريك متاح — من يملك مجمعاً أو ينتسب لآخر لا يظهر"
+            />
           </Field>
         )}
       </FormDialog>
@@ -321,242 +384,26 @@ export default function ComplexesPage() {
       <FormDialog
         open={deleting !== null}
         title="حذف المجمع"
-        description={`سيتم حذف «${deleting?.name ?? ""}» وفكّ ارتباط ${formatNumber(
+        description={`يختفي «${deleting?.name ?? ""}» من التطبيق ويُفكّ ارتباط ${formatNumber(
           deleting?.partners?.length ?? 0
-        )} شريك به. لا يمكن التراجع.`}
+        )} شريك به ويعودون مستقلين. الإحالات المكتوبة داخله تبقى محفوظة، والشريك المالك يبقى كما هو.`}
         submitLabel="حذف"
         submitTone="danger"
         onClose={close}
         onSubmit={() => void remove()}
         isPending={removing}
       />
+
+      <FormDialog
+        open={suspending !== null}
+        title="تعليق المجمع"
+        description={`يُعلَّق الشريك المالك «${suspending?.partner.name ?? ""}»، فيختفي «${suspending?.name ?? ""}» من التطبيق ولا يستقبل مالكه حجوزات. المنتسبون يبقون كما هم. إعادة التفعيل تتطلب صورة معتمدة للمالك.`}
+        submitLabel="تعليق"
+        submitTone="danger"
+        onClose={close}
+        onSubmit={() => suspending && void setStatus(suspending.partner.id, "SUSPENDED")}
+        isPending={statusPending}
+      />
     </div>
-  );
-}
-
-/* ----------------------------- departments ------------------------------ */
-
-/**
- * "إدارة أقسامه" (req L135).
- *
- * Its own dialog rather than another page: a department is nothing but a name
- * belonging to one complex, so a route with its own URL, header and back
- * navigation would be more chrome than content.
- */
-function DepartmentsDialog({
-  complex,
-  onClose,
-  onChanged,
-}: {
-  complex: Complex;
-  onClose: () => void;
-  onChanged: () => void;
-}) {
-  const url = `/api/complexes/${complex.id}/departments`;
-  const { data, isLoading, refetch } = useDashboardData<{ id: string; name: string }[]>({ url });
-  const [draft, setDraft] = useState("");
-
-  const after = useCallback(() => {
-    setDraft("");
-    void refetch();
-    // The complexes list embeds its departments, so it is stale too.
-    onChanged();
-  }, [refetch, onChanged]);
-
-  const { mutate: add, isPending: adding } = useMutation(
-    async () => apiFetch(url, { method: "POST", body: JSON.stringify({ name: draft.trim() }) }),
-    { successMessage: "تمت إضافة القسم", onSuccess: after }
-  );
-
-  const { mutate: removeDept } = useMutation(
-    // The route accepts the id in the body or as ?departmentId= — the query
-    // form is used here because some proxies drop a body on DELETE.
-    async (departmentId: string) =>
-      apiFetch(`${url}?departmentId=${encodeURIComponent(departmentId)}`, { method: "DELETE" }),
-    { successMessage: "تم حذف القسم", onSuccess: after }
-  );
-
-  return (
-    <FormDialog
-      open
-      title="أقسام المجمع"
-      description={complex.name}
-      submitLabel="إضافة القسم"
-      onClose={onClose}
-      onSubmit={() => {
-        if (draft.trim()) void add();
-      }}
-      isPending={adding}
-    >
-      <Field label="قسم جديد" htmlFor="dept-name">
-        <div className="flex gap-2">
-          <input
-            id="dept-name"
-            className={fieldClass}
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            placeholder="قسم الباطنية"
-          />
-        </div>
-      </Field>
-
-      <div>
-        <p className="mb-2 text-[13px] font-semibold text-foreground">الأقسام الحالية</p>
-        {isLoading ? (
-          <p className="py-4 text-center text-sm text-muted-foreground">جاري التحميل...</p>
-        ) : (data ?? []).length === 0 ? (
-          <p className="rounded-xl border border-dashed border-border py-6 text-center text-sm text-muted-foreground">
-            لا توجد أقسام بعد
-          </p>
-        ) : (
-          <ul className="divide-y divide-border rounded-xl border border-border">
-            {(data ?? []).map((d) => (
-              <li key={d.id} className="flex items-center justify-between gap-2 px-3 py-2">
-                <span className="min-w-0 truncate text-sm text-foreground">{d.name}</span>
-                <button
-                  type="button"
-                  onClick={() => void removeDept(d.id)}
-                  aria-label={`حذف ${d.name}`}
-                  className="shrink-0 rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
-                >
-                  <X size={14} aria-hidden="true" />
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-    </FormDialog>
-  );
-}
-
-/* ------------------------------- members -------------------------------- */
-
-/**
- * "المنتسبون" — who belongs to this complex.
- *
- * Membership could only be set from the other end, by editing each provider and
- * picking a complex. Nobody worked that way, so complexes stayed empty: 3 of 35
- * partners linked to any complex, and 4 of 5 complexes with no members at all.
- *
- * That emptiness blocks the feature complexes exist for — a doctor referring a
- * patient to ITS lab or ITS pharmacy — so this is the screen that unblocks it.
- */
-function MembersDialog({
-  complex,
-  onClose,
-  onChanged,
-}: {
-  complex: Complex;
-  onClose: () => void;
-  onChanged: () => void;
-}) {
-  const url = `/api/complexes/${complex.id}/members`;
-  const { data: current, isLoading, refetch } = useDashboardData<
-    { id: string; name: string; type: string; status: string }[]
-  >({ url });
-
-  // Everyone who could join. Fetched once; the picker filters client-side.
-  const { data: allPartners } = useDashboardData<
-    { id: string; name: string; type: string; complexId: string | null }[]
-  >({ url: "/api/partners", params: { limit: "100" } });
-
-  const [picked, setPicked] = useState("");
-
-  const after = useCallback(() => {
-    setPicked("");
-    void refetch();
-    // The list embeds its members, so it is stale too.
-    onChanged();
-  }, [refetch, onChanged]);
-
-  const { mutate: add, isPending: adding } = useMutation(
-    async () => apiFetch(url, { method: "POST", body: JSON.stringify({ partnerId: picked }) }),
-    { successMessage: "تمت إضافة الشريك", onSuccess: after }
-  );
-
-  const { mutate: removeMember } = useMutation(
-    async (partnerId: string) =>
-      apiFetch(`${url}?partnerId=${encodeURIComponent(partnerId)}`, { method: "DELETE" }),
-    { successMessage: "تمت إزالة الشريك", onSuccess: after }
-  );
-
-  // Only partners who are free to join: already-members and the complex's own
-  // owner would both be refused by the API, so they are not offered.
-  const options = useMemo<SelectOption[]>(
-    () =>
-      (allPartners ?? [])
-        .filter((p) => p.id !== complex.partnerId && p.complexId !== complex.id)
-        .map((p) => ({
-          value: p.id,
-          label: p.name,
-          hint: labelOf(PARTNER_TYPE_LABELS, p.type) + (p.complexId ? " — منتسب لمجمع آخر" : ""),
-        })),
-    [allPartners, complex.partnerId, complex.id]
-  );
-
-  return (
-    <FormDialog
-      open
-      title="منتسبو المجمع"
-      description={complex.name}
-      submitLabel="إضافة"
-      onClose={onClose}
-      onSubmit={() => {
-        if (picked) void add();
-      }}
-      isPending={adding}
-      submitDisabled={!picked}
-    >
-      <Field
-        label="إضافة شريك"
-        htmlFor="member-pick"
-        hint="الانتساب يفتح قناة المجمع للشريك — وبه تصبح الإحالة داخل المجمع ممكنة"
-      >
-        <SearchableSelect
-          id="member-pick"
-          value={picked}
-          options={options}
-          onChange={setPicked}
-          placeholder="— اختر شريكاً —"
-          searchPlaceholder="ابحث بالاسم أو النوع..."
-          emptyMessage="لا شريك متاح للانتساب"
-        />
-      </Field>
-
-      <div>
-        <p className="mb-2 text-[13px] font-semibold text-foreground">
-          المنتسبون حالياً ({formatNumber(current?.length ?? 0)})
-        </p>
-        {isLoading ? (
-          <p className="py-4 text-center text-sm text-muted-foreground">جاري التحميل...</p>
-        ) : (current ?? []).length === 0 ? (
-          <p className="rounded-xl border border-dashed border-border py-6 text-center text-sm text-muted-foreground">
-            لا منتسبين بعد — لا يمكن للأطباء الإحالة داخل هذا المجمع
-          </p>
-        ) : (
-          <ul className="divide-y divide-border rounded-xl border border-border">
-            {(current ?? []).map((m) => (
-              <li key={m.id} className="flex items-center justify-between gap-2 px-3 py-2">
-                <span className="min-w-0">
-                  <span className="block truncate text-sm text-foreground">{m.name}</span>
-                  <span className="block text-xs text-muted-foreground">
-                    {labelOf(PARTNER_TYPE_LABELS, m.type)}
-                  </span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => void removeMember(m.id)}
-                  aria-label={`إزالة ${m.name}`}
-                  className="shrink-0 rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
-                >
-                  <X size={14} aria-hidden="true" />
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-    </FormDialog>
   );
 }

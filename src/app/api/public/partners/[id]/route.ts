@@ -1,3 +1,5 @@
+import { completedOrdersOf } from "@/server/services/platform-figures";
+import { liveComplex } from "@/server/services/complex-membership";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { providerMedia } from "@/server/services/stored-files";
@@ -55,9 +57,8 @@ export const GET = withPublic<Ctx>(async (req, { params }) => {
       latitude: true,
       longitude: true,
       rating: true,
-      totalTasks: true,
       governorate: { select: { name: true } },
-      ownedComplex: { select: { id: true, name: true } },
+      ownedComplex: { select: { id: true, name: true, deletedAt: true } },
       complex: { select: { id: true, name: true } },
       serviceConfigs: {
         where: { status: { in: ["ACTIVE", "REACTIVATED"] } },
@@ -91,15 +92,14 @@ export const GET = withPublic<Ctx>(async (req, { params }) => {
       /** Real ratings submitted — NOT `totalTasks`. */
       reviewCount: rating.count,
       /** The complex this partner OWNS, if any. */
-      ownedComplex: p.ownedComplex,
+      ownedComplex: liveComplex(p.ownedComplex),
       /** The complex this partner is a MEMBER of, if any. */
       complex: p.complex,
       services: p.serviceConfigs.map((s) => s.serviceType),
       hasHomeService: p.serviceConfigs.some((s) => s.isHomeService),
       hasBloodDraw: p.serviceConfigs.some((s) => s.isBloodDraw),
-      /** `Partner.totalTasks` — completed tasks, never reviews. See the list
-       *  sibling: this was served as `reviewCount`. */
-      completedTasks: p.totalTasks,
+      /** Orders really completed. */
+      completedTasks: (await completedOrdersOf([p.id])).get(p.id) ?? 0,
     },
     { requestId }
   );

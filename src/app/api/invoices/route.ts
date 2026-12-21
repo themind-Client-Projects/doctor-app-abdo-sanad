@@ -1,24 +1,30 @@
 import { z } from "zod";
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
-import { keysetArgs, ok, okList, toPage } from "@/lib/api-response";
-import { parseBody, parseQuery } from "@/lib/validation";
+import { ErrorCode, fail, keysetArgs, ok, okList, toPage } from "@/lib/api-response";
+import { invoiceNumber, invoiceState } from "@/lib/ledger";
+import { dateish, parseBody, parseQuery } from "@/lib/validation";
+import { INVOICE_INCLUDE, InvoiceError, createInvoice } from "@/server/services/invoices";
+import { searchPartnerIds } from "@/server/services/search-ids";
 
 /**
  * Platform-wide invoices — "الفواتير والمدفوعات" (req L245).
  *
- * `Invoice` was reachable only per-partner. Finance needs one list across all
- * partners to see what is overdue.
+ * `status` filters on what is TRUE today: «متأخرة» is any unpaid invoice past
+ * its date, whatever the column says. `meta.summary` totals the search, not the
+ * page and not the status chosen — the tiles are the four statuses side by side.
  */
 
-const invoiceStatus = z.enum(["pending", "paid", "overdue", "cancelled"]);
+const emptyToUndefined = (value: unknown) => (value === "" ? undefined : value);
 
 const listQuerySchema = z.object({
   cursor: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50),
-  partnerId: z.string().trim().min(1).optional(),
-  status: invoiceStatus.optional(),
+  partnerId: z.preprocess(emptyToUndefined, z.string().trim().min(1).optional()),
+  status: z.preprocess(emptyToUndefined, z.enum(["pending", "paid", "overdue", "cancelled"]).optional()),
+  /** Partner, reason, or the number — «F-0012» or 12. */
+  q: z.preprocess(emptyToUndefined, z.string().trim().min(1).max(80).optional()),
 });
 
 const createSchema = z
@@ -26,52 +32,86 @@ const createSchema = z
     partnerId: z.string().trim().min(1, { message: "الشريك مطلوب" }),
     orderId: z.string().trim().min(1).nullable().optional(),
     amount: z.number().finite().positive({ message: "المبلغ يجب أن يكون أكبر من صفر" }),
-    dueDate: z.coerce.date(),
-    status: invoiceStatus.default("pending"),
+    reason: z.string().trim().min(3, { message: "اذكر سبب الفاتورة" }).max(300),
+    dueDate: dateish,
+    status: z.enum(["pending", "paid"]).default("pending"),
   })
   .strict();
 
+const OPEN = { notIn: ["paid", "cancelled"] };
+
 export const GET = withAuth({ roles: ROLES.OPERATIONS }, async (req) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
-  const { cursor, limit, partnerId, status } = parseQuery(
-    req.nextUrl.searchParams,
-    listQuerySchema
-  );
+  const { cursor, limit, partnerId, status, q } = parseQuery(req.nextUrl.searchParams, listQuerySchema);
+  const now = new Date();
+
+  const scope: Prisma.InvoiceWhereInput[] = [];
+  if (partnerId) scope.push({ partnerId });
+  if (q) {
+    const seq = Number(/^(?:f-?)?0*(\d{1,9})$/i.exec(q)?.[1]);
+    scope.push({
+      OR: [
+        { partnerId: { in: (await searchPartnerIds(q)) ?? [] } },
+        { reason: { contains: q, mode: "insensitive" } },
+        ...(Number.isInteger(seq) ? [{ seq }] : []),
+      ],
+    });
+  }
+
+  const byStatus: Prisma.InvoiceWhereInput[] =
+    status === "pending"
+      ? [{ status: OPEN, dueDate: { gte: now } }]
+      : status === "overdue"
+        ? [{ status: OPEN, dueDate: { lt: now } }]
+        : status
+          ? [{ status }]
+          : [];
 
   const keyset = keysetArgs(cursor, limit);
-  const filters: Prisma.InvoiceWhereInput[] = [];
-  if (partnerId) filters.push({ partnerId });
-  if (status) filters.push({ status });
-  if (keyset.where) filters.push(keyset.where);
+  const total = (where: Prisma.InvoiceWhereInput) =>
+    prisma.invoice.aggregate({ where: { AND: [...scope, where] }, _sum: { amount: true }, _count: true });
 
-  const rows = await prisma.invoice.findMany({
-    where: filters.length ? { AND: filters } : {},
-    include: { partner: { select: { id: true, name: true, type: true } } },
-    orderBy: keyset.orderBy,
-    take: keyset.take,
-  });
+  const [rows, open, overdue, paid] = await Promise.all([
+    prisma.invoice.findMany({
+      where: { AND: [...scope, ...byStatus, ...(keyset.where ? [keyset.where] : [])] },
+      include: INVOICE_INCLUDE,
+      orderBy: keyset.orderBy,
+      take: keyset.take,
+    }),
+    total({ status: OPEN }),
+    total({ status: OPEN, dueDate: { lt: now } }),
+    total({ status: "paid" }),
+  ]);
 
   const { items, page } = toPage(rows, limit);
-  return okList(items, page, { requestId });
+  const figure = (t: typeof open) => ({ amount: t._sum.amount ?? new Prisma.Decimal(0), count: t._count });
+  return okList(
+    items.map((i) => ({ ...i, number: invoiceNumber(i.seq), state: invoiceState(i, now) })),
+    page,
+    { requestId, summary: { open: figure(open), overdue: figure(overdue), paid: figure(paid) } }
+  );
 });
 
-export const POST = withAuth({ roles: ROLES.ADMIN }, async (req) => {
+export const POST = withAuth({ roles: ROLES.ADMIN }, async (req, _ctx, identity) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
   const input = await parseBody(req, createSchema);
 
-  const data = await prisma.invoice.create({
-    // Explicit allow-list — never spread the request body into Prisma.
-    // `paidAt` is absent on purpose: it is set by the status transition, not
-    // by the creator, so a new invoice can never claim to be already paid.
-    data: {
+  try {
+    const invoice = await createInvoice({
       partnerId: input.partnerId,
-      orderId: input.orderId ?? null,
+      orderId: input.orderId,
       amount: input.amount,
+      reason: input.reason,
       dueDate: input.dueDate,
-      status: input.status,
-    },
-    include: { partner: { select: { id: true, name: true, type: true } } },
-  });
-
-  return ok(data, { status: 201, requestId });
+      paid: input.status === "paid",
+      adminId: identity.userId,
+    });
+    return ok(
+      { ...invoice, number: invoiceNumber(invoice.seq), state: invoiceState(invoice) },
+      { status: 201, requestId }
+    );
+  } catch (error) {
+    if (error instanceof InvoiceError) return fail(ErrorCode.NOT_FOUND, 404, error.message, { requestId });
+    throw error;
+  }
 });

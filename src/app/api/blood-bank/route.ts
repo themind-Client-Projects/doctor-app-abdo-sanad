@@ -1,9 +1,10 @@
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
-import { prisma } from "@/lib/prisma";
+import { TX_OPTIONS, prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { keysetArgs, ok, okList, toPage } from "@/lib/api-response";
 import { nonEmpty, parseBody, parseQuery } from "@/lib/validation";
+import { logAction } from "@/server/services/audit";
 import {
   bloodType,
   createBloodBankRequestSchema,
@@ -24,6 +25,8 @@ const listQuerySchema = z.object({
   status: z.preprocess(emptyToUndefined, requestStatus.optional()),
   bloodType: z.preprocess(emptyToUndefined, bloodType.optional()),
   governorateId: z.preprocess(emptyToUndefined, nonEmpty.optional()),
+  /** #53 — donors already on the public list, or still waiting for approval. */
+  approved: z.preprocess(emptyToUndefined, z.enum(["yes", "no"]).optional()),
   /** Name, phone, or operation — the three things staff have on a phone call. */
   q: z.preprocess(emptyToUndefined, z.string().trim().max(120).optional()),
 });
@@ -41,6 +44,10 @@ export const GET = withAuth({ roles: ROLES.OPERATIONS }, async (req) => {
   if (filters.status) where.status = filters.status;
   if (filters.bloodType) where.bloodType = filters.bloodType;
   if (filters.governorateId) where.governorateId = filters.governorateId;
+  if (filters.approved) {
+    where.requestType = "DONOR";
+    where.approvedAt = filters.approved === "yes" ? { not: null } : null;
+  }
   if (filters.q) {
     where.OR = [
       { fullName: { contains: filters.q, mode: "insensitive" } },
@@ -52,55 +59,87 @@ export const GET = withAuth({ roles: ROLES.OPERATIONS }, async (req) => {
   const keyset = keysetArgs(cursor, limit);
   const cursorWhere = "where" in keyset ? keyset.where : undefined;
 
-  const rows = await prisma.bloodBankRequest.findMany({
-    ...keyset,
-    where: cursorWhere ? { AND: [where, cursorWhere] } : where,
-    include: { governorate: { select: { id: true, name: true } } },
-  });
+  // The tiles above the table describe the blood bank, not the filter: they were
+  // summed from the filtered page, so choosing «مكتمل» made every one read 0.
+  const [rows, open, broadcast, bags, donors, donorsPending] = await Promise.all([
+    prisma.bloodBankRequest.findMany({
+      ...keyset,
+      where: cursorWhere ? { AND: [where, cursorWhere] } : where,
+      include: { governorate: { select: { id: true, name: true } } },
+    }),
+    prisma.bloodBankRequest.count({ where: { requestType: "REQUESTER", status: "new" } }),
+    prisma.bloodBankRequest.count({ where: { requestType: "REQUESTER", status: "broadcast" } }),
+    prisma.bloodBankRequest.aggregate({
+      where: { requestType: "REQUESTER", status: { notIn: ["fulfilled", "cancelled"] } },
+      _sum: { bagsNeeded: true },
+    }),
+    prisma.bloodBankRequest.count({
+      where: { requestType: "DONOR", approvedAt: { not: null }, status: { not: "cancelled" } },
+    }),
+    prisma.bloodBankRequest.count({
+      where: { requestType: "DONOR", approvedAt: null, status: { not: "cancelled" } },
+    }),
+  ]);
 
   const { items, page } = toPage(rows, limit);
-  return okList(items, page, { requestId });
+  return okList(items, page, {
+    requestId,
+    summary: { open, broadcast, bags: bags._sum.bagsNeeded ?? 0, donors, donorsPending },
+  });
 });
 
 // POST /api/blood-bank — Create a request.
 //
 // Staff take these over the phone as often as through the patient form, so this
 // is a first-class entry point, not just the form's endpoint.
-export const POST = withAuth({ roles: ROLES.OPERATIONS }, async (req) => {
+export const POST = withAuth({ roles: ROLES.OPERATIONS }, async (req, _ctx, identity) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
   const input = await parseBody(req, createBloodBankRequestSchema);
 
-  const data = await prisma.bloodBankRequest.create({
-    data: {
-      requestType: input.requestType,
-      userId: input.userId ?? null,
-      fullName: input.fullName,
-      phone: input.phone,
-      photoUrl: input.photoUrl ?? null,
-      age: input.age ?? null,
-      gender: input.gender ?? null,
-      residence: input.residence ?? null,
-      landmark: input.landmark ?? null,
-      lastDonation: input.lastDonation ?? null,
-      operationType: input.operationType ?? null,
-      bagsNeeded: input.bagsNeeded ?? null,
-      operationPlace: input.operationPlace ?? null,
-      notes: input.notes ?? null,
-      bloodType: input.bloodType,
-      governorateId: input.governorateId ?? null,
-      status: input.status,
-      // Stamped here rather than taken from the body, for the same reason the
-      // PATCH route derives it: it evidences that the case went out to donors.
-      broadcastAt: input.status === "broadcast" ? new Date() : null,
-      donorId: input.donorId ?? null,
-      donorName: input.donorName ?? null,
-      area: input.area ?? null,
-      drawAppointment: input.drawAppointment ?? null,
-      testStatus: input.testStatus ?? null,
-      deliveryStatus: input.deliveryStatus ?? null,
-    },
-    include: { governorate: { select: { id: true, name: true } } },
-  });
+  const data = await prisma.$transaction(async (tx) => {
+    const row = await tx.bloodBankRequest.create({
+      data: {
+        requestType: input.requestType,
+        userId: input.userId ?? null,
+        fullName: input.fullName,
+        phone: input.phone,
+        photoUrl: input.photoUrl ?? null,
+        age: input.age ?? null,
+        gender: input.gender ?? null,
+        residence: input.residence ?? null,
+        landmark: input.landmark ?? null,
+        lastDonation: input.lastDonation ?? null,
+        operationType: input.operationType ?? null,
+        bagsNeeded: input.bagsNeeded ?? null,
+        operationPlace: input.operationPlace ?? null,
+        notes: input.notes ?? null,
+        bloodType: input.bloodType,
+        governorateId: input.governorateId ?? null,
+        status: input.status,
+        // Stamped here rather than taken from the body, for the same reason the
+        // PATCH route derives it: it evidences that the case went out to donors.
+        broadcastAt: input.status === "broadcast" ? new Date() : null,
+        donorId: input.donorId ?? null,
+        donorName: input.donorName ?? null,
+        area: input.area ?? null,
+        drawAppointment: input.drawAppointment ?? null,
+        testStatus: input.testStatus ?? null,
+        deliveryStatus: input.deliveryStatus ?? null,
+      },
+      include: { governorate: { select: { id: true, name: true } } },
+    });
+    await logAction(
+      {
+        userId: identity.userId,
+        action: input.requestType === "DONOR" ? "تسجيل متبرع بالدم" : "تسجيل طلب دم",
+        entityType: "blood_bank",
+        entityId: row.id,
+        subject: row.fullName,
+      },
+      tx
+    );
+    return row;
+  }, TX_OPTIONS);
 
   return ok(data, { status: 201, requestId });
 });

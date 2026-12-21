@@ -17,6 +17,7 @@ import {
   labelOf,
   type IncomingRejectReason,
 } from "@/lib/labels";
+import { logAction } from "@/server/services/audit";
 import { patientHomeAddresses } from "@/server/services/patient-contacts";
 import { PRESCRIPTION_KIND_TITLES, readBody, summaryOf, type PrescriptionKind } from "@/server/services/prescription-docs";
 import {
@@ -441,7 +442,7 @@ async function openWork(keys: { partnerId: string; sourceType: string; sourceId:
   const rows = await prisma.incomingWork.findMany({
     where: {
       rejectedAt: null,
-      OR: keys.map((k) => ({ partnerId: k.partnerId, sourceType: k.sourceType, sourceId: k.sourceId })),
+      sourceId: { in: [...new Set(keys.map((k) => k.sourceId))] },
     },
     orderBy: { createdAt: "desc" },
   });
@@ -491,7 +492,13 @@ function referralWhere(scope: Scope): Prisma.ComplexReferralWhereInput {
     : { toPartner: SECTION_PARTNER };
 }
 
-const LIMIT = 200;
+/**
+ * Open work is meant to be cleared, so everything of it is read; the cap is only
+ * a guard. At 200 the oldest open rows — the ones most in need of someone — were
+ * the ones cut off.
+ */
+export const CURRENT_LIMIT = 1000;
+export const ARCHIVE_LIMIT = 500;
 
 /**
  * «الطلبات الجارية» — work still to do. Answer #16 moves a row out of here
@@ -506,21 +513,21 @@ async function listCurrent(scope: Scope, now: Date): Promise<IncomingRow[]> {
       },
       select: ORDER_SELECT,
       orderBy: { createdAt: "desc" },
-      take: LIMIT,
+      take: CURRENT_LIMIT,
     }),
     rxWhere
       ? prisma.prescription.findMany({
           where: { AND: [rxWhere, { deletedAt: null, status: { in: ["new", "preparing", "ready"] } }] },
           select: PRESCRIPTION_SELECT,
           orderBy: { createdAt: "desc" },
-          take: LIMIT,
+          take: CURRENT_LIMIT,
         })
       : Promise.resolve([] as PrescriptionRecord[]),
     prisma.complexReferral.findMany({
       where: { AND: [referralWhere(scope), { status: { in: ["sent", "received", "in_progress"] } }] },
       select: REFERRAL_SELECT,
       orderBy: { createdAt: "desc" },
-      take: LIMIT,
+      take: CURRENT_LIMIT,
     }),
   ]);
 
@@ -581,27 +588,27 @@ async function listArchive(scope: Scope, now: Date): Promise<IncomingRow[]> {
     prisma.incomingWork.findMany({
       where: { ...partnerFilter, OR: [{ sentAt: { not: null } }, { rejectedAt: { not: null } }] },
       orderBy: { updatedAt: "desc" },
-      take: LIMIT,
+      take: ARCHIVE_LIMIT,
     }),
     prisma.order.findMany({
       where: { AND: [orderWhere(scope), { deletedAt: null, status: "COMPLETED" }] },
       select: ORDER_SELECT,
       orderBy: { updatedAt: "desc" },
-      take: LIMIT,
+      take: ARCHIVE_LIMIT,
     }),
     rxWhere
       ? prisma.prescription.findMany({
           where: { AND: [rxWhere, { deletedAt: null, status: { in: ["delivered", "returned"] } }] },
           select: PRESCRIPTION_SELECT,
           orderBy: { updatedAt: "desc" },
-          take: LIMIT,
+          take: ARCHIVE_LIMIT,
         })
       : Promise.resolve([] as PrescriptionRecord[]),
     prisma.complexReferral.findMany({
       where: { AND: [referralWhere(scope), { status: { in: ["completed", "rejected"] } }] },
       select: REFERRAL_SELECT,
       orderBy: { updatedAt: "desc" },
-      take: LIMIT,
+      take: ARCHIVE_LIMIT,
     }),
   ]);
 
@@ -678,7 +685,7 @@ async function listArchive(scope: Scope, now: Date): Promise<IncomingRow[]> {
 
   return rows
     .sort((a, b) => b.at.getTime() - a.at.getTime())
-    .slice(0, LIMIT)
+    .slice(0, ARCHIVE_LIMIT)
     .map((r) => r.row);
 }
 
@@ -850,6 +857,19 @@ export async function actOnIncoming(
         return;
       case "undo":
         await undo({ source, work: work!, sourceStage, partnerId, isAdmin, now, identity });
+        // The section's own presses are stamped on the row. The admin taking one
+        // back erases a stamp, so it is the one step that needs a line elsewhere.
+        if (isAdmin) {
+          const partner = await prisma.partner.findUnique({ where: { id: partnerId }, select: { name: true } });
+          await logAction({
+            userId: identity.userId,
+            action: "تراجع عن خطوة في العمل الوارد",
+            entityType: "partner",
+            entityId: partnerId,
+            subject: partner?.name,
+            details: { source: type, sourceId, step: stage },
+          });
+        }
         return;
     }
   } catch (error) {

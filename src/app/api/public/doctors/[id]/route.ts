@@ -1,3 +1,4 @@
+import { completedOrdersOf } from "@/server/services/platform-figures";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { providerMedia } from "@/server/services/stored-files";
@@ -83,7 +84,6 @@ export const GET = withPublic<Ctx>(async (req, { params }) => {
               phone: true,
               governorate: { select: { name: true } },
               rating: true,
-              totalTasks: true,
               address: true,
               serviceConfigs: {
                 where: { status: { in: [...LIVE_SERVICE_STATUSES] } },
@@ -153,10 +153,8 @@ export const GET = withPublic<Ctx>(async (req, { params }) => {
       rating: rating.average,
       /** Ratings actually submitted. */
       reviewCount: rating.count,
-      /** `Partner.totalTasks` — COMPLETED TASKS. Nothing in the schema counts
-     *  reviews, and this was served as `reviewCount`, which two screens then
-     *  printed as «مراجعة» and «من N زائر». Renamed for what it holds. */
-    completedTasks: d.user.partner?.totalTasks ?? 0,
+      /** Orders really completed. */
+      completedTasks: partnerId ? ((await completedOrdersOf([partnerId])).get(partnerId) ?? 0) : 0,
       location: d.user.partner?.governorate?.name ?? d.user.governorate?.name ?? "",
       clinic: d.user.partner?.address ?? "",
       phone,

@@ -6,6 +6,7 @@ import { ErrorCode, fail } from "./api-response";
 import { ValidationError } from "./validation";
 import { verifyAccessToken } from "./tokens";
 import { isPlatformRole } from "./roles";
+import { prisma } from "./prisma";
 
 /**
  * The authenticated caller, resolved once per request.
@@ -364,7 +365,30 @@ function toErrorResponse(req: NextRequest, error: unknown, requestId: string): N
   }
 
   console.error(`[api] ${req.method} ${req.nextUrl.pathname} requestId=${requestId}`, error);
+  recordServerError(req, error, requestId);
   return fail(ErrorCode.INTERNAL_ERROR, 500, "فشل", { requestId });
+}
+
+/**
+ * «الأخطاء» on مراقبة النظام — one row per 500, for the owner to see that
+ * something is failing without a server log.
+ *
+ * The path without its query, and the LAST line of the message only: Prisma
+ * prints the whole call above it, values included, and those are a patient's
+ * name and phone. Fire and forget — the database may be what is down.
+ */
+function recordServerError(req: NextRequest, error: unknown, requestId: string): void {
+  const code = (error as { code?: string } | null)?.code;
+  const text = error instanceof Error ? error.message : String(error);
+  const last = text.split("\n").map((l) => l.trim()).filter(Boolean).pop() ?? "";
+  const name = error instanceof Error ? error.name : "Error";
+  const message = `${name}${code ? ` ${code}` : ""}: ${last}`
+    // A connection string in a driver's error carries the password.
+    .replace(/\b[a-z]+:\/\/\S+/gi, "[url]")
+    .slice(0, 300);
+  void prisma.errorEvent
+    .create({ data: { requestId, method: req.method, path: req.nextUrl.pathname.slice(0, 200), message } })
+    .catch(() => {});
 }
 
 /**

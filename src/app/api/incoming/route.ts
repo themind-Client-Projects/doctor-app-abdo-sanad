@@ -1,8 +1,8 @@
 import { z } from "zod";
 import { withAuth } from "@/lib/api-auth";
-import { ErrorCode, fail, ok } from "@/lib/api-response";
+import { ErrorCode, fail, okList } from "@/lib/api-response";
 import { parseQuery } from "@/lib/validation";
-import { IncomingError, SECTION_ROLES, listIncoming } from "@/server/services/incoming-work";
+import { ARCHIVE_LIMIT, CURRENT_LIMIT, IncomingError, SECTION_ROLES, listIncoming } from "@/server/services/incoming-work";
 
 const querySchema = z
   .object({ tab: z.enum(["current", "archive"]).default("current") })
@@ -18,7 +18,10 @@ export const GET = withAuth({ roles: ["SUPER_ADMIN", ...SECTION_ROLES] }, async 
   const requestId = req.headers.get("x-request-id") ?? undefined;
   const { tab } = parseQuery(req.nextUrl.searchParams, querySchema);
   try {
-    return ok(await listIncoming(identity, tab), { requestId });
+    const rows = await listIncoming(identity, tab);
+    const limit = tab === "current" ? CURRENT_LIMIT : ARCHIVE_LIMIT;
+    // `hasMore` lets the screen say its search covers only what is loaded.
+    return okList(rows, { nextCursor: null, hasMore: rows.length >= limit, limit }, { requestId });
   } catch (error) {
     if (error instanceof IncomingError) {
       return fail(ErrorCode.FORBIDDEN, error.status, error.message, { requestId });

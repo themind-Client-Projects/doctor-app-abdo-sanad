@@ -13,6 +13,7 @@
     "check:auth": "tsx scripts/check-route-auth.ts",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:db": "bash scripts/test-db.sh",
     "recompute-ratings": "tsx scripts/recompute-partner-ratings.ts",
     "unpaid-settlements": "tsx scripts/unpaid-settlements.ts",
     "seed-logins": "tsx scripts/seed-role-logins.ts"

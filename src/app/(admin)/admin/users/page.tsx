@@ -4,12 +4,15 @@ import { useCallback, useState } from "react";
 import Link from "next/link";
 import { KeyRound, UserCog, Wallet } from "lucide-react";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
+import { useAllRows } from "@/hooks/use-all-rows";
 import { useServerFilters } from "@/hooks/use-server-filters";
 import { apiFetch, useMutation } from "@/hooks/use-mutation";
 import { DataTable, type Column } from "@/components/data/data-table";
 import { Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
 import { PageHeader, Pill } from "@/components/data/crud-kit";
 import { ServerFilterBar } from "@/components/data/server-filter-bar";
+import { USER_ROLE_LABELS } from "@/lib/labels";
+import { invalidate } from "@/lib/request-cache";
 import { formatDate, formatNumber } from "@/lib/format";
 import { toast } from "sonner";
 
@@ -31,19 +34,10 @@ import { toast } from "sonner";
 // together. They are listed, edited and given passwords here like any other.
 // ─────────────────────────────────────────────────────────────
 
-const ROLE_LABELS: Record<string, string> = {
-  SUPER_ADMIN: "مدير عام",
-  OPERATIONS: "عمليات",
-  DOCTOR: "طبيب",
-  LAB: "مختبر",
-  PHARMACY: "صيدلية",
-  NURSE: "تمريض",
-  DRIVER: "سائق",
-  RADIOLOGY: "أشعة",
-  PATIENT: "مريض",
-};
+const ROLE_LABELS: Record<string, string> = USER_ROLE_LABELS;
 
-/** Created here. Providers come from onboarding — see the header. */
+/** The roles given from this screen. Providers come from onboarding — see the
+ *  header — and the server refuses the rest. */
 const CREATABLE_ROLES = ["OPERATIONS", "SUPER_ADMIN", "PATIENT"] as const;
 
 /** Mirrors `PASSWORD_ROLES` on the server: everyone but a patient. */
@@ -73,8 +67,14 @@ type User = {
   isActive: boolean;
   hasPassword: boolean;
   createdAt: string;
-  partner: { id: string; name: string } | null;
+  governorate: { name: string } | null;
+  area: string | null;
+  partner: { id: string; name: string; deletedAt: string | null } | null;
 };
+
+/** The account of a partner who still works with us: it is stopped, and
+ *  removed, together with them. */
+const livePartner = (u: User) => (u.partner && !u.partner.deletedAt ? u.partner : null);
 
 type Draft = {
   name: string;
@@ -102,14 +102,15 @@ type Dialog =
   | { kind: "password"; user: User }
   | { kind: "role"; user: User }
   | { kind: "delete"; user: User }
+  | { kind: "active"; user: User }
   | { kind: "wallet"; user: User }
   | null;
 
 export default function UsersPage() {
   const filters = useServerFilters(EMPTY_FILTERS);
-  const { data, isLoading, error, refetch } = useDashboardData<User[]>({
+  const { data, isLoading, error, refetch, complete } = useAllRows<User>({
     url: "/api/users",
-    params: { limit: "100", ...filters.params },
+    params: filters.params,
   });
 
   const [dialog, setDialog] = useState<Dialog>(null);
@@ -160,23 +161,31 @@ export default function UsersPage() {
   );
 
   const { mutate: update, isPending: updating } = useMutation(
-    async (id: string) =>
-      apiFetch(`/api/users/${id}`, {
+    async (user: User) => {
+      // Only what was edited. The form sent every field back, so an account
+      // whose stored number is not a mobile could not have its NAME corrected.
+      // An emptied field is sent as null, which clears it.
+      const changed = (key: "name" | "email" | "phone") => {
+        const value = draft[key].trim();
+        return value === (user[key] ?? "") ? {} : { [key]: value || null };
+      };
+      return apiFetch(`/api/users/${user.id}`, {
         method: "PATCH",
         body: JSON.stringify({
-          name: draft.name.trim() || undefined,
-          email: draft.email.trim() || undefined,
-          phone: draft.phone.trim() || undefined,
-          isActive: draft.isActive,
+          ...changed("name"),
+          ...changed("email"),
+          ...changed("phone"),
+          ...(draft.isActive === user.isActive ? {} : { isActive: draft.isActive }),
         }),
-      }),
+      });
+    },
     { successMessage: "تم تحديث الحساب", onSuccess: done }
   );
 
   const { mutate: setActive, isPending: toggling } = useMutation(
-    async (id: string, isActive: boolean) =>
-      apiFetch(`/api/users/${id}`, { method: "PATCH", body: JSON.stringify({ isActive }) }),
-    { successMessage: "تم تحديث حالة الحساب", onSuccess: () => void refetch() }
+    async (user: User) =>
+      apiFetch(`/api/users/${user.id}`, { method: "PATCH", body: JSON.stringify({ isActive: !user.isActive }) }),
+    { successMessage: "تم تحديث حالة الحساب", onSuccess: done }
   );
 
   const { mutate: savePassword, isPending: savingPassword } = useMutation(
@@ -188,15 +197,28 @@ export default function UsersPage() {
     { successMessage: "تم تعيين كلمة المرور", onSuccess: done }
   );
 
-  const { mutate: changeRole, isPending: changingRole } = useMutation(
-    async (id: string) =>
-      apiFetch(`/api/users/${id}/role`, { method: "PUT", body: JSON.stringify({ role: nextRole }) }),
-    { successMessage: "تم تغيير الدور", onSuccess: done }
+  const { mutate: changeRole, isPending: changingRole } = useMutation<{ needsPassword: boolean }, [User]>(
+    async (user) =>
+      apiFetch(`/api/users/${user.id}/role`, { method: "PUT", body: JSON.stringify({ role: nextRole }) }),
+    {
+      successMessage: "تم تغيير الدور",
+      onSuccess: (r) => {
+        const user = dialog?.kind === "role" ? dialog.user : null;
+        done();
+        // A patient made staff has never had a password, and cannot sign in
+        // until one is set. So the next step opens by itself.
+        if (r.needsPassword && user) {
+          setDialog({ kind: "password", user: { ...user, role: nextRole, hasPassword: false } });
+        }
+      },
+    }
   );
 
   // The wallet being adjusted, read live so the admin sees the balance they
-  // are changing rather than one cached from a list.
-  const walletUserId = dialog?.kind === "wallet" ? dialog.user.id : null;
+  // are changing rather than one cached from a list. Read before a patient is
+  // deleted too: money still in it goes out of reach with the account.
+  const walletUserId =
+    dialog?.kind === "wallet" || (dialog?.kind === "delete" && hasWallet(dialog.user.role)) ? dialog.user.id : null;
   const { data: walletData, isLoading: walletLoading } = useDashboardData<{
     balance: number;
   }>({
@@ -220,6 +242,7 @@ export default function UsersPage() {
     {
       successMessage: null,
       onSuccess: (r) => {
+        invalidate("/api/patients");
         toast.success(
           `${walletDirection === "CREDIT" ? "تم إيداع" : "تم خصم"} ${formatNumber(Number(walletAmount))} د.ع — الرصيد الآن ${formatNumber(r.balance)} د.ع`
         );
@@ -255,7 +278,7 @@ export default function UsersPage() {
         <div className="min-w-0">
           <p className="truncate font-medium text-foreground">{u.name || "بلا اسم"}</p>
           <p className="truncate text-xs text-muted-foreground" dir="ltr">
-            {u.email ?? u.phone ?? "—"}
+            {[u.email, u.phone].filter(Boolean).join(" · ") || "—"}
           </p>
         </div>
       ),
@@ -277,42 +300,40 @@ export default function UsersPage() {
       sortValue: (u) => u.role,
     },
     {
-      key: "login",
-      header: "الدخول",
-      secondary: true,
-      render: (u) =>
-        hasPasswordLogin(u.role) ? (
-          // The column that answers "can this person actually sign in?" —
-          // before, a provider onboarded without a password looked exactly like
-          // one who could.
-          u.hasPassword ? (
-            <span className="text-xs text-muted-foreground">كلمة مرور</span>
-          ) : (
-            <Pill tone="warning">بلا كلمة مرور</Pill>
-          )
-        ) : (
-          <span className="text-xs text-muted-foreground">رمز الهاتف</span>
-        ),
-    },
-    {
       key: "isActive",
-      header: "الحالة",
+      header: "الحالة والدخول",
+      // Answers "can this person actually sign in?": a provider onboarded
+      // without a password looked exactly like one who could.
       render: (u) => (
-        <Pill tone={u.isActive ? "positive" : "neutral"}>{u.isActive ? "فعّال" : "موقوف"}</Pill>
+        <div className="space-y-1">
+          <Pill tone={u.isActive ? "positive" : "neutral"}>{u.isActive ? "فعّال" : "موقوف"}</Pill>
+          {!hasPasswordLogin(u.role) ? (
+            <p className="text-xs text-muted-foreground">برمز الهاتف</p>
+          ) : u.hasPassword ? (
+            <p className="text-xs text-muted-foreground">بكلمة مرور</p>
+          ) : (
+            <p className="whitespace-nowrap text-xs font-medium text-amber-600 dark:text-amber-400">بلا كلمة مرور</p>
+          )}
+        </div>
       ),
+      sortValue: (u) => (u.isActive ? 1 : 0),
     },
     {
       key: "createdAt",
-      header: "تاريخ الإنشاء",
+      header: "المحافظة والتسجيل",
       secondary: true,
       render: (u) => (
-        <span className="whitespace-nowrap text-xs text-muted-foreground">{formatDate(u.createdAt)}</span>
+        <div className="text-xs">
+          <p className="text-foreground">{[u.governorate?.name, u.area].filter(Boolean).join(" - ") || "—"}</p>
+          <p className="whitespace-nowrap text-muted-foreground">{formatDate(u.createdAt)}</p>
+        </div>
       ),
       sortValue: (u) => new Date(u.createdAt).getTime(),
     },
   ];
 
   const busy = toggling || removing || adjusting;
+  const walletBalance = walletData?.balance ?? null;
 
   return (
     <div className="space-y-5">
@@ -363,6 +384,7 @@ export default function UsersPage() {
         isLoading={isLoading}
         error={error}
         onRetry={refetch}
+        isPartial={!complete}
         emptyMessage={filters.isActive ? "لا حسابات تطابق البحث" : "لا توجد حسابات بعد"}
         actions={(u) => (
           <div className="flex items-center justify-end gap-1.5">
@@ -380,26 +402,46 @@ export default function UsersPage() {
                 كلمة المرور
               </RowButton>
             ) : null}
-            <RowButton
-              onClick={() => {
-                setNextRole(u.role);
-                setDialog({ kind: "role", user: u });
-              }}
-              disabled={busy}
-            >
-              الدور
-            </RowButton>
             {hasWallet(u.role) ? (
               <RowButton onClick={() => setDialog({ kind: "wallet", user: u })} disabled={busy}>
                 المحفظة
               </RowButton>
             ) : null}
-            <RowButton onClick={() => void setActive(u.id, !u.isActive)} disabled={busy}>
-              {u.isActive ? "إيقاف" : "تفعيل"}
-            </RowButton>
-            <RowButton onClick={() => setDialog({ kind: "delete", user: u })} disabled={busy} danger>
-              حذف
-            </RowButton>
+            {livePartner(u) ? (
+              <>
+                {/* Only ever back ON from here: a live partner's account is
+                    stopped, given a role or removed with the partner. */}
+                {u.isActive ? null : (
+                  <RowButton onClick={() => setDialog({ kind: "active", user: u })} disabled={busy}>
+                    تفعيل
+                  </RowButton>
+                )}
+                <Link
+                  href={`/admin/partners/${livePartner(u)!.id}`}
+                  className="whitespace-nowrap rounded-lg border border-border px-2.5 py-1.5 text-xs font-medium text-primary transition-colors hover:bg-accent"
+                >
+                  صفحة الشريك
+                </Link>
+              </>
+            ) : (
+              <>
+                <RowButton
+                  onClick={() => {
+                    setNextRole(u.role);
+                    setDialog({ kind: "role", user: u });
+                  }}
+                  disabled={busy}
+                >
+                  الدور
+                </RowButton>
+                <RowButton onClick={() => setDialog({ kind: "active", user: u })} disabled={busy}>
+                  {u.isActive ? "إيقاف" : "تفعيل"}
+                </RowButton>
+                <RowButton onClick={() => setDialog({ kind: "delete", user: u })} disabled={busy} danger>
+                  حذف
+                </RowButton>
+              </>
+            )}
           </div>
         )}
       />
@@ -415,11 +457,12 @@ export default function UsersPage() {
         }
         onClose={close}
         onSubmit={() =>
-          void (dialog?.kind === "edit" ? update(dialog.user.id) : create())
+          void (dialog?.kind === "edit" ? update(dialog.user) : create())
         }
         isPending={creating || updating}
         submitDisabled={
           (draft.email.trim() === "" && draft.phone.trim() === "") ||
+          (dialog?.kind === "create" && hasPasswordLogin(draft.role) && draft.email.trim() === "") ||
           // A new staff account without a password is one that cannot sign in.
           (dialog?.kind === "create" && hasPasswordLogin(draft.role) && draft.password.length < 10)
         }
@@ -444,7 +487,12 @@ export default function UsersPage() {
               onChange={(e) => setDraft((d) => ({ ...d, email: e.target.value }))}
             />
           </Field>
-          <Field label="رقم الهاتف" htmlFor="u-phone" hint="البريد أو الهاتف مطلوب">
+          <Field label="رقم الهاتف" htmlFor="u-phone" hint={
+              hasPasswordLogin(draft.role)
+                ? "الدخول إلى اللوحة بالبريد وكلمة المرور"
+                : "المريض يدخل برمز يصل إلى هذا الرقم"
+            }
+          >
             <input
               id="u-phone"
               type="tel"
@@ -488,18 +536,27 @@ export default function UsersPage() {
           </>
         ) : null}
 
-        <label className="flex cursor-pointer items-center gap-2.5 text-sm text-foreground">
-          <input
-            type="checkbox"
-            className="h-4 w-4 rounded border-input accent-[hsl(var(--primary))]"
-            checked={draft.isActive}
-            onChange={(e) => setDraft((d) => ({ ...d, isActive: e.target.checked }))}
-          />
-          الحساب فعّال
-        </label>
+        {dialog?.kind === "edit" && livePartner(dialog.user) ? (
+          <p className="rounded-lg bg-muted/50 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
+            الاسم يتغيّر عند الشريك أيضاً ويظهر للمرضى. رقم التواصل المنشور يُعدَّل من{" "}
+            <Link href={`/admin/partners/${livePartner(dialog.user)!.id}`} className="text-primary hover:underline">
+              صفحة الشريك
+            </Link>
+            .
+          </p>
+        ) : (
+          <label className="flex cursor-pointer items-center gap-2.5 text-sm text-foreground">
+            <input
+              type="checkbox"
+              className="h-4 w-4 rounded border-input accent-[hsl(var(--primary))]"
+              checked={draft.isActive}
+              onChange={(e) => setDraft((d) => ({ ...d, isActive: e.target.checked }))}
+            />
+            الحساب فعّال
+          </label>
+        )}
       </FormDialog>
 
-      {/* ── password ───────────────────────────────────────────── */}
       {/* محفظة المريض — «admin can add money to wallet».
           POST /api/patients/[id]/wallet has supported this since it was
           written (it even logs every adjustment to ActivityLog, because money
@@ -617,14 +674,14 @@ export default function UsersPage() {
         title="تغيير الدور"
         description={dialog?.kind === "role" ? (dialog.user.name ?? dialog.user.email ?? undefined) : undefined}
         onClose={close}
-        onSubmit={() => void (dialog?.kind === "role" && changeRole(dialog.user.id))}
+        onSubmit={() => void (dialog?.kind === "role" && changeRole(dialog.user))}
         isPending={changingRole}
         submitDisabled={dialog?.kind !== "role" || nextRole === dialog.user.role}
       >
         <Field
           label="الدور الجديد"
           htmlFor="u-next-role"
-          hint="حسابات الشركاء تُغيَّر من صفحة الشركاء، لأن نوع الشريك يحدّد توجيه الطلبات والتسويات"
+          hint="تنتهي جلسات الحساب المفتوحة عند التغيير. الأطباء والمختبرات وبقية الشركاء يُضافون من صفحة الشركاء"
         >
           <select
             id="u-next-role"
@@ -632,14 +689,48 @@ export default function UsersPage() {
             value={nextRole}
             onChange={(e) => setNextRole(e.target.value)}
           >
-            {Object.entries(ROLE_LABELS).map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
+            {/* A provider account whose partner is gone shows its old role, which
+                cannot be chosen again. */}
+            {dialog?.kind === "role" && !CREATABLE_ROLES.some((r) => r === dialog.user.role) ? (
+              <option value={dialog.user.role} disabled>
+                {ROLE_LABELS[dialog.user.role]}
+              </option>
+            ) : null}
+            {CREATABLE_ROLES.map((role) => (
+              <option key={role} value={role}>
+                {ROLE_LABELS[role]}
               </option>
             ))}
           </select>
         </Field>
+        {nextRole === "SUPER_ADMIN" && dialog?.kind === "role" && dialog.user.role !== "SUPER_ADMIN" ? (
+          <p className="rounded-lg bg-destructive/10 px-3 py-2 text-xs leading-relaxed text-destructive">
+            المدير العام يرى كل شيء ويغيّر كل شيء: الأموال والأسعار والحسابات، وحسابك أنت.
+          </p>
+        ) : null}
+        {nextRole === "PATIENT" && dialog?.kind === "role" && dialog.user.role !== "PATIENT" ? (
+          <p className="rounded-lg bg-muted/50 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
+            تُحذف كلمة مروره، ويدخل بعدها برمز يصل إلى هاتفه.
+          </p>
+        ) : null}
       </FormDialog>
+
+      <FormDialog
+        open={dialog?.kind === "active"}
+        title={dialog?.kind === "active" && dialog.user.isActive ? "إيقاف الحساب" : "تفعيل الحساب"}
+        description={
+          dialog?.kind === "active"
+            ? dialog.user.isActive
+              ? `«${accountName(dialog.user)}» — تنتهي جلساته ولا يستطيع الدخول حتى تعيد تفعيله.`
+              : `«${accountName(dialog.user)}» — يستطيع الدخول من جديد.`
+            : undefined
+        }
+        submitLabel={dialog?.kind === "active" && dialog.user.isActive ? "إيقاف" : "تفعيل"}
+        submitTone={dialog?.kind === "active" && dialog.user.isActive ? "danger" : "primary"}
+        onClose={close}
+        onSubmit={() => void (dialog?.kind === "active" && setActive(dialog.user))}
+        isPending={toggling}
+      />
 
       {/* ── delete ─────────────────────────────────────────────── */}
       <FormDialog
@@ -647,7 +738,7 @@ export default function UsersPage() {
         title="حذف الحساب"
         description={
           dialog?.kind === "delete"
-            ? `«${dialog.user.name ?? dialog.user.email ?? dialog.user.phone ?? ""}» — يُغلق الحساب وتنتهي جلساته. سجلّاته الطبية وطلباته تبقى محفوظة، ويُحرَّر رقمه وبريده لتسجيل جديد.`
+            ? `«${accountName(dialog.user)}» — يُغلق الحساب وتنتهي جلساته. سجلّاته الطبية وطلباته تبقى محفوظة، ويُحرَّر رقمه وبريده لتسجيل جديد.`
             : undefined
         }
         submitLabel="حذف"
@@ -655,10 +746,16 @@ export default function UsersPage() {
         onClose={close}
         onSubmit={() => void (dialog?.kind === "delete" && remove(dialog.user.id))}
         isPending={removing}
-      />
+      >
+        {dialog?.kind === "delete" && walletBalance !== null && walletBalance > 0 ? (
+          <p className="rounded-lg bg-destructive/10 px-3 py-2 text-sm leading-relaxed text-destructive">
+            في محفظته {formatNumber(walletBalance)} د.ع. لن يصل إليها بعد الحذف — أعدها إليه أولاً من زر «المحفظة».
+          </p>
+        ) : null}
+      </FormDialog>
 
       <p className="text-xs text-muted-foreground">
-        تغيير أدوار عدة حسابات دفعة واحدة من{" "}
+        من يستطيع ماذا، وعدد الحسابات في كل دور، في{" "}
         <Link href="/admin/roles" className="text-primary hover:underline">
           الصلاحيات والأدوار
         </Link>
@@ -670,21 +767,35 @@ export default function UsersPage() {
 
 /* --------------------------------- pieces --------------------------------- */
 
+const accountName = (u: User) => u.name ?? u.email ?? u.phone ?? "حساب بلا اسم";
+
 function PasswordField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const [shown, setShown] = useState(false);
   return (
     <Field label="كلمة المرور" htmlFor="u-password" hint="10 أحرف على الأقل — عبارة طويلة أقوى من رموز معقّدة">
-      <input
-        id="u-password"
-        type="password"
-        dir="ltr"
-        // "new-password" so the browser offers to generate one and never
-        // autofills the ADMIN's own saved password into someone else's account.
-        autoComplete="new-password"
-        className={fieldClass}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        maxLength={72}
-      />
+      <div className="relative">
+        <input
+          id="u-password"
+          type={shown ? "text" : "password"}
+          dir="ltr"
+          // "new-password" so the browser offers to generate one and never
+          // autofills the ADMIN's own saved password into someone else's account.
+          autoComplete="new-password"
+          className={`${fieldClass} pr-16`}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          maxLength={72}
+        />
+        {/* It is read aloud to its owner, so whoever types it has to see it. */}
+        <button
+          type="button"
+          onClick={() => setShown((v) => !v)}
+          aria-pressed={shown}
+          className="absolute inset-y-0 right-2 my-auto h-7 rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
+        >
+          {shown ? "إخفاء" : "إظهار"}
+        </button>
+      </div>
     </Field>
   );
 }

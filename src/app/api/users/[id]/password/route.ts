@@ -1,9 +1,10 @@
 import bcrypt from "bcryptjs";
 import { z } from "zod";
-import { prisma } from "@/lib/prisma";
+import { TX_OPTIONS, prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { parseBody } from "@/lib/validation";
+import { logAction } from "@/server/services/audit";
 import {
   canHavePassword,
   endSessions,
@@ -66,7 +67,7 @@ export const POST = withAuth<Ctx>({ roles: ROLES.STAFF }, async (req, { params }
 
   const target = await prisma.user.findFirst({
     where: { id, deletedAt: null },
-    select: { id: true, role: true, passwordHash: true },
+    select: { id: true, role: true, passwordHash: true, name: true, email: true, phone: true },
   });
   if (!target) return fail(ErrorCode.NOT_FOUND, 404, "المستخدم غير موجود", { requestId });
 
@@ -102,18 +103,20 @@ export const POST = withAuth<Ctx>({ roles: ROLES.STAFF }, async (req, { params }
 
   const passwordHash = await hashPassword(password);
 
-  await prisma.$transaction([
-    prisma.user.update({ where: { id }, data: { passwordHash } }),
-    prisma.activityLog.create({
-      data: {
+  await prisma.$transaction(async (tx) => {
+    await tx.user.update({ where: { id }, data: { passwordHash } });
+    await logAction(
+      {
         userId: identity.userId,
-        // Never the password, never the hash — only that it changed.
-        action: target.id === identity.userId ? "تغيير كلمة المرور" : "إعادة تعيين كلمة مرور",
+        // Never the password, never the hash — only that it changed, and whose.
+        action: isSelf ? "تغيير كلمة المرور" : "إعادة تعيين كلمة مرور",
         entityType: "user",
         entityId: id,
+        subject: target.name ?? target.email ?? target.phone,
       },
-    }),
-  ]);
+      tx
+    );
+  }, TX_OPTIONS);
 
   // A reset is usually a response to "someone else knows this password", so
   // every session the old one opened ends now — including the caller's own

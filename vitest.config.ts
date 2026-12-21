@@ -2,9 +2,23 @@ import path from "node:path";
 import { config as loadEnv } from "dotenv";
 import { defineConfig } from "vitest/config";
 
-// Tests talk to the dev database, so they need the same env the app gets.
+// The app's own env, for everything but the database.
 loadEnv({ path: path.join(process.cwd(), ".env.local") });
 loadEnv({ path: path.join(process.cwd(), ".env") });
+
+// The LOCAL throwaway copy (`npm run test:db`), never the database the app uses:
+// these tests settle orders and move wallets, and one that forgot to undo it
+// paid a real provider 15,000 on every run. Set WARID_TEST_SHARED_DB=1 to run
+// against .env.local on purpose.
+if (process.env.WARID_TEST_SHARED_DB !== "1") {
+  const local = process.env.TEST_DATABASE_URL ?? "postgresql://warid@127.0.0.1:5466/warid";
+  process.env.DATABASE_URL = local;
+  process.env.DIRECT_URL = local;
+  // Nothing a test does may upload a file or send a message.
+  process.env.SUPABASE_SERVICE_ROLE_KEY = "";
+  process.env.ULTRAMSG_TOKEN = "";
+  process.env.RESEND_API_KEY = "";
+}
 
 export default defineConfig({
   resolve: {

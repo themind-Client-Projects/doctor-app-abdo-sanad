@@ -1,8 +1,17 @@
 import { z } from "zod";
-import { prisma } from "@/lib/prisma";
+import { TX_OPTIONS, prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
+import { USER_ROLE_LABELS } from "@/lib/labels";
 import { parseBody } from "@/lib/validation";
+import { logAction } from "@/server/services/audit";
+import {
+  ASSIGNABLE_ROLES,
+  AccountRuleError,
+  assertMayChangeRole,
+  canHavePassword,
+  endSessions,
+} from "@/server/services/user-admin";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -13,25 +22,16 @@ type Ctx = { params: Promise<{ id: string }> };
  * outright, because a privilege change must not ride along in the same request
  * that edits a phone number: it needs its own authorisation, its own guards,
  * and its own audit entry.
+ *
+ * A provider's role is not on offer: such an account is created with its
+ * Partner row from صفحة الشركاء, and a DOCTOR made here had no partner, no
+ * wallet and no contract behind it.
  */
-
-// `.strict()` like every other write schema here. Nothing but `role` is read,
-// so an extra key was never writable — but on the one endpoint that changes
-// privileges, a request carrying keys the server ignores should be refused
-// rather than half-honoured.
 const roleSchema = z
   .object({
-    role: z.enum([
-      "SUPER_ADMIN",
-      "OPERATIONS",
-      "DOCTOR",
-      "LAB",
-      "PHARMACY",
-      "NURSE",
-      "DRIVER",
-      "RADIOLOGY",
-      "PATIENT",
-    ]),
+    role: z.enum(ASSIGNABLE_ROLES, {
+      message: "أدوار الشركاء (طبيب، مختبر، صيدلية…) تُنشأ من صفحة الشركاء",
+    }),
   })
   .strict();
 
@@ -40,69 +40,61 @@ export const PUT = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params },
   const { id } = await params;
   const { role } = await parseBody(req, roleSchema);
 
-  const target = await prisma.user.findUnique({
-    where: { id },
-    select: { id: true, role: true, name: true, email: true, partner: { select: { id: true } } },
+  const target = await prisma.user.findFirst({
+    where: { id, deletedAt: null },
+    select: {
+      id: true,
+      role: true,
+      name: true,
+      email: true,
+      phone: true,
+      isActive: true,
+      passwordHash: true,
+      partner: { select: { name: true, deletedAt: true } },
+    },
   });
   if (!target) return fail(ErrorCode.NOT_FOUND, 404, "المستخدم غير موجود", { requestId });
-  if (target.role === role) return ok(target, { requestId });
 
-  // An admin demoting themselves is how an organisation locks itself out of its
-  // own platform — and it is irreversible from inside the app.
-  if (target.id === identity.userId) {
-    return fail(
-      ErrorCode.BUSINESS_RULE_VIOLATION,
-      422,
-      "لا يمكنك تغيير دور حسابك الخاص",
-      { requestId }
-    );
-  }
+  const answer = (needsPassword: boolean) =>
+    ok({ id: target.id, name: target.name, email: target.email, role, isActive: target.isActive, needsPassword }, { requestId });
+  if (target.role === role) return answer(false);
 
-  // Same failure by a different route: demoting the last remaining admin.
-  if (target.role === "SUPER_ADMIN") {
-    const admins = await prisma.user.count({
-      where: { role: "SUPER_ADMIN", isActive: true, deletedAt: null },
-    });
-    if (admins <= 1) {
-      return fail(
-        ErrorCode.BUSINESS_RULE_VIOLATION,
-        422,
-        "لا يمكن تغيير دور آخر مدير عام في النظام",
-        { requestId }
-      );
+  try {
+    await assertMayChangeRole(identity.userId, target);
+  } catch (error) {
+    if (error instanceof AccountRuleError) {
+      return fail(ErrorCode.BUSINESS_RULE_VIOLATION, 422, error.message, { requestId });
     }
+    throw error;
   }
 
-  // A Partner row carries its own `type` used for dispatch and settlement.
-  // Changing the user's role without it would leave a "NURSE" account whose
-  // partner record still receives lab orders.
-  if (target.partner && role !== "PATIENT" && role !== "SUPER_ADMIN" && role !== "OPERATIONS") {
-    return fail(
-      ErrorCode.BUSINESS_RULE_VIOLATION,
-      422,
-      "هذا المستخدم مرتبط بسجل شريك — غيّر نوع الشريك من صفحة الشركاء بدلاً من ذلك",
-      { requestId }
-    );
+  // Each side signs in one way only: staff by email and password, a patient by
+  // the code sent to their phone. Without the contact the role needs, the
+  // change would lock the person out.
+  if (canHavePassword(role) && !target.email) {
+    return fail(ErrorCode.BUSINESS_RULE_VIOLATION, 422, "أضف بريداً إلكترونياً للحساب أولاً — الموظفون يدخلون به", { requestId });
   }
 
-  const [data] = await prisma.$transaction([
-    prisma.user.update({
+  await prisma.$transaction(async (tx) => {
+    await tx.user.update({
       where: { id },
-      data: { role },
-      select: { id: true, name: true, email: true, role: true, isActive: true },
-    }),
-    // A privilege change with no audit trail is the one change you most need
-    // an audit trail for.
-    prisma.activityLog.create({
-      data: {
+      // A patient holds no password: the password sign-in does not check role.
+      data: { role, ...(canHavePassword(role) ? {} : { passwordHash: null }) },
+    });
+    await logAction(
+      {
         userId: identity.userId,
-        action: `تغيير دور المستخدم من ${target.role} إلى ${role}`,
+        action: `تغيير دور مستخدم من ${USER_ROLE_LABELS[target.role]} إلى ${USER_ROLE_LABELS[role]}`,
         entityType: "user",
         entityId: id,
-        details: { from: target.role, to: role },
+        subject: target.name ?? target.email ?? target.phone,
+        changes: { role: { from: target.role, to: role } },
       },
-    }),
-  ]);
+      tx
+    );
+  }, TX_OPTIONS);
+  // The old role is written into every token already issued.
+  await endSessions(id);
 
-  return ok(data, { requestId });
+  return answer(canHavePassword(role) && !target.passwordHash);
 });

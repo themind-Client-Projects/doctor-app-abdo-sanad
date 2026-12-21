@@ -1,13 +1,16 @@
 "use client";
 
 import { useCallback, useState } from "react";
-import { Users, Wallet } from "lucide-react";
+import { FolderOpen, Users, Wallet } from "lucide-react";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
+import { useServerFilters } from "@/hooks/use-server-filters";
 import { apiFetch, useMutation } from "@/hooks/use-mutation";
 import { DataTable, type Column } from "@/components/data/data-table";
 import { Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
 import { PageHeader, Pill } from "@/components/data/crud-kit";
-import { formatCurrency, formatDate } from "@/lib/format";
+import { ServerFilterBar } from "@/components/data/server-filter-bar";
+import { PatientFileDrawer } from "@/components/features/clinical/patient-file-drawer";
+import { formatCurrency, formatDate, formatDateTime } from "@/lib/format";
 
 // ─────────────────────────────────────────────────────────────
 // المرضى ومحافظهم — "admin can add money to wallet".
@@ -53,20 +56,28 @@ const REASON_LABELS: Record<string, string> = {
   REWARD: "مكافأة",
 };
 
+const EMPTY_FILTERS = { q: "", status: "" };
+
 export default function PatientsPage() {
-  const { data, isLoading, error, refetch } = useDashboardData<Patient[]>({
+  // Searched by the server: the browser held the newest hundred and compared
+  // the number as typed, so 0770… never found an account stored as 964770….
+  const filters = useServerFilters(EMPTY_FILTERS);
+  const { data, meta, isLoading, error, refetch } = useDashboardData<Patient[]>({
     url: "/api/users",
-    params: { role: "PATIENT", limit: "100" },
+    params: { role: "PATIENT", limit: "100", ...filters.params },
   });
+  const [fileOf, setFileOf] = useState<Patient | null>(null);
 
   const [target, setTarget] = useState<Patient | null>(null);
   const [direction, setDirection] = useState<"CREDIT" | "DEBIT">("CREDIT");
   const [amount, setAmount] = useState("");
   const [description, setDescription] = useState("");
+  // One per movement: pressed again after a lost answer, it is recognised.
+  const [key, setKey] = useState<string | undefined>();
 
   // Only fetched once a patient is selected — loading every wallet to render a
   // list nobody has opened is work for nothing.
-  const { data: wallet, refetch: refetchWallet } = useDashboardData<WalletView>({
+  const { data: wallet, error: walletError, refetch: refetchWallet } = useDashboardData<WalletView>({
     url: `/api/patients/${target?.id}/wallet`,
     enabled: Boolean(target),
   });
@@ -87,6 +98,7 @@ export default function PatientsPage() {
           amount: Number(amount),
           reason: direction === "CREDIT" ? "TOPUP" : "PAYMENT",
           description: description.trim() || undefined,
+          key,
         }),
       }),
     {
@@ -94,10 +106,14 @@ export default function PatientsPage() {
       onSuccess: () => {
         setAmount("");
         setDescription("");
+        setKey(crypto.randomUUID?.());
         void refetchWallet();
       },
     }
   );
+
+  const value = Number(amount);
+  const overdraw = direction === "DEBIT" && wallet !== null && value > Number(wallet.balance);
 
   const columns: Column<Patient>[] = [
     {
@@ -151,35 +167,56 @@ export default function PatientsPage() {
         icon={Users}
       />
 
+      <ServerFilterBar
+        idPrefix="pt"
+        search={{ placeholder: "بحث بالاسم أو الهاتف أو البريد..." }}
+        selects={[
+          {
+            key: "status",
+            label: "الحساب",
+            placeholder: "كل الحسابات",
+            options: [
+              { value: "active", label: "نشط" },
+              { value: "inactive", label: "معطّل" },
+            ],
+          },
+        ]}
+        values={filters.values}
+        onChange={(k, value) => filters.set(k as keyof typeof EMPTY_FILTERS, value)}
+        isActive={filters.isActive}
+        onReset={filters.reset}
+      />
+
       <DataTable
         rows={data}
         columns={columns}
         isLoading={isLoading}
         error={error}
         onRetry={refetch}
-        searchable={(r) => `${r.name ?? ""} ${r.phone ?? ""} ${r.email ?? ""}`}
-        searchPlaceholder="بحث بالاسم أو الهاتف..."
-        filters={[
-          {
-            key: "isActive",
-            label: "كل الحسابات",
-            options: [
-              { value: "yes", label: "نشط" },
-              { value: "no", label: "معطّل" },
-            ],
-            match: (r, v) => (v === "yes" ? r.isActive : !r.isActive),
-          },
-        ]}
-        emptyMessage="لا يوجد مرضى"
+        isPartial={Boolean(meta?.page?.hasMore)}
+        emptyMessage={filters.isActive ? "لا مرضى يطابقون البحث" : "لا يوجد مرضى"}
         actions={(r) => (
-          <button
-            type="button"
-            onClick={() => setTarget(r)}
-            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-          >
-            <Wallet size={14} aria-hidden="true" />
-            المحفظة
-          </button>
+          <div className="flex items-center justify-end gap-1">
+            <button
+              type="button"
+              onClick={() => setFileOf(r)}
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            >
+              <FolderOpen size={14} aria-hidden="true" />
+              الملف
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setKey(crypto.randomUUID?.());
+                setTarget(r);
+              }}
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            >
+              <Wallet size={14} aria-hidden="true" />
+              المحفظة
+            </button>
+          </div>
         )}
       />
 
@@ -192,12 +229,15 @@ export default function PatientsPage() {
         onClose={close}
         onSubmit={() => void adjust()}
         isPending={isPending}
+        submitDisabled={!(value > 0) || overdraw}
       >
         <div className="rounded-xl bg-muted/40 p-3">
           <p className="text-xs text-muted-foreground">الرصيد الحالي</p>
           <p className="mt-0.5 text-2xl font-bold tabular-nums text-foreground">
-            {formatCurrency(wallet?.balance ?? 0)}
+            {/* «—» until it is known: 0 is a real balance. */}
+            {wallet ? formatCurrency(wallet.balance) : "—"}
           </p>
+          {walletError ? <p className="mt-1 text-xs text-destructive">تعذّر تحميل الرصيد والحركات</p> : null}
         </div>
 
         {/* A direction plus a positive amount, never a signed number — a stray
@@ -214,7 +254,13 @@ export default function PatientsPage() {
           </select>
         </Field>
 
-        <Field label="المبلغ (د.ع)" htmlFor="amt" hint="الخصم يفشل إذا تجاوز الرصيد المتاح">
+        <Field label="المبلغ (د.ع)" htmlFor="amt" hint={
+            overdraw
+              ? "المبلغ أكبر من رصيد المريض"
+              : direction === "DEBIT" && wallet
+                ? `حتى ${formatCurrency(wallet.balance)} — يُبلَّغ المريض`
+                : undefined
+          }>
           <input
             id="amt"
             type="number"
@@ -233,23 +279,31 @@ export default function PatientsPage() {
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             placeholder="تعويض عن طلب ملغي"
+            maxLength={160}
           />
         </Field>
 
         {wallet?.transactions.length ? (
           <div>
-            <p className="mb-2 text-[13px] font-semibold text-foreground">آخر الحركات</p>
+            <p className="mb-2 text-[13px] font-semibold text-foreground">{wallet.transactions.length >= 50 ? "آخر 50 حركة" : "الحركات"}</p>
             <ul className="max-h-48 divide-y divide-border overflow-y-auto rounded-xl border border-border">
-              {wallet.transactions.slice(0, 8).map((t) => (
+              {wallet.transactions.map((t) => (
                 <li key={t.id} className="flex items-center justify-between gap-2 px-3 py-2">
                   <span className="min-w-0">
                     <span className="block truncate text-sm text-foreground">
                       {REASON_LABELS[t.reason] ?? t.reason}
                     </span>
                     <span className="block truncate text-xs text-muted-foreground">
-                      {t.description ?? t.order?.orderNumber.slice(0, 8) ?? "—"}
+                      {t.description ?? "—"}
+                      {t.order ? (
+                        <>
+                          {" · "}
+                          <bdi>{t.order.orderNumber}</bdi>
+                        </>
+                      ) : null}
                       {t.order?.source === "SANAD" ? " · سند" : ""}
                     </span>
+                    <span className="block text-xs text-muted-foreground">{formatDateTime(t.createdAt)}</span>
                   </span>
                   <span
                     className={`shrink-0 text-sm font-semibold tabular-nums ${
@@ -267,6 +321,12 @@ export default function PatientsPage() {
           </div>
         ) : null}
       </FormDialog>
+
+      <PatientFileDrawer
+        patientId={fileOf?.id ?? null}
+        patientName={fileOf?.name ?? fileOf?.phone ?? "المريض"}
+        onClose={() => setFileOf(null)}
+      />
     </div>
   );
 }

@@ -1,34 +1,31 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { STALE_TIME } from "@/lib/request-cache";
+import Link from "next/link";
 import { FileText } from "lucide-react";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
+import { useAllRows } from "@/hooks/use-all-rows";
 import { apiFetch, useMutation } from "@/hooks/use-mutation";
 import { DataTable, type Column } from "@/components/data/data-table";
 import { Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
+import { SearchableSelect, type SelectOption } from "@/components/data/searchable-select";
 import { PageHeader, Pill, RowActions, toneForStatus } from "@/components/data/crud-kit";
 import {
+  PARTNER_TYPE_LABELS,
   SERVICE_STATUS_LABELS,
   SERVICE_TYPE_KEYS,
   SERVICE_TYPE_LABELS,
+  isServiceLive,
   labelOf,
   optionsOf,
 } from "@/lib/labels";
 import { formatNumber } from "@/lib/format";
+import { roundShare } from "@/lib/shares";
 
 // ─────────────────────────────────────────────────────────────
-// إدارة الخدمات (req L183-198) — "هذه من أهم الصفحات"
-//
-// The previous version fetched /api/pricing and typed the result as
-// ServiceConfig (a different model), labelled rows with a serviceType map
-// whose ten keys matched no enum member, and its status update was
-// `console.log("Update service", id, "to", status)` under a hardcoded
-// four-card "example". Nothing on the page was connected to anything.
-//
-// req L183-198 asks for seven controls: activate, suspend, pause, reactivate,
-// working hours, governorates, daily capacity. All seven are here, against
-// /api/services.
+// إدارة الخدمات (req L183-198) — activate, suspend, pause, reactivate, working
+// hours, governorates, daily capacity, per service per partner.
 // ─────────────────────────────────────────────────────────────
 
 type ServiceConfig = {
@@ -41,10 +38,13 @@ type ServiceConfig = {
   isBloodDraw: boolean;
   governorates: string[];
   workHours: Record<string, unknown> | null;
+  /** False: bookings of it are never settled. */
+  hasRule: boolean;
   partner: { id: string; name: string; type: string; status: string } | null;
 };
 
-type Partner = { id: string; name: string; type: string };
+type Partner = { id: string; name: string; type: string; contract: { id: string } | null };
+type Rule = { serviceType: string; contractId: string };
 type Governorate = { id: string; name: string };
 
 type FormState = {
@@ -57,6 +57,7 @@ type FormState = {
   governorates: string[];
   workFrom: string;
   workTo: string;
+  partnerShare: string;
 };
 
 const EMPTY: FormState = {
@@ -69,6 +70,7 @@ const EMPTY: FormState = {
   governorates: [],
   workFrom: "",
   workTo: "",
+  partnerShare: "",
 };
 
 /** `workHours` is a free-form Json column; the screen writes/reads {from,to}. */
@@ -84,14 +86,13 @@ export default function ServicesPage() {
     isLoading,
     error,
     refetch,
-  } = useDashboardData<ServiceConfig[]>({ url: "/api/services" });
+    complete,
+  } = useAllRows<ServiceConfig>({ url: "/api/services" });
 
   // Both are needed to *create* a config; a partner picker with no partners
   // would make the create button a dead end.
-  const { data: partners } = useDashboardData<Partner[]>({
-    url: "/api/partners",
-    params: { limit: "100" },
-  });
+  const { data: partners } = useAllRows<Partner>({ url: "/api/partners" });
+  const { data: rules } = useDashboardData<Rule[]>({ url: "/api/commissions" });
   const { data: governorates } = useDashboardData<Governorate[]>({
     url: "/api/governorates",
     staleTime: STALE_TIME.reference,
@@ -101,12 +102,14 @@ export default function ServicesPage() {
   const [editing, setEditing] = useState<ServiceConfig | null>(null);
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState<ServiceConfig | null>(null);
+  const [suspending, setSuspending] = useState<ServiceConfig | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY);
 
   const close = useCallback(() => {
     setEditing(null);
     setCreating(false);
     setDeleting(null);
+    setSuspending(null);
     setForm(EMPTY);
   }, []);
 
@@ -115,10 +118,37 @@ export default function ServicesPage() {
     void refetch();
   }, [close, refetch]);
 
+  const partnerOptions = useMemo<SelectOption[]>(
+    () => (partners ?? []).map((p) => ({ value: p.id, label: p.name, hint: labelOf(PARTNER_TYPE_LABELS, p.type) })),
+    [partners]
+  );
+  // A partner's services already defined would only answer «معرّفة بالفعل».
+  const freeServices = useMemo(() => {
+    const taken = new Set((services ?? []).filter((s) => s.partnerId === form.partnerId).map((s) => s.serviceType));
+    return SERVICE_TYPE_KEYS.filter((t) => !taken.has(t));
+  }, [services, form.partnerId]);
+
+  const chosenContract = (partners ?? []).find((p) => p.id === form.partnerId)?.contract ?? null;
+  const noContract = creating && form.partnerId !== "" && partners !== null && chosenContract === null;
+  /** The percentage is asked for only where the contract has none. */
+  const needsShare =
+    creating &&
+    chosenContract !== null &&
+    form.serviceType !== "" &&
+    rules !== null &&
+    !rules.some((r) => r.contractId === chosenContract.id && r.serviceType === form.serviceType);
+  const share = Number(form.partnerShare);
+
+  const halfHours = Boolean(form.workFrom) !== Boolean(form.workTo);
+  const invalid =
+    halfHours ||
+    (creating &&
+      (!form.partnerId || !form.serviceType || noContract || (needsShare && !(share >= 1 && share <= 100))));
+
   const { mutate: save, isPending: saving } = useMutation(
     async () => {
       const workHours =
-        form.workFrom && form.workTo ? { from: form.workFrom, to: form.workTo } : undefined;
+        form.workFrom && form.workTo ? { from: form.workFrom, to: form.workTo } : null;
       const capacity = form.dailyCapacity.trim() === "" ? null : Number(form.dailyCapacity);
 
       if (editing) {
@@ -132,7 +162,7 @@ export default function ServicesPage() {
             isHomeService: form.isHomeService,
             isBloodDraw: form.isBloodDraw,
             governorates: form.governorates,
-            ...(workHours ? { workHours } : {}),
+            workHours,
           }),
         });
       }
@@ -147,7 +177,8 @@ export default function ServicesPage() {
           isHomeService: form.isHomeService,
           isBloodDraw: form.isBloodDraw,
           governorates: form.governorates,
-          ...(workHours ? { workHours } : {}),
+          workHours,
+          ...(needsShare ? { partnerShare: share } : {}),
         }),
       });
     },
@@ -161,10 +192,10 @@ export default function ServicesPage() {
 
   // The one-click status controls the requirement asks for (تفعيل / تعليق /
   // إيقاف مؤقت / إعادة تفعيل) without opening the edit dialog.
-  const { mutate: setStatus } = useMutation(
+  const { mutate: setStatus, isPending: statusPending } = useMutation(
     async (id: string, status: string) =>
       apiFetch(`/api/services/${id}`, { method: "PATCH", body: JSON.stringify({ status }) }),
-    { successMessage: "تم تحديث حالة الخدمة", onSuccess: () => void refetch() }
+    { successMessage: "تم تحديث حالة الخدمة", onSuccess: done }
   );
 
   const openEdit = useCallback((row: ServiceConfig) => {
@@ -180,6 +211,7 @@ export default function ServicesPage() {
       governorates: row.governorates ?? [],
       workFrom: hours.from,
       workTo: hours.to,
+      partnerShare: "",
     });
   }, []);
 
@@ -201,14 +233,17 @@ export default function ServicesPage() {
       key: "status",
       header: "الحالة",
       render: (r) => (
-        <Pill tone={toneForStatus(r.status)}>{labelOf(SERVICE_STATUS_LABELS, r.status)}</Pill>
+        <div className="flex flex-wrap gap-1">
+          <Pill tone={toneForStatus(r.status)}>{labelOf(SERVICE_STATUS_LABELS, r.status)}</Pill>
+          {r.hasRule ? null : <Pill tone="danger">بلا نسبة</Pill>}
+        </div>
       ),
     },
     {
       key: "dailyCapacity",
       header: "الطاقة اليومية",
       secondary: true,
-      render: (r) => (r.dailyCapacity == null ? "غير محدودة" : formatNumber(r.dailyCapacity)),
+      render: (r) => (r.dailyCapacity == null ? "غير محددة" : formatNumber(r.dailyCapacity)),
       sortValue: (r) => r.dailyCapacity ?? Number.MAX_SAFE_INTEGER,
     },
     {
@@ -222,7 +257,7 @@ export default function ServicesPage() {
             {r.governorates.length > 2 ? ` +${r.governorates.length - 2}` : ""}
           </span>
         ) : (
-          <span className="text-xs text-muted-foreground">كل المحافظات</span>
+          <span className="text-xs text-muted-foreground">محافظته</span>
         ),
     },
     {
@@ -295,22 +330,33 @@ export default function ServicesPage() {
             options: optionsOf(SERVICE_TYPE_LABELS),
             match: (r, v) => r.serviceType === v,
           },
+          {
+            key: "rule",
+            label: "كل النسب",
+            options: [
+              { value: "yes", label: "لها نسبة" },
+              { value: "no", label: "بلا نسبة" },
+            ],
+            match: (r, v) => r.hasRule === (v === "yes"),
+          },
         ]}
+        isPartial={!complete}
         emptyMessage="لا توجد خدمات معرّفة بعد"
         actions={(r) => (
           <div className="flex items-center justify-end gap-1">
-            {r.status === "ACTIVE" ? (
+            {isServiceLive(r.status) ? (
               <>
-                <QuickAction onClick={() => void setStatus(r.id, "PAUSED")}>
+                <QuickAction disabled={statusPending} onClick={() => void setStatus(r.id, "PAUSED")}>
                   إيقاف مؤقت
                 </QuickAction>
-                <QuickAction tone="danger" onClick={() => void setStatus(r.id, "SUSPENDED")}>
+                <QuickAction tone="danger" disabled={statusPending} onClick={() => setSuspending(r)}>
                   تعليق
                 </QuickAction>
               </>
             ) : (
               <QuickAction
                 tone="positive"
+                disabled={statusPending}
                 onClick={() => void setStatus(r.id, "REACTIVATED")}
               >
                 إعادة التفعيل
@@ -332,23 +378,29 @@ export default function ServicesPage() {
         onClose={close}
         onSubmit={() => void save()}
         isPending={saving}
+        submitDisabled={invalid}
       >
-        <Field label="الشريك" htmlFor="partnerId">
-          <select
-            id="partnerId"
-            className={fieldClass}
-            value={form.partnerId}
-            disabled={editing !== null}
-            onChange={(e) => setForm((f) => ({ ...f, partnerId: e.target.value }))}
-          >
-            <option value="">— اختر —</option>
-            {(partners ?? []).map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-        </Field>
+        {editing ? null : (
+          <Field label="الشريك" htmlFor="partnerId">
+            <SearchableSelect
+              id="partnerId"
+              value={form.partnerId}
+              options={partnerOptions}
+              onChange={(v) => setForm((f) => ({ ...f, partnerId: v, serviceType: "", partnerShare: "" }))}
+              searchPlaceholder="ابحث بالاسم أو النوع..."
+              emptyMessage="لا شريك بهذا الاسم"
+            />
+          </Field>
+        )}
+        {noContract ? (
+          <p className="rounded-xl border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+            لا عقد لهذا الشريك — أنشئه من{" "}
+            <Link href={`/admin/partners/${form.partnerId}`} className="font-semibold underline">
+              صفحته
+            </Link>{" "}
+            أولاً، فلا يُسوّى طلب بلا عقد.
+          </p>
+        ) : null}
 
         <div className="grid grid-cols-2 gap-3">
           <Field label="نوع الخدمة" htmlFor="serviceType">
@@ -356,11 +408,11 @@ export default function ServicesPage() {
               id="serviceType"
               className={fieldClass}
               value={form.serviceType}
-              disabled={editing !== null}
+              disabled={editing !== null || !form.partnerId}
               onChange={(e) => setForm((f) => ({ ...f, serviceType: e.target.value }))}
             >
               <option value="">— اختر —</option>
-              {SERVICE_TYPE_KEYS.map((t) => (
+              {(editing ? SERVICE_TYPE_KEYS : freeServices).map((t) => (
                 <option key={t} value={t}>
                   {SERVICE_TYPE_LABELS[t]}
                 </option>
@@ -386,7 +438,7 @@ export default function ServicesPage() {
           <Field
             label="الطاقة اليومية"
             htmlFor="dailyCapacity"
-            hint="اتركها فارغة لطاقة غير محدودة"
+            hint="عدد الطلبات في اليوم — اتركها فارغة إن لم تُحدَّد"
           >
             <input
               id="dailyCapacity"
@@ -423,12 +475,41 @@ export default function ServicesPage() {
           </div>
         </div>
 
+        {halfHours ? (
+          <p className="text-xs text-destructive">حدّد بداية أوقات العمل ونهايتها معاً، أو اتركهما فارغين</p>
+        ) : null}
+        {/* Said plainly: nothing in the booking reads these two yet. */}
+        <p className="rounded-xl bg-muted px-3 py-2 text-xs leading-relaxed text-muted-foreground">
+          الطاقة اليومية وأوقات العمل تُسجَّل لاطّلاع مركز الاتصال فقط — لا تمنع المريض من الحجز حالياً.
+          مواعيد الطبيب تُضبط من «أوقات الدوام» في صفحته.
+        </p>
+
+        {needsShare ? (
+          <Field
+            label="نسبة الشريك %"
+            htmlFor="partnerShare"
+            hint={`لا نسبة لهذه الخدمة في عقده بعد — تسري من الآن. الباقي لوريد: ${roundShare(100 - (share || 0))}%`}
+          >
+            <input
+              id="partnerShare"
+              type="number"
+              min={1}
+              max={100}
+              step="0.1"
+              dir="ltr"
+              className={fieldClass}
+              value={form.partnerShare}
+              onChange={(e) => setForm((f) => ({ ...f, partnerShare: e.target.value }))}
+            />
+          </Field>
+        ) : null}
+
         <fieldset>
           <legend className="mb-1.5 text-[13px] font-semibold text-foreground">
             المحافظات المغطاة
           </legend>
           <p className="mb-2 text-xs text-muted-foreground">
-            لا تختر شيئاً لتغطية كل المحافظات
+            لا تختر شيئاً ليظهر في محافظته فقط. اختيارك يحدّد أين يظهر في التطبيق — عدا الأطباء، فيظهرون في محافظتهم
           </p>
           <div className="flex max-h-36 flex-wrap gap-1.5 overflow-y-auto rounded-xl border border-input p-2">
             {(governorates ?? []).map((g) => {
@@ -476,12 +557,23 @@ export default function ServicesPage() {
       <FormDialog
         open={deleting !== null}
         title="حذف الخدمة"
-        description={`سيتم حذف «${deleting ? rowLabel(deleting) : ""}». لا يمكن التراجع.`}
+        description={`سيتم حذف «${deleting ? rowLabel(deleting) : ""}» ولن يستطيع المرضى حجزها. نسبتها في العقد تبقى. لا يمكن التراجع.`}
         submitLabel="حذف"
         submitTone="danger"
         onClose={close}
         onSubmit={() => void remove()}
         isPending={removing}
+      />
+
+      <FormDialog
+        open={suspending !== null}
+        title="تعليق الخدمة"
+        description={`لن يستطيع المرضى حجز «${suspending ? rowLabel(suspending) : ""}» حتى تعيد تفعيلها.`}
+        submitLabel="تعليق"
+        submitTone="danger"
+        onClose={close}
+        onSubmit={() => suspending && void setStatus(suspending.id, "SUSPENDED")}
+        isPending={statusPending}
       />
     </div>
   );
@@ -490,9 +582,11 @@ export default function ServicesPage() {
 function QuickAction({
   onClick,
   tone = "neutral",
+  disabled,
   children,
 }: {
   onClick: () => void;
+  disabled?: boolean;
   tone?: "neutral" | "positive" | "danger";
   children: React.ReactNode;
 }) {
@@ -505,7 +599,8 @@ function QuickAction({
     <button
       type="button"
       onClick={onClick}
-      className={`whitespace-nowrap rounded-lg px-2 py-1.5 text-xs font-medium transition-colors ${tones[tone]}`}
+      disabled={disabled}
+      className={`whitespace-nowrap disabled:opacity-50 rounded-lg px-2 py-1.5 text-xs font-medium transition-colors ${tones[tone]}`}
     >
       {children}
     </button>

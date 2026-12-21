@@ -9,62 +9,52 @@ type Ctx = { params: Promise<{ partnerId: string }> };
 /**
  * GET /api/wallets/[partnerId] — the six figures the owner's screen promises.
  *
- * "الرصيد، المستحقات، التحويلات، الأرباح، الفواتير، الديون". The page listed
- * them in its subtitle and showed three, one of which (`pendingAmount`) is a
- * column nothing maintains and so read zero for every partner. All six now come
- * from where the money actually is:
- *
  *   الرصيد      Wallet.balance — held for the partner now
  *   المستحقات   delivered, priced, unsettled work — see `partnerDues`
  *   الأرباح     Wallet.totalEarnings — credited only by settlement
- *   التحويلات   the Transaction ledger (latest, and totals)
+ *   المحوَّل     money handed to the partner, and only that
  *   الفواتير    open invoices raised against the partner
  *   الديون      open debts the partner owes the platform
+ *
+ * The three lists are their own endpoints, each paged.
  */
 export const GET = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params }) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
   const { partnerId } = await params;
 
-  const wallet = await prisma.wallet.findUnique({
-    where: { partnerId },
-    include: {
-      partner: { select: { id: true, name: true, type: true, phone: true } },
-      transactions: { take: 20, orderBy: { createdAt: "desc" } },
-    },
+  const partner = await prisma.partner.findUnique({
+    where: { id: partnerId },
+    select: { id: true, name: true, type: true, phone: true, wallet: true },
   });
-  if (!wallet) return fail(ErrorCode.NOT_FOUND, 404, "لا توجد محفظة لهذا الشريك", { requestId });
+  if (!partner) return fail(ErrorCode.NOT_FOUND, 404, "الشريك غير موجود", { requestId });
+  // No wallet yet is a zero balance, not an error: the partner may owe money.
+  const { wallet, ...who } = partner;
 
-  const now = new Date();
   const OPEN = { notIn: ["paid", "cancelled"] };
 
   const [dues, paidOut, openInvoices, openDebts, overdueDebts] = await Promise.all([
     partnerDues(partnerId),
     prisma.transaction.aggregate({
-      where: { walletId: wallet.id, type: "DEBIT" },
+      // Every DEBIT was summed, so an order's reversed share and a debt taken
+      // from the balance both read as money handed over. A DEBIT of no kind is
+      // an old hand-made transfer: the other two were named by the backfill.
+      where: { wallet: { partnerId }, type: "DEBIT", OR: [{ kind: "PAYOUT" }, { kind: null }] },
       _sum: { amount: true },
     }),
-    prisma.invoice.aggregate({
-      where: { partnerId, status: OPEN },
-      _sum: { amount: true },
-      _count: true,
-    }),
-    prisma.debt.aggregate({
-      where: { partnerId, status: OPEN },
-      _sum: { amount: true },
-      _count: true,
-    }),
-    prisma.debt.count({ where: { partnerId, status: OPEN, dueDate: { lt: now } } }),
+    prisma.invoice.aggregate({ where: { partnerId, status: OPEN }, _sum: { amount: true }, _count: true }),
+    prisma.debt.aggregate({ where: { partnerId, status: OPEN }, _sum: { amount: true }, _count: true }),
+    prisma.debt.count({ where: { partnerId, status: OPEN, dueDate: { lt: new Date() } } }),
   ]);
 
   const zero = new Prisma.Decimal(0);
 
   return ok(
     {
-      ...wallet,
+      partner: who,
       figures: {
-        balance: wallet.balance,
+        balance: wallet?.balance ?? zero,
         dues,
-        earnings: wallet.totalEarnings,
+        earnings: wallet?.totalEarnings ?? zero,
         paidOut: paidOut._sum.amount ?? zero,
         openInvoices: { amount: openInvoices._sum.amount ?? zero, count: openInvoices._count },
         openDebts: { amount: openDebts._sum.amount ?? zero, count: openDebts._count, overdue: overdueDebts },

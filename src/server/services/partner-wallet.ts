@@ -1,7 +1,9 @@
 import { Prisma } from "@prisma/client";
 import { TX_OPTIONS, prisma } from "@/lib/prisma";
 import { PROVIDER_SLOT, isProviderRole } from "@/lib/order-slots";
+import { formatCurrency } from "@/lib/format";
 import { unsettledOrderWhere } from "@/server/services/commission";
+import { logAction } from "@/server/services/audit";
 
 /**
  * A partner's wallet as the OWNER moves it — payouts, adjustments and debts.
@@ -23,14 +25,32 @@ const D = Prisma.Decimal;
 
 export class PartnerWalletError extends Error {
   constructor(
-    readonly code: "NO_WALLET" | "INSUFFICIENT_BALANCE" | "NOT_FOUND" | "ALREADY_SETTLED" | "DEBTS_OPEN",
-    message: string,
-    readonly detail?: { balance: string; required?: string; owed?: string }
+    readonly code: "INSUFFICIENT_BALANCE" | "NOT_FOUND" | "ALREADY_SETTLED" | "DEBTS_OPEN" | "KEY_REUSED",
+    message: string
   ) {
     super(message);
     this.name = "PartnerWalletError";
   }
 }
+
+/** A row with this id exists already — here, a movement with the same key. */
+const isUniqueClash = (error: unknown) => (error as { code?: string } | null)?.code === "P2002";
+
+/** The partner, and their wallet — made on first use. Onboarding makes one, but
+ *  a complex's owner and older partners have none, and a debt recorded on them
+ *  was counted in the total and shown on no row. */
+async function partnerWithWallet(tx: Prisma.TransactionClient, partnerId: string) {
+  const partner = await tx.partner.findUnique({
+    where: { id: partnerId },
+    select: { id: true, name: true, userId: true, wallet: true },
+  });
+  if (!partner) throw new PartnerWalletError("NOT_FOUND", "الشريك غير موجود");
+  const wallet =
+    partner.wallet ?? (await tx.wallet.upsert({ where: { partnerId }, update: {}, create: { partnerId } }));
+  return { ...partner, wallet };
+}
+
+const OPEN_DEBT = { notIn: ["paid", "cancelled"] };
 
 /**
  * Pay a partner out (DEBIT) or adjust them up (CREDIT) — atomically.
@@ -38,6 +58,10 @@ export class PartnerWalletError extends Error {
  * The DEBIT guard is in the UPDATE's own predicate, the same pattern as the
  * patient wallet: a read-then-write check is a race two concurrent payouts
  * both win.
+ *
+ * `key` is made by the caller, once per form, and becomes the movement's own
+ * id. The primary key is then what refuses a second payment when an answer was
+ * lost and the button pressed again: the first movement is returned instead.
  */
 export async function recordPartnerTransfer(params: {
   partnerId: string;
@@ -46,73 +70,100 @@ export async function recordPartnerTransfer(params: {
   description?: string;
   orderId?: string | null;
   adminId: string;
+  key?: string;
 }) {
   const amount = new D(params.amount);
 
-  return prisma.$transaction(async (tx) => {
-    const wallet = await tx.wallet.findUnique({ where: { partnerId: params.partnerId } });
-    if (!wallet) throw new PartnerWalletError("NO_WALLET", "لا توجد محفظة لهذا الشريك");
-
-    if (params.type === "DEBIT") {
-      // Cash the partner still holds for the app (#38/#39) comes first: paying
-      // out a balance while they owe more than it let the money leave twice —
-      // the payout, and the cash never handed back. Net the debt against the
-      // balance («تسديد من الرصيد») first, then pay out what remains.
-      const open = await tx.debt.aggregate({
-        where: { partnerId: params.partnerId, status: { notIn: ["paid", "cancelled"] } },
-        _sum: { amount: true },
-      });
-      const owed = open._sum.amount ?? new D(0);
-      if (owed.gt(0) && amount.gt(wallet.balance.minus(owed))) {
-        throw new PartnerWalletError(
-          "DEBTS_OPEN",
-          `على الشريك مبالغ مستحقة للتطبيق بقيمة ${owed.toString()} د.ع — سدّدها من رصيده أولاً ثم حوّل الباقي`,
-          { balance: wallet.balance.toString(), owed: owed.toString() }
-        );
-      }
-      const { count } = await tx.wallet.updateMany({
-        where: { id: wallet.id, balance: { gte: amount } },
-        data: { balance: { decrement: amount } },
-      });
-      if (count === 0) {
-        throw new PartnerWalletError(
-          "INSUFFICIENT_BALANCE",
-          "المبلغ أكبر من رصيد الشريك",
-          { balance: wallet.balance.toString(), required: amount.toString() }
-        );
-      }
-    } else {
-      await tx.wallet.update({
-        where: { id: wallet.id },
-        data: { balance: { increment: amount } },
-      });
+  /** What this key already did, if anything. */
+  const earlier = async () => {
+    if (!params.key) return null;
+    const row = await prisma.transaction.findUnique({ where: { id: params.key }, include: { wallet: true } });
+    if (!row) return null;
+    const { wallet, ...transaction } = row;
+    if (wallet.partnerId !== params.partnerId || row.type !== params.type || !row.amount.equals(amount)) {
+      throw new PartnerWalletError("KEY_REUSED", "سُجّلت عملية مختلفة بهذا النموذج — أغلقه وافتحه من جديد");
     }
+    return { transaction, wallet, repeated: true };
+  };
 
-    const transaction = await tx.transaction.create({
-      data: {
-        walletId: wallet.id,
-        amount,
-        type: params.type,
-        description:
-          params.description?.trim() ||
-          (params.type === "DEBIT" ? "تحويل إلى الشريك" : "إضافة رصيد من الإدارة"),
-        orderId: params.orderId ?? null,
-      },
-    });
+  const done = await earlier();
+  if (done) return done;
 
-    await tx.activityLog.create({
-      data: {
-        userId: params.adminId,
-        action: params.type === "DEBIT" ? "تحويل مستحقات إلى شريك" : "إضافة رصيد لمحفظة شريك",
-        entityType: "partner_wallet",
-        entityId: params.partnerId,
-        details: { amount: amount.toString(), type: params.type, transactionId: transaction.id },
-      },
-    });
+  try {
+    return await prisma.$transaction(async (tx) => {
+      const partner = await partnerWithWallet(tx, params.partnerId);
+      const wallet = partner.wallet;
 
-    const updated = await tx.wallet.findUniqueOrThrow({ where: { id: wallet.id } });
-    return { transaction, wallet: updated };
-  }, TX_OPTIONS);
+      if (params.type === "DEBIT") {
+        // Cash the partner still holds for the app (#38/#39) comes first: paying
+        // out a balance while they owe more than it let the money leave twice —
+        // the payout, and the cash never handed back. Net the debt against the
+        // balance («خصم من رصيده») first, then pay out what remains.
+        const open = await tx.debt.aggregate({
+          where: { partnerId: params.partnerId, status: OPEN_DEBT },
+          _sum: { amount: true },
+        });
+        const owed = open._sum.amount ?? new D(0);
+        // The debt is part of the predicate too: checked before it, two payouts
+        // at once each saw room for themselves and together left less than owed.
+        const { count } = await tx.wallet.updateMany({
+          where: { id: wallet.id, balance: { gte: amount.plus(owed) } },
+          data: { balance: { decrement: amount } },
+        });
+        if (count === 0) {
+          const held = (await tx.wallet.findUniqueOrThrow({ where: { id: wallet.id } })).balance;
+          throw owed.gt(0) && amount.lte(held)
+            ? new PartnerWalletError(
+                "DEBTS_OPEN",
+                `على الشريك مبالغ مستحقة للتطبيق بقيمة ${formatCurrency(owed.toString())} — سدّدها من رصيده أولاً ثم حوّل الباقي`
+              )
+            : new PartnerWalletError(
+                "INSUFFICIENT_BALANCE",
+                `المبلغ أكبر من رصيد الشريك (${formatCurrency(held.toString())})`
+              );
+        }
+      } else {
+        await tx.wallet.update({ where: { id: wallet.id }, data: { balance: { increment: amount } } });
+      }
+
+      const transaction = await tx.transaction.create({
+        data: {
+          ...(params.key ? { id: params.key } : {}),
+          walletId: wallet.id,
+          amount,
+          type: params.type,
+          kind: params.type === "DEBIT" ? "PAYOUT" : "ADJUSTMENT",
+          description:
+            params.description?.trim() ||
+            (params.type === "DEBIT" ? "تحويل إلى الشريك" : "إضافة رصيد من الإدارة"),
+          orderId: params.orderId ?? null,
+        },
+      });
+
+      await logAction(
+        {
+          userId: params.adminId,
+          action: params.type === "DEBIT" ? "تحويل مستحقات إلى شريك" : "إضافة رصيد لمحفظة شريك",
+          entityType: "partner_wallet",
+          entityId: params.partnerId,
+          subject: partner.name,
+          details: { amount: amount.toString(), type: params.type, transactionId: transaction.id },
+        },
+        tx
+      );
+
+      const updated = await tx.wallet.findUniqueOrThrow({ where: { id: wallet.id } });
+      return { transaction, wallet: updated, repeated: false };
+    }, TX_OPTIONS);
+  } catch (error) {
+    // The same key at the same moment: whichever way the second one failed —
+    // on the key, or on the balance the first had just taken — the first stands.
+    if (params.key && (isUniqueClash(error) || error instanceof PartnerWalletError)) {
+      const first = await earlier();
+      if (first) return first;
+    }
+    throw error;
+  }
 }
 
 /* ---------------------------------- debts --------------------------------- */
@@ -125,6 +176,15 @@ export function debtState(debt: { status: string; dueDate: Date }, now = new Dat
   return debt.dueDate < now ? ("overdue" as const) : ("pending" as const);
 }
 
+/** A line in the partner's own feed about their account with the platform. */
+export async function notifyPartner(
+  tx: Prisma.TransactionClient,
+  userId: string | null,
+  notice: { title: string; body: string; type: "debt" | "invoice" }
+) {
+  if (userId) await tx.notification.create({ data: { userId, ...notice } });
+}
+
 /** Money the partner owes the platform — a penalty, an advance, a correction. */
 export async function recordDebt(params: {
   partnerId: string;
@@ -133,13 +193,8 @@ export async function recordDebt(params: {
   dueDate: Date;
   adminId: string;
 }) {
-  const partner = await prisma.partner.findUnique({
-    where: { id: params.partnerId },
-    select: { id: true, userId: true, name: true },
-  });
-  if (!partner) throw new PartnerWalletError("NOT_FOUND", "الشريك غير موجود");
-
   return prisma.$transaction(async (tx) => {
+    const partner = await partnerWithWallet(tx, params.partnerId);
     const debt = await tx.debt.create({
       data: {
         partnerId: partner.id,
@@ -150,29 +205,65 @@ export async function recordDebt(params: {
       },
     });
 
-    await tx.activityLog.create({
-      data: {
+    await logAction(
+      {
         userId: params.adminId,
-        action: `تسجيل دين على ${partner.name}`,
+        action: "تسجيل دين على شريك",
         entityType: "debt",
         entityId: debt.id,
+        subject: partner.name,
         details: { amount: String(params.amount), reason: params.reason },
       },
-    });
+      tx
+    );
 
     // The partner has to learn they owe money, not discover it in a statement.
-    if (partner.userId) {
-      await tx.notification.create({
-        data: {
-          userId: partner.userId,
-          title: "تم تسجيل مبلغ مستحق عليك",
-          body: `${params.amount} د.ع — ${params.reason}`,
-          type: "debt",
-        },
-      });
-    }
+    await notifyPartner(tx, partner.userId, {
+      title: "تم تسجيل مبلغ مستحق عليك",
+      body: `${formatCurrency(params.amount)} — ${params.reason}`,
+      type: "debt",
+    });
 
     return debt;
+  }, TX_OPTIONS);
+}
+
+/**
+ * Withdraw a debt that should not have been recorded.
+ *
+ * The only way out of a mistake was «سُدِّد خارجياً», which records a payment
+ * nobody made. The row stays, marked ملغى, with the reason in the log.
+ */
+export async function cancelDebt(params: { debtId: string; partnerId: string; reason: string; adminId: string }) {
+  return prisma.$transaction(async (tx) => {
+    const debt = await tx.debt.findFirst({
+      where: { id: params.debtId, partnerId: params.partnerId },
+      include: { partner: { select: { name: true, userId: true } } },
+    });
+    if (!debt) throw new PartnerWalletError("NOT_FOUND", "الدين غير موجود");
+    const { count } = await tx.debt.updateMany({
+      where: { id: debt.id, status: OPEN_DEBT },
+      data: { status: "cancelled" },
+    });
+    if (count === 0) throw new PartnerWalletError("ALREADY_SETTLED", "هذا الدين مُسدَّد أو ملغى مسبقاً");
+
+    await logAction(
+      {
+        userId: params.adminId,
+        action: "إلغاء دين على شريك",
+        entityType: "debt",
+        entityId: debt.id,
+        subject: debt.partner.name,
+        details: { amount: debt.amount.toString(), debt: debt.reason, reason: params.reason },
+      },
+      tx
+    );
+    await notifyPartner(tx, debt.partner.userId, {
+      title: "أُلغي مبلغ كان مستحقاً عليك",
+      body: [formatCurrency(debt.amount.toString()), debt.reason].filter(Boolean).join(" — "),
+      type: "debt",
+    });
+    return tx.debt.findUniqueOrThrow({ where: { id: debt.id } });
   }, TX_OPTIONS);
 }
 
@@ -195,6 +286,7 @@ export async function settleDebt(params: {
     // not-found rather than a settlement against the wrong account.
     const debt = await tx.debt.findFirst({
       where: { id: params.debtId, partnerId: params.partnerId },
+      include: { partner: { select: { name: true } } },
     });
     if (!debt) throw new PartnerWalletError("NOT_FOUND", "الدين غير موجود");
     if (debt.status === "paid" || debt.status === "cancelled") {
@@ -203,7 +295,7 @@ export async function settleDebt(params: {
 
     if (params.fromWallet) {
       const wallet = await tx.wallet.findUnique({ where: { partnerId: params.partnerId } });
-      if (!wallet) throw new PartnerWalletError("NO_WALLET", "لا توجد محفظة لهذا الشريك");
+      if (!wallet) throw new PartnerWalletError("INSUFFICIENT_BALANCE", "لا رصيد لهذا الشريك ليُخصم منه");
 
       // As much as the balance covers. A nurse holding 50,000 cash with a
       // 35,000 share used to be stuck: the debt could only be settled whole,
@@ -213,8 +305,7 @@ export async function settleDebt(params: {
       if (paid.lte(0)) {
         throw new PartnerWalletError(
           "INSUFFICIENT_BALANCE",
-          "رصيد الشريك لا يكفي لتسديد الدين منه",
-          { balance: wallet.balance.toString(), required: debt.amount.toString() }
+          "لا رصيد لهذا الشريك ليُخصم منه"
         );
       }
       const { count } = await tx.wallet.updateMany({
@@ -228,6 +319,7 @@ export async function settleDebt(params: {
           walletId: wallet.id,
           amount: paid,
           type: "DEBIT",
+          kind: "DEBT",
           description: `تسديد دين — ${debt.reason ?? ""}`.trim(),
         },
       });
@@ -235,19 +327,21 @@ export async function settleDebt(params: {
       if (paid.lt(debt.amount)) {
         // Part-paid: the debt now holds what is still owed, and stays open.
         const n = await tx.debt.updateMany({
-          where: { id: debt.id, status: { notIn: ["paid", "cancelled"] }, amount: debt.amount },
+          where: { id: debt.id, status: OPEN_DEBT, amount: debt.amount },
           data: { amount: debt.amount.minus(paid) },
         });
         if (n.count === 0) throw new PartnerWalletError("ALREADY_SETTLED", "تغيّر الدين للتو — أعد المحاولة");
-        await tx.activityLog.create({
-          data: {
+        await logAction(
+          {
             userId: params.adminId,
             action: "تسديد جزئي لدين من رصيد الشريك",
             entityType: "debt",
             entityId: debt.id,
+            subject: debt.partner.name,
             details: { paid: paid.toString(), remaining: debt.amount.minus(paid).toString() },
           },
-        });
+          tx
+        );
         return tx.debt.findUniqueOrThrow({ where: { id: debt.id } });
       }
     }
@@ -255,20 +349,22 @@ export async function settleDebt(params: {
     // Only a debt still open can be closed — the status is in the predicate,
     // so two admins settling the same debt cannot both debit the wallet.
     const { count } = await tx.debt.updateMany({
-      where: { id: debt.id, status: { notIn: ["paid", "cancelled"] } },
+      where: { id: debt.id, status: OPEN_DEBT },
       data: { status: "paid" },
     });
     if (count === 0) throw new PartnerWalletError("ALREADY_SETTLED", "هذا الدين مُسدَّد مسبقاً");
 
-    await tx.activityLog.create({
-      data: {
+    await logAction(
+      {
         userId: params.adminId,
         action: params.fromWallet ? "تسديد دين من رصيد الشريك" : "تسجيل تسديد دين",
         entityType: "debt",
         entityId: debt.id,
+        subject: debt.partner.name,
         details: { amount: debt.amount.toString(), fromWallet: params.fromWallet },
       },
-    });
+      tx
+    );
 
     return tx.debt.findUniqueOrThrow({ where: { id: debt.id } });
   }, TX_OPTIONS);
@@ -277,7 +373,8 @@ export async function settleDebt(params: {
 /* --------------------------------- dues ----------------------------------- */
 
 /**
- * "المستحقات" — the value of work delivered and not yet settled.
+ * "المستحقات" — the value of work delivered and not yet settled: the orders'
+ * full price, before the platform's share comes out of it. The screens say so.
  *
  * NOT `Wallet.pendingAmount`: that column is a number nothing maintains, and it
  * read zero for every partner on the owner's screen. This is the same figure

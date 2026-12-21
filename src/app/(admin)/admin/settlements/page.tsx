@@ -1,19 +1,25 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { toast } from "sonner";
 import {
   AlertTriangle,
+  Banknote,
   Coins,
   Loader2,
   RotateCcw,
   Scale,
   Undo2,
 } from "lucide-react";
-import { useDashboardData } from "@/hooks/use-dashboard-data";
+import { useServerFilters } from "@/hooks/use-server-filters";
+import { useServerList } from "@/hooks/use-server-list";
 import { apiFetch, useMutation } from "@/hooks/use-mutation";
 import { DataTable, type Column } from "@/components/data/data-table";
+import { DateRangeField } from "@/components/data/date-range-field";
 import { FormDialog } from "@/components/data/form-dialog";
 import { PageHeader, Pill, StatTile } from "@/components/data/crud-kit";
+import { ServerFilterBar } from "@/components/data/server-filter-bar";
+import { windowEndIso, windowStartIso } from "@/lib/date-window";
 import {
   PARTNER_TYPE_LABELS,
   PAYMENT_STATUS_LABELS,
@@ -35,8 +41,8 @@ import { formatCurrency, formatDateTime, formatNumber } from "@/lib/format";
 //
 // Since settlement refuses to pay out of an order whose money never arrived,
 // «لم يُحصَّل» is the expected reason a row is sitting here. That is not a
-// settlement failure to retry: it is cash to collect first, so the retry is
-// disabled on those rows rather than offered and refused.
+// settlement failure to retry: it is cash to collect first, so those rows offer
+// «تسجيل التحصيل» instead — it records the cash on the provider and settles.
 // ─────────────────────────────────────────────────────────────
 
 type Provider = { id: string; name: string; type: string } | null;
@@ -58,6 +64,7 @@ type PendingRow = {
 type Share = {
   party: string;
   partnerId: string | null;
+  partnerName: string | null;
   percentage: string | number;
   amount: string | number;
 };
@@ -80,7 +87,13 @@ type HistoryRow = {
   } | null;
 };
 
-type PendingSummary = { orders: number; amount: string | number };
+type PendingSummary = {
+  orders: number;
+  amount: string | number;
+  uncollected: number;
+  uncollectedAmount: string | number;
+  reversed: number;
+};
 type HistorySummary = {
   settledCount: number;
   settledAmount: string | number;
@@ -138,14 +151,35 @@ export default function SettlementsPage() {
 
 /* ------------------------------- بانتظار التسوية ------------------------------ */
 
+const PENDING_FILTERS = { q: "", state: "" };
+
 function PendingPanel() {
-  const { data, meta, isLoading, error, refetch } = useDashboardData<PendingRow[]>({
+  const filters = useServerFilters(PENDING_FILTERS);
+  const { data, summary, isPartial, isLoading, error, refetch } = useServerList<PendingRow, PendingSummary>({
     url: "/api/settlements",
-    params: { view: "pending", limit: "100" },
+    params: { view: "pending", ...filters.params },
   });
-  const summary = (meta?.summary ?? null) as PendingSummary | null;
 
   const [retrying, setRetrying] = useState<string | null>(null);
+  const [collecting, setCollecting] = useState<PendingRow | null>(null);
+
+  const { mutate: collect, isPending: savingCash } = useMutation<{ settled: boolean; settlementError: string | null }>(
+    async () =>
+      apiFetch(`/api/orders/${collecting!.id}/complete`, {
+        method: "POST",
+        body: JSON.stringify({ cashReceived: true }),
+      }),
+    {
+      successMessage: null,
+      onSuccess: (r) => {
+        // The cash is recorded either way; the split may still be refused.
+        if (r.settled) toast.success("سُجّل التحصيل ووُزّعت الحصص");
+        else toast.warning(`سُجّل التحصيل، ولم تتم التسوية: ${r.settlementError ?? ""}`);
+        setCollecting(null);
+        void refetch();
+      },
+    }
+  );
 
   const { mutate: retry } = useMutation(
     async (orderId: string) => apiFetch(`/api/orders/${orderId}/settle`, { method: "POST" }),
@@ -161,15 +195,6 @@ function PendingPanel() {
     }
   );
 
-  const uncollected = useMemo(
-    () => (data ?? []).filter((r) => r.paymentStatus !== "PAID").length,
-    [data]
-  );
-  const reversedWaiting = useMemo(
-    () => (data ?? []).filter((r) => r.reversedAt !== null).length,
-    [data]
-  );
-
   const columns: Column<PendingRow>[] = useMemo(
     () => [
       {
@@ -178,8 +203,8 @@ function PendingPanel() {
         render: (r) => (
           <div className="min-w-0">
             <p className="truncate font-medium text-foreground">{r.patientName}</p>
-            <p className="truncate text-xs text-muted-foreground" dir="ltr">
-              {r.orderNumber.slice(0, 10)} · {labelOf(SERVICE_TYPE_LABELS, r.serviceType)}
+            <p className="truncate text-xs text-muted-foreground">
+              <bdi>{r.orderNumber}</bdi> · {labelOf(SERVICE_TYPE_LABELS, r.serviceType)}
             </p>
           </div>
         ),
@@ -262,16 +287,37 @@ function PendingPanel() {
         <StatTile
           icon={AlertTriangle}
           label="بانتظار التحصيل"
-          value={data ? formatNumber(uncollected) : "—"}
-          hint="لا تُسوّى حتى يُحصَّل المبلغ"
+          value={summary ? formatNumber(summary.uncollected) : "—"}
+          hint={summary ? `${formatCurrency(Number(summary.uncollectedAmount))} — لا تُسوّى حتى تُحصَّل` : undefined}
         />
         <StatTile
           icon={Undo2}
           label="تسويات مُعكوسة"
-          value={data ? formatNumber(reversedWaiting) : "—"}
+          value={summary ? formatNumber(summary.reversed) : "—"}
           hint="سُحبت من المحافظ وتنتظر قراراً"
         />
       </div>
+
+      <ServerFilterBar
+        idPrefix="sp"
+        search={{ placeholder: "بحث بالمريض أو رقم الطلب أو الشريك..." }}
+        selects={[
+          {
+            key: "state",
+            label: "الحالة",
+            placeholder: "كل الحالات",
+            options: [
+              { value: "ready", label: "محصَّل — جاهز للتسوية" },
+              { value: "uncollected", label: "لم يُحصَّل" },
+              { value: "reversed", label: "عُكست تسويته" },
+            ],
+          },
+        ]}
+        values={filters.values}
+        onChange={(key, value) => filters.set(key as keyof typeof PENDING_FILTERS, value)}
+        isActive={filters.isActive}
+        onReset={filters.reset}
+      />
 
       <DataTable
         rows={data}
@@ -279,29 +325,27 @@ function PendingPanel() {
         isLoading={isLoading}
         error={error}
         onRetry={refetch}
-        searchable={(r) => `${r.patientName} ${r.orderNumber} ${r.provider?.name ?? ""}`}
-        searchPlaceholder="بحث بالمريض أو رقم الطلب أو الشريك..."
-        filters={[
-          {
-            key: "collection",
-            label: "كل الحالات",
-            options: [
-              { value: "collected", label: "محصَّل — جاهز للتسوية" },
-              { value: "uncollected", label: "لم يُحصَّل" },
-              { value: "reversed", label: "عُكست تسويته" },
-            ],
-            match: (r, v) =>
-              v === "collected"
-                ? r.paymentStatus === "PAID"
-                : v === "uncollected"
-                  ? r.paymentStatus !== "PAID"
-                  : r.reversedAt !== null,
-          },
-        ]}
-        emptyMessage="لا يوجد طلب منجز بانتظار التسوية — كل ما سُلّم ووُصّل قد وُزّع"
+        isPartial={isPartial}
+        emptyMessage={
+          filters.isActive
+            ? "لا طلبات تطابق التصفية"
+            : "لا يوجد طلب منجز بانتظار التسوية — كل ما أُنجز وحُصِّل قد وُزّع"
+        }
         actions={(r) => {
           const ready = r.paymentStatus === "PAID" && r.provider !== null;
           const busy = retrying === r.id;
+          if (r.paymentStatus !== "PAID" && r.provider) {
+            return (
+              <button
+                type="button"
+                onClick={() => setCollecting(r)}
+                className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg border border-border px-3 text-xs font-semibold text-foreground transition-colors hover:bg-muted"
+              >
+                <Banknote size={13} aria-hidden />
+                تسجيل التحصيل
+              </button>
+            );
+          }
           return (
             <button
               type="button"
@@ -332,18 +376,44 @@ function PendingPanel() {
           );
         }}
       />
+
+      <FormDialog
+        open={collecting !== null}
+        title="تسجيل التحصيل النقدي"
+        description={
+          collecting
+            ? `يُسجَّل أن «${collecting.provider?.name ?? ""}» استلم ${formatCurrency(Number(collecting.totalAmount ?? 0))} نقداً من ${collecting.patientName}. يصبح المبلغ كاملاً ديناً عليه لوريد، ثم تُوزَّع حصص الطلب.`
+            : undefined
+        }
+        submitLabel="نعم، استلم المبلغ"
+        onClose={() => setCollecting(null)}
+        onSubmit={() => void collect()}
+        isPending={savingCash}
+      />
     </div>
   );
 }
 
 /* -------------------------------- سجل التسويات ------------------------------- */
 
+const HISTORY_FILTERS = { q: "", status: "", from: "", to: "" };
+
+/** What a reversal takes back: the partners' shares. Warid's own never left. */
+const partnersTotal = (r: HistoryRow) =>
+  r.shares.filter((s) => s.partnerId).reduce((sum, s) => sum + Number(s.amount), 0);
+
 function HistoryPanel() {
-  const { data, meta, isLoading, error, refetch } = useDashboardData<HistoryRow[]>({
+  const filters = useServerFilters(HISTORY_FILTERS);
+  const { from, to, ...rest } = filters.params;
+  const { data, summary, isPartial, isLoading, error, refetch } = useServerList<HistoryRow, HistorySummary>({
     url: "/api/settlements",
-    params: { view: "history", limit: "100" },
+    params: {
+      view: "history",
+      ...rest,
+      from: from ? windowStartIso(from) : undefined,
+      to: to ? windowEndIso(to) : undefined,
+    },
   });
-  const summary = (meta?.summary ?? null) as HistorySummary | null;
 
   const [reversing, setReversing] = useState<HistoryRow | null>(null);
 
@@ -368,8 +438,8 @@ function HistoryPanel() {
             <p className="truncate font-medium text-foreground">
               {r.order?.patientName ?? "—"}
             </p>
-            <p className="truncate text-xs text-muted-foreground" dir="ltr">
-              {(r.order?.orderNumber ?? r.orderId).slice(0, 10)} ·{" "}
+            <p className="truncate text-xs text-muted-foreground">
+              <bdi>{r.order?.orderNumber ?? "—"}</bdi> ·{" "}
               {labelOf(SERVICE_TYPE_LABELS, r.order?.serviceType)}
             </p>
           </div>
@@ -394,7 +464,7 @@ function HistoryPanel() {
           <div className="flex flex-wrap gap-x-2.5 gap-y-0.5 text-[11px] text-muted-foreground">
             {r.shares.map((s) => (
               <span key={`${s.party}-${s.partnerId ?? "warid"}`} className="whitespace-nowrap">
-                {labelOf(SETTLEMENT_PARTY_LABELS, s.party)} {formatNumber(Number(s.amount))}
+                {s.partnerName ?? labelOf(SETTLEMENT_PARTY_LABELS, s.party)} {formatNumber(Number(s.amount))}
               </span>
             ))}
           </div>
@@ -445,26 +515,40 @@ function HistoryPanel() {
         />
       </div>
 
+      <ServerFilterBar
+        idPrefix="sh"
+        search={{ placeholder: "بحث بالمريض أو رقم الطلب أو الشريك..." }}
+        selects={[
+          {
+            key: "status",
+            label: "الحالة",
+            placeholder: "كل التسويات",
+            options: [
+              { value: "SETTLED", label: "مُسوّاة" },
+              { value: "REVERSED", label: "مُعكوسة" },
+            ],
+          },
+        ]}
+        values={filters.values}
+        onChange={(key, value) => filters.set(key as keyof typeof HISTORY_FILTERS, value)}
+        isActive={filters.isActive}
+        onReset={filters.reset}
+      />
+      <DateRangeField
+        idPrefix="sh"
+        from={filters.values.from}
+        to={filters.values.to}
+        onChange={(key, value) => filters.set(key, value)}
+      />
+
       <DataTable
         rows={data}
         columns={columns}
         isLoading={isLoading}
         error={error}
         onRetry={refetch}
-        searchable={(r) => `${r.order?.patientName ?? ""} ${r.order?.orderNumber ?? ""}`}
-        searchPlaceholder="بحث بالمريض أو رقم الطلب..."
-        filters={[
-          {
-            key: "status",
-            label: "كل التسويات",
-            options: [
-              { value: "SETTLED", label: "مُسوّاة" },
-              { value: "REVERSED", label: "مُعكوسة" },
-            ],
-            match: (r, v) => r.status === v,
-          },
-        ]}
-        emptyMessage="لم تُسجَّل أي تسوية بعد"
+        isPartial={isPartial}
+        emptyMessage={filters.isActive ? "لا تسويات تطابق التصفية" : "لم تُسجَّل أي تسوية بعد"}
         actions={(r) =>
           r.status === "SETTLED" ? (
             <button
@@ -484,7 +568,10 @@ function HistoryPanel() {
         title="عكس التسوية"
         description={
           reversing
-            ? `سيُسحب ${formatCurrency(Number(reversing.totalAmount))} من محافظ الشركاء الذين قُيّدت لهم حصص هذا الطلب، ويُسجَّل قيد مدين لكل واحد منهم. سجل التسوية يبقى كما هو — العكس قيد جديد لا تعديل. بعد العكس يعود الطلب إلى «بانتظار التسوية» ويمكن تسويته من جديد.`
+            ? `سيُسحب ${formatCurrency(partnersTotal(reversing))} من محافظ الشركاء (${reversing.shares
+                .filter((s) => s.partnerId)
+                .map((s) => `${s.partnerName ?? labelOf(SETTLEMENT_PARTY_LABELS, s.party)} ${formatNumber(Number(s.amount))}`)
+                .join("، ")})، ويُسجَّل قيد مدين لكل واحد منهم. سجل التسوية يبقى كما هو — العكس قيد جديد لا تعديل. بعد العكس يعود الطلب إلى «بانتظار التسوية» ويمكن تسويته من جديد.`
             : undefined
         }
         submitLabel="عكس التسوية"

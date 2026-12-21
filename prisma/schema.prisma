@@ -1090,6 +1090,11 @@ model Transaction {
   orderId     String?
   amount      Decimal  @db.Decimal(18, 3)
   type        String // "CREDIT" or "DEBIT"
+  /// What moved it: SETTLEMENT · REVERSAL · DEBT (a debt taken from the balance)
+  /// · PAYOUT (money handed to the partner) · ADJUSTMENT (added by hand). Null on
+  /// rows older than the column that the backfill could not tell. A total by the
+  /// words of `description` counted a reversed settlement as a payout.
+  kind        String?
   description String?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
@@ -1109,6 +1114,10 @@ model Invoice {
   orderId   String?
   amount    Decimal   @db.Decimal(18, 3)
   status    String    @default("pending") // pending, paid, overdue, cancelled
+  /// The invoice's own number, allocated by the database: «F-0012».
+  seq       Int       @default(autoincrement())
+  /// What it is for, in the owner's words.
+  reason    String?
   dueDate   DateTime
   paidAt    DateTime?
   createdAt DateTime  @default(now())

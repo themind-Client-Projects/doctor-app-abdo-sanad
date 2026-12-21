@@ -45,3 +45,7 @@ token.md
 # Seeded test logins. Real credentials — this repo is pushed to a client
 # organisation, so they must never be committed.
 SEED_LOGINS.local.*
+
+# The tests' throwaway database and the local audit build
+.test-db/
+.next-local/

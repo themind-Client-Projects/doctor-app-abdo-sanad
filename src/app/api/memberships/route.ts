@@ -3,10 +3,13 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, keysetArgs, ok, okList, toPage } from "@/lib/api-response";
+import { startOfBaghdadMonth } from "@/lib/time";
 import { nonEmpty, parseBody, parseQuery } from "@/lib/validation";
 import { normalizePhone } from "@/lib/phone";
 import {
   MEMBERSHIP_INCLUDE,
+  MEMBERSHIP_PAYMENT_TEXT,
+  MEMBERSHIP_REFUND_TEXT,
   MembershipError,
   purchaseMembership,
 } from "@/server/services/membership";
@@ -29,6 +32,8 @@ const emptyToUndefined = (value: unknown) => (value === "" ? undefined : value);
 const listQuerySchema = z.object({
   status: z.preprocess(emptyToUndefined, z.enum(["active", "expired", "cancelled"]).optional()),
   planId: z.preprocess(emptyToUndefined, nonEmpty.optional()),
+  /** One patient's — the grant form asks what they already hold. */
+  userId: z.preprocess(emptyToUndefined, nonEmpty.optional()),
   /** Patient name or phone. */
   q: z.preprocess(emptyToUndefined, z.string().trim().min(1).max(80).optional()),
   cursor: z.string().optional(),
@@ -57,19 +62,23 @@ function effectiveStatus(row: { status: string; expiresAt: Date }, now: Date) {
 // GET /api/memberships
 export const GET = withAuth({ roles: ROLES.ADMIN }, async (req) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
-  const { status, planId, q, cursor, limit } = parseQuery(req.nextUrl.searchParams, listQuerySchema);
+  const { status, planId, userId, q, cursor, limit } = parseQuery(req.nextUrl.searchParams, listQuerySchema);
   const now = new Date();
 
   const filters: Prisma.MembershipWhereInput[] = [];
   if (status) filters.push(statusWhere(status, now));
   if (planId) filters.push({ planId });
+  if (userId) filters.push({ userId });
   if (q) {
     const canonical = normalizePhone(q);
+    // Stored as 9647…, typed as 07…: without the 0 a part of the number matches
+    // too. Only when the search IS a number — «a7» matched every 7 there is.
+    const digits = /^[\d\s+()-]+$/.test(q) ? q.replace(/\D/g, "").replace(/^(00964|964|0)/, "") : "";
     filters.push({
       user: {
         OR: [
           { name: { contains: q, mode: "insensitive" } },
-          { phone: { contains: q.replace(/\D/g, "") || q } },
+          ...(digits ? [{ phone: { contains: digits } }] : []),
           ...(canonical ? [{ phone: canonical }] : []),
         ],
       },
@@ -78,9 +87,29 @@ export const GET = withAuth({ roles: ROLES.ADMIN }, async (req) => {
   const where: Prisma.MembershipWhereInput = filters.length ? { AND: filters } : {};
 
   const keyset = keysetArgs(cursor, limit);
-  const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  const monthStart = startOfBaghdadMonth(now);
 
-  const [rows, activeCount, revenue, monthRevenue, byPlan] = await Promise.all([
+  // Revenue from the patients' ledger: a refund on «إنهاء» comes back out of
+  // it, and a renewal counts in the month it was paid. `pricePaid` showed
+  // neither. Limited to patients who hold or held a membership.
+  const holder = { wallet: { user: { memberships: { some: {} } } }, orderId: null };
+  const received = async (since?: Date) => {
+    const when = since ? { createdAt: { gte: since } } : {};
+    const [paid, refunded] = await Promise.all([
+      prisma.patientTransaction.aggregate({
+        where: { ...holder, ...when, type: "DEBIT", description: { startsWith: MEMBERSHIP_PAYMENT_TEXT } },
+        _sum: { amount: true },
+      }),
+      prisma.patientTransaction.aggregate({
+        where: { ...holder, ...when, type: "CREDIT", reason: "REFUND", description: { startsWith: MEMBERSHIP_REFUND_TEXT } },
+        _sum: { amount: true },
+      }),
+    ]);
+    const zero = new Prisma.Decimal(0);
+    return (paid._sum.amount ?? zero).minus(refunded._sum.amount ?? zero);
+  };
+
+  const [rows, activeCount, sold, monthSold, revenue, monthRevenue, byPlan] = await Promise.all([
     prisma.membership.findMany({
       ...keyset,
       where: keyset.where ? { AND: [where, keyset.where] } : where,
@@ -90,14 +119,10 @@ export const GET = withAuth({ roles: ROLES.ADMIN }, async (req) => {
       },
     }),
     prisma.membership.count({ where: statusWhere("active", now) }),
-    // Money RECEIVED — `pricePaid`, which is zero for a grant — so a comp
-    // membership does not inflate revenue by its list price.
-    prisma.membership.aggregate({ _sum: { pricePaid: true }, _count: true }),
-    prisma.membership.aggregate({
-      where: { createdAt: { gte: monthStart } },
-      _sum: { pricePaid: true },
-      _count: true,
-    }),
+    prisma.membership.count(),
+    prisma.membership.count({ where: { createdAt: { gte: monthStart } } }),
+    received(),
+    received(monthStart),
     prisma.membership.groupBy({
       by: ["planId", "planName"],
       where: statusWhere("active", now),
@@ -122,10 +147,10 @@ export const GET = withAuth({ roles: ROLES.ADMIN }, async (req) => {
       requestId,
       summary: {
         active: activeCount,
-        sold: revenue._count,
-        revenue: revenue._sum.pricePaid ?? new Prisma.Decimal(0),
-        monthSold: monthRevenue._count,
-        monthRevenue: monthRevenue._sum.pricePaid ?? new Prisma.Decimal(0),
+        sold,
+        revenue,
+        monthSold,
+        monthRevenue,
         activeByPlan: byPlan.map((p) => ({ planId: p.planId, planName: p.planName, count: p._count })),
       },
     }

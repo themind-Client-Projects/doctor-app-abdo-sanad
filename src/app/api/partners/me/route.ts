@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
+import { liveComplex } from "@/server/services/complex-membership";
 
 /**
  * GET /api/partners/me — the caller's own provider record.
@@ -36,7 +37,7 @@ export const GET = withAuth({ roles: ROLES.STAFF }, async (req, _ctx, identity) 
       totalTasks: true,
       governorate: { select: { name: true } },
       complex: { select: { id: true, name: true } },
-      ownedComplex: { select: { id: true, name: true } },
+      ownedComplex: { select: { id: true, name: true, deletedAt: true } },
       channels: { select: { channel: true, status: true } },
       serviceConfigs: { select: { serviceType: true, status: true } },
       // The contract's end date matters to the partner — an expired contract is
@@ -51,5 +52,5 @@ export const GET = withAuth({ roles: ROLES.STAFF }, async (req, _ctx, identity) 
     return fail(ErrorCode.NOT_FOUND, 404, "سجل المزوّد غير موجود", { requestId });
   }
 
-  return ok(partner, { requestId });
+  return ok({ ...partner, ownedComplex: liveComplex(partner.ownedComplex) }, { requestId });
 });

@@ -5,9 +5,11 @@ import { ROLES, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { parseBody } from "@/lib/validation";
 import { normalizePhone } from "@/lib/phone";
+import { changesOf, logAction } from "@/server/services/audit";
 import {
   AccountRuleError,
   assertMayDisable,
+  canHavePassword,
   endSessions,
 } from "@/server/services/user-admin";
 
@@ -17,11 +19,14 @@ type Ctx = { params: Promise<{ id: string }> };
 // a 400 rather than being silently dropped. Each has its own endpoint, because
 // a privilege or credential change must not ride along in the same request that
 // edits a phone number.
+//
+// `null` clears a field. The form used to leave an emptied one out, so nothing
+// changed and the screen said «تم تحديث الحساب».
 const updateUserSchema = z
   .object({
-    name: z.string().trim().min(1).max(120).optional(),
-    email: z.string().trim().toLowerCase().email({ message: "البريد الإلكتروني غير صالح" }).optional(),
-    phone: z.string().trim().min(6).optional(),
+    name: z.string().trim().min(1).max(120).nullable().optional(),
+    email: z.string().trim().toLowerCase().email({ message: "البريد الإلكتروني غير صالح" }).nullable().optional(),
+    phone: z.string().trim().min(6).nullable().optional(),
     isActive: z.boolean().optional(),
     governorateId: z.string().trim().min(1).optional(),
   })
@@ -79,7 +84,16 @@ export const PATCH = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params 
 
   const target = await prisma.user.findFirst({
     where: { id, deletedAt: null },
-    select: { id: true, role: true, isActive: true },
+    select: {
+      id: true,
+      role: true,
+      isActive: true,
+      name: true,
+      email: true,
+      phone: true,
+      governorateId: true,
+      partner: { select: { id: true, name: true, deletedAt: true } },
+    },
   });
   if (!target) return fail(ErrorCode.NOT_FOUND, 404, "المستخدم غير موجود", { requestId });
 
@@ -98,8 +112,8 @@ export const PATCH = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params 
     }
   }
 
-  let phone: string | undefined;
-  if (input.phone !== undefined) {
+  let phone: string | null | undefined = input.phone === null ? null : undefined;
+  if (input.phone) {
     const canonical = normalizePhone(input.phone);
     if (!canonical) {
       return fail(ErrorCode.VALIDATION_FAILED, 400, "رقم الهاتف غير صالح", {
@@ -108,6 +122,17 @@ export const PATCH = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params 
       });
     }
     phone = canonical;
+  }
+
+  // The account has to keep a way in: staff sign in with the email, a patient
+  // with the phone.
+  const email = input.email === undefined ? target.email : input.email;
+  const nextPhone = phone === undefined ? target.phone : phone;
+  if (!email && !nextPhone) {
+    return fail(ErrorCode.VALIDATION_FAILED, 400, "البريد الإلكتروني أو رقم الهاتف مطلوب", { requestId });
+  }
+  if (target.email && !email && canHavePassword(target.role)) {
+    return fail(ErrorCode.BUSINESS_RULE_VIOLATION, 422, "لا يمكن مسح البريد — به يدخل صاحب الحساب إلى لوحته", { requestId });
   }
 
   const data = await prisma.$transaction(async (tx) => {
@@ -124,16 +149,29 @@ export const PATCH = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params 
       select: DETAIL_SELECT,
     });
 
-    if (input.isActive !== undefined && input.isActive !== target.isActive) {
-      await tx.activityLog.create({
-        data: {
+    // A provider's name is on both rows, and it is the partner's that patients
+    // read. The partner screen writes both; so does this one.
+    if (input.name && target.partner && input.name !== target.partner.name) {
+      await tx.partner.update({ where: { id: target.partner.id }, data: { name: input.name } });
+    }
+
+    const changes = changesOf(
+      { name: target.name, email: target.email, phone: target.phone, isActive: target.isActive, governorateId: target.governorateId },
+      { name: input.name, email: input.email, phone, isActive: input.isActive, governorateId: input.governorateId }
+    );
+    if (Object.keys(changes).length > 0) {
+      const toggled = changes.isActive !== undefined && Object.keys(changes).length === 1;
+      await logAction(
+        {
           userId: identity.userId,
-          action: input.isActive ? "تفعيل حساب" : "إيقاف حساب",
+          action: toggled ? (input.isActive ? "تفعيل حساب" : "إيقاف حساب") : "تعديل بيانات حساب",
           entityType: "user",
           entityId: id,
-          details: { isActive: input.isActive },
+          subject: updated.name ?? updated.email ?? updated.phone,
+          changes,
         },
-      });
+        tx
+      );
     }
 
     return updated;
@@ -161,7 +199,15 @@ export const DELETE = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params
 
   const target = await prisma.user.findFirst({
     where: { id, deletedAt: null },
-    select: { id: true, role: true, name: true, email: true, phone: true },
+    select: {
+      id: true,
+      role: true,
+      name: true,
+      email: true,
+      phone: true,
+      isActive: true,
+      partner: { select: { name: true, deletedAt: true } },
+    },
   });
   if (!target) return fail(ErrorCode.NOT_FOUND, 404, "المستخدم غير موجود", { requestId });
 
@@ -174,8 +220,8 @@ export const DELETE = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params
     throw error;
   }
 
-  await prisma.$transaction([
-    prisma.user.update({
+  await prisma.$transaction(async (tx) => {
+    await tx.user.update({
       where: { id },
       data: {
         isActive: false,
@@ -186,18 +232,20 @@ export const DELETE = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params
         email: null,
         phone: null,
       },
-    }),
-    prisma.activityLog.create({
-      data: {
+    });
+    await logAction(
+      {
         userId: identity.userId,
         action: "حذف حساب",
         entityType: "user",
         entityId: id,
+        subject: target.name ?? target.email ?? target.phone,
         // What the account was, since the row no longer carries it.
-        details: { role: target.role, name: target.name, email: target.email, phone: target.phone },
+        details: { role: target.role, email: target.email, phone: target.phone },
       },
-    }),
-  ]);
+      tx
+    );
+  }, TX_OPTIONS);
 
   await endSessions(id);
 

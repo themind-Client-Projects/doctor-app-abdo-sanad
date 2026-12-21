@@ -3,10 +3,13 @@ import { prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { parseBody, percentage, serviceTypeSchema } from "@/lib/validation";
+import { SERVICE_TYPE_LABELS } from "@/lib/labels";
+import { roundShare, totalsHundred } from "@/lib/shares";
+import { logAction } from "@/server/services/audit";
 
 const createCommissionSchema = z
   .object({
-    contractId: z.string().trim().min(1, { message: "العقد ونوع الخدمة مطلوبان" }),
+    contractId: z.string({ message: "العقد ونوع الخدمة مطلوبان" }).trim().min(1, { message: "العقد ونوع الخدمة مطلوبان" }),
     serviceType: serviceTypeSchema,
     partnerShare: percentage,
     waridShare: percentage,
@@ -27,43 +30,21 @@ const createCommissionSchema = z
   // to save cleanly and then fail for every order of that partner — surfacing
   // only as a string inside a 200 OK, so revenue silently stopped moving.
   .refine(
-    (v) =>
-      v.partnerShare +
-        v.waridShare +
-        v.complexShare +
-        v.nurseShare +
-        v.driverShare +
-        // Counted here too, or POST could store a 120% rule that PUT's own
-        // merged check forbids and that settlement cannot pay out.
-        v.referralShare ===
-      100,
+    (v) => totalsHundred([v.partnerShare, v.waridShare, v.complexShare, v.nurseShare, v.driverShare, v.referralShare]),
     { message: "مجموع النسب يجب أن يساوي 100%", path: ["partnerShare"] }
   );
 
 // GET /api/commissions — List commission rules (req L210-230 ⭐)
 //
-// NOT cursor-paginated: `CommissionRule` has no `createdAt` column, so there is
-// no stable keyset to page over. It is bounded in practice by
-// @@unique([contractId, serviceType]) — at most one rule per service per
-// contract — but it still grows with the number of contracts. Paging it needs a
-// `createdAt` on the model first.
+// Whole, not paged: at most one open rule per service per contract, and the
+// screen searches and sorts it in the browser.
 export const GET = withAuth({ roles: ROLES.ADMIN }, async (req) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
-  // `?history=1` returns every version, newest first — "what was this partner's
-  // share last month" is exactly what versioning exists to answer.
-  const history = req.nextUrl.searchParams.get("history") === "1";
-  // Validated, not passed through: an unknown value would be a Prisma enum
-  // error (a 500) rather than a bad request.
-  const rawService = req.nextUrl.searchParams.get("serviceType");
-  const parsedService = rawService ? serviceTypeSchema.safeParse(rawService) : null;
-  const serviceFilter = parsedService?.success ? parsedService.data : undefined;
-
   const data = await prisma.commissionRule.findMany({
     // Only the version in force. Closed versions are history: showing them
     // beside live rules would read as several conflicting splits for one
-    // service. They stay reachable through the order that was settled under
-    // them, and through ?history=1 below.
-    where: history ? (serviceFilter ? { serviceType: serviceFilter } : {}) : { effectiveTo: null },
+    // service. They are listed by /api/commissions/by-contract/[contractId].
+    where: { effectiveTo: null, contract: { partner: { deletedAt: null } } },
     include: {
       contract: {
         select: {
@@ -76,9 +57,7 @@ export const GET = withAuth({ roles: ROLES.ADMIN }, async (req) => {
         },
       },
     },
-    orderBy: history
-      ? [{ contractId: "asc" }, { serviceType: "asc" }, { effectiveFrom: "desc" }]
-      : [{ contractId: "asc" }, { serviceType: "asc" }],
+    orderBy: [{ contractId: "asc" }, { serviceType: "asc" }],
   });
   return ok(data, { requestId });
 });
@@ -87,7 +66,7 @@ export const GET = withAuth({ roles: ROLES.ADMIN }, async (req) => {
 // The body used to be spread into create with no validation at all, so the
 // revenue split (the most critical config in the product) could be written with
 // missing or nonsense values.
-export const POST = withAuth({ roles: ROLES.ADMIN }, async (req) => {
+export const POST = withAuth({ roles: ROLES.ADMIN }, async (req, _ctx, identity) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
   const input = await parseBody(req, createCommissionSchema);
 
@@ -108,24 +87,36 @@ export const POST = withAuth({ roles: ROLES.ADMIN }, async (req) => {
 
   const contract = await prisma.contract.findUnique({
     where: { id: input.contractId },
-    select: { startDate: true },
+    select: { partner: { select: { name: true } } },
   });
   if (!contract) {
     return fail(ErrorCode.NOT_FOUND, 404, "العقد غير موجود", { requestId });
   }
 
-  const data = await prisma.commissionRule.create({
-    // Explicit allow-list — never spread the request body into Prisma.
-    data: {
-      contractId: input.contractId,
-      serviceType: input.serviceType,
-      partnerShare: input.partnerShare,
-      waridShare: input.waridShare,
-      complexShare: input.complexShare,
-      nurseShare: input.nurseShare,
-      driverShare: input.driverShare,
-      referralShare: input.referralShare,
-    },
+  const shares = {
+    partnerShare: roundShare(input.partnerShare),
+    waridShare: roundShare(input.waridShare),
+    complexShare: roundShare(input.complexShare),
+    nurseShare: roundShare(input.nurseShare),
+    driverShare: roundShare(input.driverShare),
+    referralShare: roundShare(input.referralShare),
+  };
+  const data = await prisma.$transaction(async (tx) => {
+    const rule = await tx.commissionRule.create({
+      data: { contractId: input.contractId, serviceType: input.serviceType, ...shares },
+    });
+    await logAction(
+      {
+        userId: identity.userId,
+        action: `إضافة نسب «${SERVICE_TYPE_LABELS[input.serviceType]}»`,
+        entityType: "commission_rule",
+        entityId: rule.id,
+        subject: contract.partner.name,
+        details: shares,
+      },
+      tx
+    );
+    return rule;
   });
 
   return ok(data, { status: 201, requestId });

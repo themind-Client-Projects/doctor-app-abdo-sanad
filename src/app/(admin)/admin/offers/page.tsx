@@ -2,13 +2,15 @@
 
 import { useCallback, useState } from "react";
 import { PercentSquare } from "lucide-react";
-import { useDashboardData } from "@/hooks/use-dashboard-data";
+import { useAllRows } from "@/hooks/use-all-rows";
 import { apiFetch, useMutation } from "@/hooks/use-mutation";
 import { DataTable, type Column } from "@/components/data/data-table";
 import { Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
 import { PageHeader, Pill, RowActions } from "@/components/data/crud-kit";
+import { SearchableSelect } from "@/components/data/searchable-select";
 import {
   CHANNEL_LABELS,
+  PARTNER_TYPE_LABELS,
   SERVICE_TYPE_KEYS,
   SERVICE_TYPE_LABELS,
   labelOf,
@@ -99,10 +101,9 @@ function isRunning(c: Campaign, now: number): boolean {
 }
 
 export default function OffersPage() {
-  const { data, isLoading, error, refetch } = useDashboardData<Campaign[]>({
-    url: "/api/campaigns",
-    params: { limit: "100" },
-  });
+  // Every offer, since the table searches and filters what it holds: past a
+  // hundred, one waiting for approval was on no page at all.
+  const { data, complete, isLoading, error, refetch } = useAllRows<Campaign>({ url: "/api/campaigns" });
 
   const [editing, setEditing] = useState<Campaign | null>(null);
   const [creating, setCreating] = useState(false);
@@ -112,11 +113,9 @@ export default function OffersPage() {
   const [rejectNote, setRejectNote] = useState("");
 
   // The providers an admin may attach an offer to.
-  const { data: partners } = useDashboardData<
-    { id: string; name: string; type: string }[]
-  >({
+  const { data: partners } = useAllRows<{ id: string; name: string; type: string }>({
     url: "/api/partners",
-    params: { status: "ACTIVE", limit: "100" },
+    params: { status: "ACTIVE" },
     enabled: creating || editing !== null,
   });
 
@@ -136,7 +135,9 @@ export default function OffersPage() {
     async () => {
       const body = {
         name: form.name,
-        description: form.description.trim() || undefined,
+        // Null, not absent: an absent field is left as it was, so a description
+        // could never be removed.
+        description: form.description.trim() || null,
         discountType: form.discountType,
         discountValue: Number(form.discountValue),
         // Whole Baghdad days, the last one included.
@@ -192,6 +193,9 @@ export default function OffersPage() {
       apiFetch(`/api/campaigns/${deleting!.id}`, { method: "DELETE" }),
     { successMessage: "تم حذف العرض", onSuccess: done },
   );
+
+  const value = Number(form.discountValue);
+  const overCap = form.discountType === "PERCENTAGE" && value > 100;
 
   const columns: Column<Campaign>[] = [
     {
@@ -302,22 +306,23 @@ export default function OffersPage() {
         isLoading={isLoading}
         error={error}
         onRetry={refetch}
-        searchable={(r) => `${r.name} ${r.description ?? ""}`}
-        searchPlaceholder="بحث عن عرض..."
+        isPartial={Boolean(data) && !complete}
+        searchable={(r) => `${r.name} ${r.description ?? ""} ${r.partner?.name ?? "عرض المنصّة"}`}
+        searchPlaceholder="بحث بالعرض أو المزوّد..."
         filters={[
           {
             key: "channel",
             label: "كل الواجهات",
             options: [
               ...optionsOf(CHANNEL_LABELS),
-              { value: "__all", label: "كل الواجهات" },
+              { value: "__all", label: "مشترك بين الواجهات" },
             ],
             match: (r, v) =>
               v === "__all" ? r.channel === null : r.channel === v,
           },
           {
             key: "review",
-            label: "كل العروض",
+            label: "كل المراجعات",
             options: [
               { value: "PENDING", label: "بانتظار الموافقة" },
               { value: "APPROVED", label: "معتمد" },
@@ -356,7 +361,11 @@ export default function OffersPage() {
               <button
                 type="button"
                 disabled={reviewing}
-                onClick={() => setRejecting(r)}
+                onClick={() => {
+                  // A reason typed for another offer and abandoned.
+                  setRejectNote("");
+                  setRejecting(r);
+                }}
                 aria-label={`رفض ${r.name}`}
                 className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-destructive hover:bg-destructive/10 disabled:opacity-40"
               >
@@ -396,7 +405,14 @@ export default function OffersPage() {
         onClose={close}
         onSubmit={() => void save()}
         isPending={saving}
-        submitDisabled={!form.startDate || !form.endDate || form.endDate < form.startDate}
+        submitDisabled={
+          form.name.trim() === "" ||
+          !(value > 0) ||
+          overCap ||
+          !form.startDate ||
+          !form.endDate ||
+          form.endDate < form.startDate
+        }
       >
         <Field label="اسم العرض" htmlFor="o-name">
           <input
@@ -434,11 +450,16 @@ export default function OffersPage() {
               <option value="FIXED">مبلغ ثابت د.ع</option>
             </select>
           </Field>
-          <Field label="قيمة الخصم" htmlFor="o-value">
+          <Field
+            label="قيمة الخصم"
+            htmlFor="o-value"
+            hint={overCap ? "النسبة لا تتجاوز 100%" : form.discountType === "PERCENTAGE" ? "من 1 إلى 100" : undefined}
+          >
             <input
               id="o-value"
               type="number"
               min={0}
+              max={form.discountType === "PERCENTAGE" ? 100 : undefined}
               dir="ltr"
               className={fieldClass}
               value={form.discountValue}
@@ -501,25 +522,24 @@ export default function OffersPage() {
           htmlFor="o-partner"
           hint="يظهر العرض باسمه ويُطبّق خصمه عنده فقط — اتركه فارغاً لعرض المنصّة"
         >
-          <select
+          <SearchableSelect
             id="o-partner"
-            className={fieldClass}
             value={form.partnerId}
-            onChange={(e) =>
-              setForm((f) => ({ ...f, partnerId: e.target.value }))
-            }
-          >
-            <option value="">عرض المنصّة (كل المزوّدين)</option>
-            {editing?.partner &&
-            !(partners ?? []).some((p) => p.id === editing.partner!.id) ? (
-              <option value={editing.partner.id}>{editing.partner.name}</option>
-            ) : null}
-            {(partners ?? []).map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
+            options={[
+              // An offer's own provider may since have been paused.
+              ...(editing?.partner && !(partners ?? []).some((p) => p.id === editing.partner!.id)
+                ? [{ value: editing.partner.id, label: editing.partner.name }]
+                : []),
+              ...(partners ?? []).map((p) => ({
+                value: p.id,
+                label: p.name,
+                hint: labelOf(PARTNER_TYPE_LABELS, p.type),
+              })),
+            ]}
+            onChange={(v) => setForm((f) => ({ ...f, partnerId: v }))}
+            placeholder="عرض المنصّة (كل المزوّدين)"
+            searchPlaceholder="ابحث عن مزوّد..."
+          />
         </Field>
 
         <Field
@@ -614,7 +634,7 @@ export default function OffersPage() {
             id="o-reject"
             rows={2}
             maxLength={500}
-            className={fieldClass}
+            className={`${fieldClass} h-auto py-2`}
             value={rejectNote}
             onChange={(e) => setRejectNote(e.target.value)}
           />

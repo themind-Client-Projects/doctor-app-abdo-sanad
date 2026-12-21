@@ -1,36 +1,22 @@
-import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
-import { amount, parseBody, serviceTypeSchema } from "@/lib/validation";
+import { parseBody } from "@/lib/validation";
+import { SERVICE_TYPE_LABELS } from "@/lib/labels";
+import { logAction } from "@/server/services/audit";
+import { pricingSchema } from "./schema";
 
-const createPricingSchema = z
-  .object({
-    serviceType: serviceTypeSchema,
-    basePrice: amount,
-    sanadPrice: amount.nullish(),
-    complexPrice: amount.nullish(),
-    discountPercent: amount.nullish(),
-    isActive: z.boolean().default(true),
-  })
-  .strict();
-
-// GET /api/pricing — NOT cursor-paginated: `PriceConfig` has no `createdAt`
-// column, so there is no stable keyset to page over. It is genuinely bounded —
-// `serviceType` is @unique, so the table holds at most one row per member of the
-// ServiceType enum (14 today) and cannot grow past that.
+// GET /api/pricing — NOT cursor-paginated: `serviceType` is @unique, so the
+// table holds at most one row per member of the ServiceType enum (14 today).
+// Ordered by it, or a row moved to the bottom of the table when it was edited.
 export const GET = withAuth({ roles: ROLES.ADMIN }, async (req) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
-
-  const data = await prisma.priceConfig.findMany();
-  return ok(data, { requestId });
+  return ok(await prisma.priceConfig.findMany({ orderBy: { serviceType: "asc" } }), { requestId });
 });
 
-// POST /api/pricing — the body used to be spread into create, so prices were
-// written with no type checking at all.
-export const POST = withAuth({ roles: ROLES.ADMIN }, async (req) => {
+export const POST = withAuth({ roles: ROLES.ADMIN }, async (req, _ctx, identity) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
-  const input = await parseBody(req, createPricingSchema);
+  const input = await parseBody(req, pricingSchema);
 
   // One row per service, enforced by @unique. Checked here so the answer names
   // the actual problem — "this service already has a price, edit it" — instead
@@ -48,16 +34,30 @@ export const POST = withAuth({ roles: ROLES.ADMIN }, async (req) => {
     );
   }
 
-  const data = await prisma.priceConfig.create({
-    // Explicit allow-list — never spread the request body into Prisma.
-    data: {
-      serviceType: input.serviceType,
-      basePrice: input.basePrice,
-      sanadPrice: input.sanadPrice ?? null,
-      complexPrice: input.complexPrice ?? null,
-      discountPercent: input.discountPercent ?? null,
-      isActive: input.isActive,
-    },
+  const data = await prisma.$transaction(async (tx) => {
+    const row = await tx.priceConfig.create({
+      // Explicit allow-list — never spread the request body into Prisma.
+      data: {
+        serviceType: input.serviceType,
+        basePrice: input.basePrice,
+        sanadPrice: input.sanadPrice ?? null,
+        complexPrice: input.complexPrice ?? null,
+        discountPercent: input.discountPercent ?? null,
+        isActive: input.isActive,
+      },
+    });
+    await logAction(
+      {
+        userId: identity.userId,
+        action: "إضافة سعر خدمة",
+        entityType: "price",
+        entityId: row.id,
+        subject: SERVICE_TYPE_LABELS[input.serviceType],
+        details: { basePrice: input.basePrice, sanadPrice: input.sanadPrice, complexPrice: input.complexPrice, discountPercent: input.discountPercent },
+      },
+      tx
+    );
+    return row;
   });
 
   return ok(data, { status: 201, requestId });

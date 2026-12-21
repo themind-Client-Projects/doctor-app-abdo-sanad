@@ -1,5 +1,7 @@
 import { Prisma, type ServiceType } from "@prisma/client";
 import { TX_OPTIONS, prisma } from "@/lib/prisma";
+import { formatCurrency, formatDate } from "@/lib/format";
+import { logAction } from "./audit";
 import { InsufficientBalance, creditWallet, debitWallet } from "./patient-wallet";
 
 /**
@@ -23,6 +25,14 @@ import { InsufficientBalance, creditWallet, debitWallet } from "./patient-wallet
  */
 
 const D = Prisma.Decimal;
+
+/**
+ * How a membership's two movements are worded in the patient's ledger. The
+ * owner's revenue reads them back by it: `pricePaid` knows neither a refund nor
+ * when a renewal was paid.
+ */
+export const MEMBERSHIP_PAYMENT_TEXT = "اشتراك ";
+export const MEMBERSHIP_REFUND_TEXT = "استرداد عضوية ";
 
 export class MembershipError extends Error {
   constructor(
@@ -202,8 +212,12 @@ export async function purchaseMembership(params: {
     if (existing && existing.planId !== plan.id) {
       throw new MembershipError(
         "ALREADY_MEMBER",
-        `لديك عضوية «${existing.planName}» سارية حتى ${formatDay(existing.expiresAt)} — ` +
-          `يمكنك تجديدها أو انتظار انتهائها قبل الاشتراك بباقة أخرى`
+        // Read by the patient buying, or by the owner granting.
+        params.grantedBy !== undefined
+          ? `لدى المريض عضوية «${existing.planName}» سارية حتى ${formatDate(existing.expiresAt)} — ` +
+            `أنهِها أو انتظر انتهاءها قبل منح باقة أخرى`
+          : `لديك عضوية «${existing.planName}» سارية حتى ${formatDate(existing.expiresAt)} — ` +
+            `يمكنك تجديدها أو انتظار انتهائها قبل الاشتراك بباقة أخرى`
       );
     }
 
@@ -218,22 +232,27 @@ export async function purchaseMembership(params: {
             {
               userId: params.userId,
               amount: plan.price,
-              description: `اشتراك ${plan.name}`,
+              description: `${MEMBERSHIP_PAYMENT_TEXT}${plan.name}`,
             },
             tx
           );
 
-    if (granted) {
-      await tx.activityLog.create({
-        data: {
+    /** After the row exists, so the log can point at it. */
+    const logGrant = async (membershipId: string) => {
+      if (!granted) return;
+      const patient = await tx.user.findUnique({ where: { id: params.userId }, select: { name: true, phone: true } });
+      await logAction(
+        {
           userId: params.grantedBy!,
-          action: existing ? `تمديد عضوية مجانية — ${plan.name}` : `منح عضوية مجانية — ${plan.name}`,
+          action: existing ? `تمديد عضوية مجاناً — ${plan.name}` : `منح عضوية مجانية — ${plan.name}`,
           entityType: "membership",
-          entityId: existing?.id ?? null,
-          details: { patientId: params.userId, planId: plan.id, planCode: plan.code },
+          entityId: membershipId,
+          subject: patient?.name ?? patient?.phone,
+          details: { patientId: params.userId, planCode: plan.code },
         },
-      });
-    }
+        tx
+      );
+    };
 
     // ── Renewal: one row, a longer period, more visits ─────────────────────
     if (existing) {
@@ -258,6 +277,7 @@ export async function purchaseMembership(params: {
         });
       }
 
+      await logGrant(existing.id);
       await notifyMembership(tx, params.userId, plan.name, expiresAt, true);
 
       return {
@@ -301,6 +321,7 @@ export async function purchaseMembership(params: {
       include: MEMBERSHIP_INCLUDE,
     });
 
+    await logGrant(membership.id);
     await notifyMembership(tx, params.userId, plan.name, expiresAt, false);
 
     return { membership, walletBalance: wallet?.balance ?? null, renewed: false };
@@ -318,15 +339,10 @@ function notifyMembership(
     data: {
       userId,
       title: renewed ? "تم تجديد عضويتك" : "تم تفعيل عضويتك",
-      body: `${planName} — سارية حتى ${formatDay(expiresAt)}`,
+      body: `${planName} — سارية حتى ${formatDate(expiresAt)}`,
       type: "membership",
     },
   });
-}
-
-/** `2026-09-13`. Rendering belongs to the client; this is for a stored string. */
-function formatDay(date: Date): string {
-  return date.toISOString().slice(0, 10);
 }
 
 /**
@@ -355,7 +371,7 @@ export async function terminateMembership(params: {
   return prisma.$transaction(async (tx) => {
     const membership = await tx.membership.findFirst({
       where: { id: params.membershipId, status: "ACTIVE" },
-      select: { id: true, userId: true, planName: true, pricePaid: true, expiresAt: true },
+      select: { id: true, userId: true, planName: true, pricePaid: true, expiresAt: true, user: { select: { name: true, phone: true } } },
     });
     if (!membership) {
       throw new MembershipError("PLAN_NOT_FOUND", "العضوية غير موجودة أو منتهية مسبقاً");
@@ -365,7 +381,7 @@ export async function terminateMembership(params: {
     if (refund.lt(0) || refund.gt(membership.pricePaid)) {
       throw new MembershipError(
         "REFUND_TOO_LARGE",
-        `الاسترداد لا يتجاوز المبلغ المدفوع (${membership.pricePaid.toString()} د.ع)`
+        `الاسترداد لا يتجاوز المبلغ المدفوع (${formatCurrency(membership.pricePaid.toString())})`
       );
     }
 
@@ -397,21 +413,23 @@ export async function terminateMembership(params: {
           userId: membership.userId,
           amount: refund,
           reason: "REFUND",
-          description: `استرداد عضوية ${membership.planName}`,
+          description: `${MEMBERSHIP_REFUND_TEXT}${membership.planName}`,
         },
         tx
       );
     }
 
-    await tx.activityLog.create({
-      data: {
+    await logAction(
+      {
         userId: params.adminId,
         action: `إنهاء عضوية — ${membership.planName}`,
         entityType: "membership",
         entityId: membership.id,
+        subject: membership.user.name ?? membership.user.phone,
         details: { reason: params.reason, refund: refund.toString(), patientId: membership.userId },
       },
-    });
+      tx
+    );
 
     await tx.notification.create({
       data: {
@@ -419,7 +437,7 @@ export async function terminateMembership(params: {
         title: "تم إنهاء عضويتك",
         body:
           refund.gt(0)
-            ? `${membership.planName} — أُعيد ${refund.toString()} د.ع إلى محفظتك`
+            ? `${membership.planName} — أُعيد ${formatCurrency(refund.toString())} إلى محفظتك`
             : membership.planName,
         type: "membership",
       },

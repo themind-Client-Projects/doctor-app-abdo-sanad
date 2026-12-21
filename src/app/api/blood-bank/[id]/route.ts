@@ -1,7 +1,9 @@
-import { prisma } from "@/lib/prisma";
+import { TX_OPTIONS, prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
+import { OPEN_BLOOD_STATUSES } from "@/lib/blood-donor";
 import { parseBody } from "@/lib/validation";
+import { changesOf, logAction } from "@/server/services/audit";
 import { REQUESTER_FIELDS_MESSAGE, updateBloodBankRequestSchema } from "@/server/services/blood-bank";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -34,17 +36,7 @@ export const PATCH = withAuth<Ctx>(
     const { id } = await params;
     const input = await parseBody(req, updateBloodBankRequestSchema);
 
-    const existing = await prisma.bloodBankRequest.findUnique({
-      where: { id },
-      select: {
-        id: true,
-        requestType: true,
-        operationType: true,
-        bagsNeeded: true,
-        operationPlace: true,
-        donorId: true,
-      },
-    });
+    const existing = await prisma.bloodBankRequest.findUnique({ where: { id } });
     if (!existing) {
       return fail(ErrorCode.NOT_FOUND, 404, "غير موجود", { requestId });
     }
@@ -58,21 +50,38 @@ export const PATCH = withAuth<Ctx>(
     // meant to act on it. The merged row is what has to be valid.
     const merged = {
       requestType: input.requestType ?? existing.requestType,
-      operationType: input.operationType ?? existing.operationType,
-      bagsNeeded: input.bagsNeeded ?? existing.bagsNeeded,
-      operationPlace: input.operationPlace ?? existing.operationPlace,
+      // `null` clears the column, so it must count as empty here: `??` read the
+      // stored value back and let a request be saved with no operation at all.
+      operationType: input.operationType === undefined ? existing.operationType : input.operationType,
+      bagsNeeded: input.bagsNeeded === undefined ? existing.bagsNeeded : input.bagsNeeded,
+      operationPlace: input.operationPlace === undefined ? existing.operationPlace : input.operationPlace,
     };
     // A «طلب تنسيق التبرع» from the public donor list (#53) names its donor
     // and carries no operation yet: the employee gets those details on the
     // call. Holding it to the rule would leave staff unable even to move its
     // status.
-    const coordination = Boolean(input.donorId ?? existing.donorId);
+    const coordination = Boolean(existing.donorId);
+    // Only when the edit touches those fields. Older rows never had them, and
+    // checking every patch meant such a request could not even be cancelled.
+    const touchesRule = ["requestType", "operationType", "bagsNeeded", "operationPlace"].some(
+      (key) => input[key as keyof typeof input] !== undefined
+    );
     if (
+      touchesRule &&
       merged.requestType === "REQUESTER" &&
       !coordination &&
       !(merged.operationType && merged.bagsNeeded && merged.operationPlace)
     ) {
       return fail(ErrorCode.VALIDATION_FAILED, 400, REQUESTER_FIELDS_MESSAGE, { requestId });
+    }
+
+    // A match names a donor from the approved list, not any id a client sends.
+    if (input.donorId && input.donorId !== existing.donorId) {
+      const donor = await prisma.bloodBankRequest.findFirst({
+        where: { id: input.donorId, requestType: "DONOR", approvedAt: { not: null }, status: { not: "cancelled" } },
+        select: { id: true },
+      });
+      if (!donor) return fail(ErrorCode.INVALID_REFERENCE, 422, "المتبرع غير معتمد أو لم يعد في القائمة", { requestId });
     }
 
     // `broadcastAt` is DERIVED, never sent: it records when the case actually
@@ -81,42 +90,69 @@ export const PATCH = withAuth<Ctx>(
     const broadcastAt = input.status === "broadcast" ? new Date() : undefined;
 
     // `undefined` leaves a column untouched in Prisma.
-    const data = await prisma.bloodBankRequest.update({
-      where: { id },
-      data: {
-        broadcastAt,
-        requestType: input.requestType,
-        fullName: input.fullName,
-        phone: input.phone,
-        photoUrl: input.photoUrl,
-        age: input.age,
-        gender: input.gender,
-        residence: input.residence,
-        landmark: input.landmark,
-        bloodType: input.bloodType,
-        governorateId: input.governorateId,
-        lastDonation: input.lastDonation,
-        operationType: input.operationType,
-        bagsNeeded: input.bagsNeeded,
-        operationPlace: input.operationPlace,
-        notes: input.notes,
-        status: input.status,
-        donorId: input.donorId,
-        donorName: input.donorName,
-        drawAppointment: input.drawAppointment,
-        testStatus: input.testStatus,
-        deliveryStatus: input.deliveryStatus,
-        area: input.area,
-        // #53 — «لا يظهر في القائمة إلا بعد اعتماد استمارته من الأدمن». Approval
-        // is a donor form's alone, and records who approved it and when.
-        ...(input.approved === undefined || merged.requestType !== "DONOR"
-          ? {}
-          : input.approved
-            ? { approvedAt: new Date(), approvedById: identity.userId }
-            : { approvedAt: null, approvedById: null }),
-      },
-      include: { governorate: { select: { id: true, name: true } } },
-    });
+    const data = await prisma.$transaction(async (tx) => {
+      const updated = await tx.bloodBankRequest.update({
+        where: { id },
+        data: {
+          broadcastAt,
+          requestType: input.requestType,
+          fullName: input.fullName,
+          phone: input.phone,
+          photoUrl: input.photoUrl,
+          age: input.age,
+          gender: input.gender,
+          residence: input.residence,
+          landmark: input.landmark,
+          bloodType: input.bloodType,
+          governorateId: input.governorateId,
+          lastDonation: input.lastDonation,
+          operationType: input.operationType,
+          bagsNeeded: input.bagsNeeded,
+          operationPlace: input.operationPlace,
+          notes: input.notes,
+          status: input.status,
+          donorId: input.donorId,
+          donorName: input.donorName,
+          drawAppointment: input.drawAppointment,
+          testStatus: input.testStatus,
+          deliveryStatus: input.deliveryStatus,
+          area: input.area,
+          // #53 — «لا يظهر في القائمة إلا بعد اعتماد استمارته من الأدمن». Approval
+          // is a donor form's alone, and records who approved it and when.
+          ...(input.approved === undefined || merged.requestType !== "DONOR"
+            ? {}
+            : input.approved
+              ? { approvedAt: new Date(), approvedById: identity.userId }
+              : { approvedAt: null, approvedById: null }),
+        },
+        include: { governorate: { select: { id: true, name: true } } },
+      });
+      const { approved, donorId: _donor, ...fields } = input;
+      const changes = changesOf<Record<string, unknown>>(
+        { ...existing, approved: existing.approvedAt !== null },
+        { ...fields, ...(merged.requestType === "DONOR" ? { approved } : {}) }
+      );
+      if (Object.keys(changes).length > 0) {
+        await logAction(
+          {
+            userId: identity.userId,
+            action: changes.approved
+              ? approved
+                ? "اعتماد متبرع بالدم"
+                : "إلغاء اعتماد متبرع بالدم"
+              : changes.status
+                ? "تغيير حالة طلب دم"
+                : "تعديل استمارة مصرف الدم",
+            entityType: "blood_bank",
+            entityId: id,
+            subject: updated.fullName,
+            changes,
+          },
+          tx
+        );
+      }
+      return updated;
+    }, TX_OPTIONS);
 
     return ok(data, { requestId });
   }
@@ -133,13 +169,13 @@ export const PATCH = withAuth<Ctx>(
 // specialty, appointment): `BloodBankRequest` carries no `deletedAt`, and
 // adding a soft-delete column for one model would leave every other reader of
 // this table — none of which filter on it — silently showing deleted rows.
-export const DELETE = withAuth<Ctx>({ roles: ROLES.OPERATIONS }, async (req, { params }) => {
+export const DELETE = withAuth<Ctx>({ roles: ROLES.OPERATIONS }, async (req, { params }, identity) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
   const { id } = await params;
 
   const existing = await prisma.bloodBankRequest.findUnique({
     where: { id },
-    select: { id: true, status: true, donorName: true },
+    select: { id: true, status: true, fullName: true },
   });
   if (!existing) {
     return fail(ErrorCode.NOT_FOUND, 404, "الطلب غير موجود", { requestId });
@@ -156,7 +192,27 @@ export const DELETE = withAuth<Ctx>({ roles: ROLES.OPERATIONS }, async (req, { p
     );
   }
 
-  await prisma.bloodBankRequest.delete({ where: { id } });
+  // A donor's form that an open request asked for by name: deleting it left the
+  // request pointing at nobody.
+  const wanted = await prisma.bloodBankRequest.count({
+    where: { donorId: id, status: { in: [...OPEN_BLOOD_STATUSES] } },
+  });
+  if (wanted > 0) {
+    return fail(
+      ErrorCode.BUSINESS_RULE_VIOLATION,
+      422,
+      "هذا المتبرع مطلوب في طلب دم مفتوح — أغلق الطلب أو غيّر متبرعه أولاً",
+      { requestId }
+    );
+  }
+
+  await prisma.$transaction(async (tx) => {
+    await tx.bloodBankRequest.delete({ where: { id } });
+    await logAction(
+      { userId: identity.userId, action: "حذف سجل من مصرف الدم", entityType: "blood_bank", entityId: id, subject: existing.fullName },
+      tx
+    );
+  }, TX_OPTIONS);
 
   return ok({ message: "تم حذف الطلب" }, { requestId });
 });

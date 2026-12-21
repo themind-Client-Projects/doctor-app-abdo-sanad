@@ -25,33 +25,30 @@ export function useServerFilters<T extends Record<string, string>>(
   initial: T,
   delayMs = 300
 ) {
-  // Seeded from the URL, once, so a screen reached from the global search with
-  // `?q=...` opens already filtered instead of showing the unfiltered list and
-  // silently dropping the query. Read with the platform guard because this hook
-  // also runs in tests and on the server during the first render pass.
-  //
-  // `useState`'s initializer runs once, which is exactly the intent: this is a
-  // starting point, not a binding. Typing afterwards must not be fought by the
-  // URL, and `reset` clears to `initial`, not back to the seed.
-  const seeded = useState<T>(() => {
-    if (typeof window === "undefined") return initial;
-    const params = new URLSearchParams(window.location.search);
-    const next = { ...initial };
-    let changed = false;
-    for (const key of Object.keys(initial)) {
-      const value = params.get(key);
-      if (value) {
-        (next as Record<string, string>)[key] = value;
-        changed = true;
-      }
-    }
-    return changed ? next : initial;
-  })[0];
-
   /** What the controls show — updated on every keystroke. */
-  const [values, setValues] = useState<T>(seeded);
+  const [values, setValues] = useState<T>(initial);
   /** What the server is asked for — updated once typing stops. */
-  const [settled, setSettled] = useState<T>(seeded);
+  const [settled, setSettled] = useState<T>(initial);
+
+  // Seeded from the URL, once, so a screen reached with `?q=...` opens already
+  // filtered. After the first render, not during it: the server knows no URL
+  // here, so reading it in the initial state made the two disagree and React
+  // threw the server's page away.
+  //
+  // A starting point, not a binding: typing afterwards must not be fought by
+  // the URL, and `reset` clears to `initial`, not back to the seed.
+  useEffect(() => {
+    const url = new URLSearchParams(window.location.search);
+    const seed: Record<string, string> = {};
+    for (const key of Object.keys(initial)) {
+      const value = url.get(key);
+      if (value) seed[key] = value;
+    }
+    if (Object.keys(seed).length === 0) return;
+    setValues((v) => ({ ...v, ...seed }));
+    setSettled((v) => ({ ...v, ...seed }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     const timer = setTimeout(() => setSettled(values), delayMs);

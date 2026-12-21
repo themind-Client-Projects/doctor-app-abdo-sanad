@@ -1,8 +1,9 @@
 import { z } from "zod";
-import { prisma } from "@/lib/prisma";
+import { TX_OPTIONS, prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ok } from "@/lib/api-response";
 import { parseBody } from "@/lib/validation";
+import { logAction } from "@/server/services/audit";
 
 /**
  * Medical specialties — the filter row on the patient home and the doctor
@@ -46,21 +47,28 @@ export const GET = withAuth({ roles: ROLES.ADMIN }, async (req) => {
   return ok(data, { requestId });
 });
 
-export const POST = withAuth({ roles: ROLES.ADMIN }, async (req) => {
+export const POST = withAuth({ roles: ROLES.ADMIN }, async (req, _ctx, identity) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
   const input = await parseBody(req, createSchema);
 
   // `slug` is @unique — a duplicate raises P2002, mapped to 409 by withAuth.
-  const data = await prisma.specialty.create({
-    data: {
-      slug: input.slug,
-      name: input.name,
-      icon: input.icon ?? null,
-      color: input.color ?? null,
-      sortOrder: input.sortOrder,
-      isActive: input.isActive,
-    },
-  });
+  const data = await prisma.$transaction(async (tx) => {
+    const row = await tx.specialty.create({
+      data: {
+        slug: input.slug,
+        name: input.name,
+        icon: input.icon ?? null,
+        color: input.color ?? null,
+        sortOrder: input.sortOrder,
+        isActive: input.isActive,
+      },
+    });
+    await logAction(
+      { userId: identity.userId, action: "إضافة تخصص", entityType: "specialty", entityId: row.id, subject: row.name },
+      tx
+    );
+    return row;
+  }, TX_OPTIONS);
 
   return ok(data, { status: 201, requestId });
 });

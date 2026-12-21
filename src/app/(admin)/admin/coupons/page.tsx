@@ -3,13 +3,16 @@
 import { useCallback, useState } from "react";
 import { Ticket, TicketCheck, TicketPercent } from "lucide-react";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
+import { useServerList } from "@/hooks/use-server-list";
 import { useServerFilters } from "@/hooks/use-server-filters";
 import { apiFetch, useMutation } from "@/hooks/use-mutation";
 import { DataTable, type Column } from "@/components/data/data-table";
 import { Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
 import { PageHeader, Pill, RowActions, StatTile, type PillTone } from "@/components/data/crud-kit";
 import { ServerFilterBar } from "@/components/data/server-filter-bar";
-import { formatCurrency, formatDate, formatNumber } from "@/lib/format";
+import { dayInputFromNow, dayInputOf, windowEndIso } from "@/lib/date-window";
+import { SERVICE_TYPE_LABELS, labelOf } from "@/lib/labels";
+import { formatCurrency, formatDate, formatDateTime, formatNumber } from "@/lib/format";
 
 // ─────────────────────────────────────────────────────────────
 // الكوبونات
@@ -50,7 +53,7 @@ type Draft = {
 };
 
 /** `<input type="date">` works in YYYY-MM-DD; a month from today by default. */
-const inAMonth = () => new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
+const inAMonth = () => dayInputFromNow(30);
 
 const EMPTY: Draft = {
   code: "",
@@ -76,15 +79,15 @@ const valueLabel = (c: Pick<Coupon, "discountType" | "discountValue">) =>
 
 export default function CouponsPage() {
   const filters = useServerFilters(EMPTY_FILTERS);
-  const { data, meta, isLoading, error, refetch } = useDashboardData<Coupon[]>({
+  const { data, summary, isPartial, isLoading, error, refetch } = useServerList<Coupon, Summary>({
     url: "/api/coupons",
-    params: { limit: "100", ...filters.params },
+    params: filters.params,
   });
-  const summary = (meta?.summary ?? null) as Summary | null;
 
   const [editing, setEditing] = useState<Coupon | null>(null);
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState<Coupon | null>(null);
+  const [viewing, setViewing] = useState<Coupon | null>(null);
   const [draft, setDraft] = useState<Draft>(EMPTY);
 
   const close = useCallback(() => {
@@ -108,7 +111,7 @@ export default function CouponsPage() {
         maxUses: Number(draft.maxUses || 0),
         // End of the chosen day in Baghdad, not midnight UTC — a coupon marked
         // "valid until the 30th" must still work on the evening of the 30th.
-        expiresAt: new Date(`${draft.expiresAt}T23:59:59+03:00`).toISOString(),
+        expiresAt: windowEndIso(draft.expiresAt),
         isActive: draft.isActive,
       };
       return editing
@@ -120,7 +123,7 @@ export default function CouponsPage() {
 
   const { mutate: remove, isPending: removing } = useMutation(
     async () => apiFetch(`/api/coupons/${deleting!.id}`, { method: "DELETE" }),
-    { successMessage: "تم تنفيذ الطلب", onSuccess: done }
+    { successMessage: deleting && deleting.usedCount > 0 ? "أُوقف الكوبون" : "تم حذف الكوبون", onSuccess: done }
   );
 
   const value = Number(draft.discountValue);
@@ -188,7 +191,7 @@ export default function CouponsPage() {
         }}
       />
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
+      <div className="grid grid-cols-2 gap-3">
         <StatTile
           icon={Ticket}
           label="مرات الاستخدام"
@@ -231,23 +234,35 @@ export default function CouponsPage() {
         isLoading={isLoading}
         error={error}
         onRetry={refetch}
+        isPartial={isPartial}
         emptyMessage={filters.isActive ? "لا كوبونات تطابق البحث" : "لا توجد كوبونات بعد"}
         actions={(c) => (
-          <RowActions
-            label={c.code}
-            onEdit={() => {
-              setEditing(c);
-              setDraft({
-                code: c.code,
-                discountType: c.discountType,
-                discountValue: String(c.discountValue),
-                maxUses: String(c.maxUses),
-                expiresAt: c.expiresAt.slice(0, 10),
-                isActive: c.isActive,
-              });
-            }}
-            onDelete={() => setDeleting(c)}
-          />
+          <div className="flex items-center justify-end gap-1">
+            <button
+              type="button"
+              onClick={() => setViewing(c)}
+              className="whitespace-nowrap rounded-lg px-2 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            >
+              من استخدمه
+            </button>
+            <RowActions
+              label={c.code}
+              onEdit={() => {
+                setEditing(c);
+                setDraft({
+                  code: c.code,
+                  discountType: c.discountType,
+                  discountValue: String(c.discountValue),
+                  maxUses: String(c.maxUses),
+                  expiresAt: dayInputOf(c.expiresAt),
+                  isActive: c.isActive,
+                });
+              }}
+              // A used coupon is stopped, not deleted; stopped already, there is
+              // nothing left for the button to do.
+              onDelete={c.usedCount > 0 && !c.isActive ? undefined : () => setDeleting(c)}
+            />
+          </div>
         )}
       />
 
@@ -350,6 +365,86 @@ export default function CouponsPage() {
         onSubmit={() => void remove()}
         isPending={removing}
       />
+
+      <CouponDetail coupon={viewing} onClose={() => setViewing(null)} />
     </div>
+  );
+}
+
+/* --------------------------------- detail --------------------------------- */
+
+type Redemption = {
+  id: string;
+  amount: number;
+  redeemedAt: string;
+  user: { name: string | null; phone: string | null } | null;
+  order: { orderNumber: string; serviceType: string; totalAmount: number | null } | null;
+};
+
+/** Who was given the discount, on which order, and how much it came to. */
+function CouponDetail({ coupon, onClose }: { coupon: Coupon | null; onClose: () => void }) {
+  const { data, isLoading, error, refetch } = useDashboardData<{ redemptions: Redemption[] }>({
+    url: `/api/coupons/${coupon?.id}`,
+    enabled: coupon !== null,
+  });
+  const rows = data?.redemptions ?? [];
+  const total = rows.reduce((sum, r) => sum + Number(r.amount), 0);
+
+  return (
+    <FormDialog
+      open={coupon !== null}
+      title={`استخدامات ${coupon?.code ?? ""}`}
+      description={coupon ? `خصم ${valueLabel(coupon)} — ينتهي ${formatDate(coupon.expiresAt)}` : undefined}
+      onClose={onClose}
+      onSubmit={onClose}
+      readOnly
+    >
+      {error ? (
+        <div className="py-6 text-center">
+          <p className="text-sm text-destructive">تعذّر التحميل</p>
+          <button type="button" onClick={() => void refetch()} className="mt-2 text-xs font-medium text-primary hover:underline">
+            إعادة المحاولة
+          </button>
+        </div>
+      ) : isLoading ? (
+        <p className="py-6 text-center text-sm text-muted-foreground">جارٍ التحميل…</p>
+      ) : rows.length === 0 ? (
+        <p className="py-6 text-center text-sm text-muted-foreground">لا استخدام مسجَّل لهذا الكوبون</p>
+      ) : (
+        <>
+          <p className="text-xs text-muted-foreground">
+            {rows.length >= 50 ? "آخر 50 استخداماً" : `${formatNumber(rows.length)} استخدام`} — خصومات بقيمة{" "}
+            {formatCurrency(total)}
+          </p>
+          <ul className="max-h-80 divide-y divide-border overflow-y-auto rounded-xl border border-border">
+            {rows.map((r) => (
+              <li key={r.id} className="flex items-start justify-between gap-3 px-3 py-2.5">
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-medium text-foreground">
+                    {r.user?.name ?? r.user?.phone ?? "حساب محذوف"}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {r.order ? (
+                      <>
+                        <bdi>{r.order.orderNumber}</bdi> · {labelOf(SERVICE_TYPE_LABELS, r.order.serviceType)}
+                      </>
+                    ) : (
+                      "بلا طلب"
+                    )}
+                  </p>
+                  <p className="text-xs text-muted-foreground">{formatDateTime(r.redeemedAt)}</p>
+                </div>
+                <div className="shrink-0 text-end">
+                  <p className="text-sm font-semibold tabular-nums">− {formatCurrency(r.amount)}</p>
+                  {r.order?.totalAmount != null ? (
+                    <p className="text-xs text-muted-foreground">دفع {formatCurrency(r.order.totalAmount)}</p>
+                  ) : null}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </FormDialog>
   );
 }

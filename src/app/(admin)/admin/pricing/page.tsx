@@ -12,10 +12,6 @@ import { formatCurrency, formatNumber } from "@/lib/format";
 
 // ─────────────────────────────────────────────────────────────
 // إدارة الأسعار (req L231-238)
-//
-// The page fetched /api/pricing and then rendered static cards, so the data was
-// never shown and nothing could be edited. /api/pricing has had full CRUD all
-// along — this wires the screen to it.
 // ─────────────────────────────────────────────────────────────
 
 const SERVICE_LABELS: Record<string, string> = SERVICE_TYPE_LABELS;
@@ -83,10 +79,19 @@ export default function PricingPage() {
     refetch?.();
   }, [close, refetch]);
 
+  // A blank price was sent as Number("") — zero — and the service went free.
+  const badPrice = (v: string, required = false) => (v.trim() === "" ? required : !(Number(v) > 0));
+  const off = Number(form.discountPercent);
+  const invalid =
+    !form.serviceType ||
+    badPrice(form.basePrice, true) ||
+    badPrice(form.sanadPrice) ||
+    badPrice(form.complexPrice) ||
+    !(off >= 0 && off <= 100);
+
   const { mutate: save, isPending: saving } = useMutation(
     async () => {
       const body = {
-        serviceType: form.serviceType,
         basePrice: Number(form.basePrice),
         sanadPrice: numOrNull(form.sanadPrice),
         complexPrice: numOrNull(form.complexPrice),
@@ -96,11 +101,10 @@ export default function PricingPage() {
       return editing
         ? apiFetch(`/api/pricing/${editing.id}`, {
             method: "PUT",
-            // serviceType is @unique and identifies the row — changing it is a
-            // create, not an edit.
-            body: JSON.stringify({ ...body, serviceType: undefined }),
+            // The service identifies the row — changing it is a create, not an edit.
+            body: JSON.stringify(body),
           })
-        : apiFetch("/api/pricing", { method: "POST", body: JSON.stringify(body) });
+        : apiFetch("/api/pricing", { method: "POST", body: JSON.stringify({ serviceType: form.serviceType, ...body }) });
     },
     { successMessage: editing ? "تم تحديث السعر" : "تمت إضافة السعر", onSuccess: done }
   );
@@ -131,6 +135,7 @@ export default function PricingPage() {
           {SERVICE_LABELS[r.serviceType] ?? r.serviceType}
         </span>
       ),
+      sortValue: (r) => labelOf(SERVICE_LABELS, r.serviceType),
     },
     {
       key: "basePrice",
@@ -232,6 +237,7 @@ export default function PricingPage() {
         onClose={close}
         onSubmit={() => void save()}
         isPending={saving}
+        submitDisabled={invalid}
       >
         <Field label="نوع الخدمة" htmlFor="serviceType">
           <select
@@ -254,11 +260,12 @@ export default function PricingPage() {
         </Field>
 
         <div className="grid grid-cols-2 gap-3">
-          <Field label="السعر الأساسي (د.ع)" htmlFor="basePrice">
+          <Field label="السعر الأساسي (د.ع)" htmlFor="basePrice" hint="لازم، وأكبر من صفر">
             <input
               id="basePrice"
               type="number"
-              min={0}
+              min={1}
+              step="any"
               dir="ltr"
               className={fieldClass}
               value={form.basePrice}
@@ -271,28 +278,31 @@ export default function PricingPage() {
               type="number"
               min={0}
               max={100}
+              step="0.1"
               dir="ltr"
               className={fieldClass}
               value={form.discountPercent}
               onChange={(e) => setForm((f) => ({ ...f, discountPercent: e.target.value }))}
             />
           </Field>
-          <Field label="سعر سند" htmlFor="sanadPrice">
+          <Field label="سعر سند" htmlFor="sanadPrice" hint="فارغ = السعر الأساسي">
             <input
               id="sanadPrice"
               type="number"
-              min={0}
+              min={1}
+              step="any"
               dir="ltr"
               className={fieldClass}
               value={form.sanadPrice}
               onChange={(e) => setForm((f) => ({ ...f, sanadPrice: e.target.value }))}
             />
           </Field>
-          <Field label="سعر المجمع" htmlFor="complexPrice">
+          <Field label="سعر المجمع" htmlFor="complexPrice" hint="فارغ = السعر الأساسي">
             <input
               id="complexPrice"
               type="number"
-              min={0}
+              min={1}
+              step="any"
               dir="ltr"
               className={fieldClass}
               value={form.complexPrice}
@@ -308,7 +318,7 @@ export default function PricingPage() {
             checked={form.isActive}
             onChange={(e) => setForm((f) => ({ ...f, isActive: e.target.checked }))}
           />
-          مفعّل
+          مفعّل — بإيقافه لا يستطيع المرضى حجز هذه الخدمة
         </label>
       </FormDialog>
 
@@ -317,7 +327,7 @@ export default function PricingPage() {
         title="حذف السعر"
         description={`سيتم حذف سعر «${
           deleting ? (SERVICE_LABELS[deleting.serviceType] ?? deleting.serviceType) : ""
-        }». لا يمكن التراجع.`}
+        }». بلا سعر لا يستطيع أي مريض حجز هذه الخدمة عند أي شريك حتى تضيف سعراً جديداً.`}
         submitLabel="حذف"
         submitTone="danger"
         onClose={close}

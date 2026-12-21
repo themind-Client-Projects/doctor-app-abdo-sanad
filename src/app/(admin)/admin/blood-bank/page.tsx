@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { STALE_TIME } from "@/lib/request-cache";
 import { Droplet, Send, Users } from "lucide-react";
+import { useAllRows } from "@/hooks/use-all-rows";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
 import { useCrudDialogs } from "@/hooks/use-crud-dialogs";
 import { useServerFilters } from "@/hooks/use-server-filters";
@@ -12,7 +13,9 @@ import { DataTable, type Column } from "@/components/data/data-table";
 import { Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
 import { PageHeader, Pill, RowActions, StatTile, type PillTone } from "@/components/data/crud-kit";
 import { SearchableSelect, type SelectOption } from "@/components/data/searchable-select";
-import { formatDate, formatNumber, formatRelative } from "@/lib/format";
+import { dayInputOf } from "@/lib/date-window";
+import { BLOOD_TYPE_LABELS } from "@/lib/labels";
+import { formatDate, formatDateTime, formatNumber, formatRelative, toDateTimeInput } from "@/lib/format";
 
 // ─────────────────────────────────────────────────────────────
 // مصرف الدم — the employee side of the patient's form.
@@ -27,10 +30,7 @@ import { formatDate, formatNumber, formatRelative } from "@/lib/format";
 // whole point is calling the person back.
 // ─────────────────────────────────────────────────────────────
 
-const BLOOD_LABELS: Record<string, string> = {
-  A_POS: "+A", A_NEG: "−A", B_POS: "+B", B_NEG: "−B",
-  AB_POS: "+AB", AB_NEG: "−AB", O_POS: "+O", O_NEG: "−O",
-};
+const BLOOD_LABELS: Record<string, string> = BLOOD_TYPE_LABELS;
 
 const STATUS_LABELS: Record<string, string> = {
   new: "جديد",
@@ -50,8 +50,8 @@ const STATUS_TONES: Record<string, PillTone> = {
 
 const GENDERS = [
   { value: "", label: "—" },
-  { value: "ذكر", label: "ذكر" },
-  { value: "أنثى", label: "أنثى" },
+  { value: "MALE", label: "ذكر" },
+  { value: "FEMALE", label: "أنثى" },
 ];
 
 type Request = {
@@ -74,7 +74,11 @@ type Request = {
   operationPlace: string | null;
   status: string;
   broadcastAt: string | null;
+  donorId: string | null;
   donorName: string | null;
+  drawAppointment: string | null;
+  testStatus: string | null;
+  deliveryStatus: string | null;
   notes: string | null;
   createdAt: string;
   governorate: { id: string; name: string } | null;
@@ -96,6 +100,9 @@ type FormState = {
   operationType: string;
   bagsNeeded: string;
   operationPlace: string;
+  drawAppointment: string;
+  testStatus: string;
+  deliveryStatus: string;
   notes: string;
 };
 
@@ -114,33 +121,54 @@ const EMPTY_FORM: FormState = {
   operationType: "",
   bagsNeeded: "",
   operationPlace: "",
+  drawAppointment: "",
+  testStatus: "",
+  deliveryStatus: "",
   notes: "",
 };
 
-const EMPTY_FILTERS = { requestType: "", status: "", bloodType: "", q: "" };
+const EMPTY_FILTERS = { kind: "", status: "", bloodType: "", governorateId: "", q: "" };
 
-/** `<input type="date">` wants `YYYY-MM-DD`; the API returns an ISO timestamp. */
-const toDateInput = (iso: string | null) => (iso ? iso.slice(0, 10) : "");
+/** One choice for what the API takes as two: approval is a donor's alone. The
+ *  header's bell opens «?kind=pending». */
+const KINDS: Record<string, { label: string; params: Record<string, string> }> = {
+  requesters: { label: "طالبو الدم", params: { requestType: "REQUESTER" } },
+  donors: { label: "كل المتبرعين", params: { requestType: "DONOR" } },
+  pending: { label: "متبرعون بانتظار الاعتماد", params: { approved: "no" } },
+  approved: { label: "متبرعون معتمدون", params: { approved: "yes" } },
+};
+
+type Summary = { open: number; broadcast: number; bags: number; donors: number; donorsPending: number };
+
+/** Rows saved before the gender had one spelling. */
+const genderOf = (g: string | null) => (g === "ذكر" ? "MALE" : g === "أنثى" ? "FEMALE" : (g ?? ""));
 
 export default function BloodBankPage() {
   // The dropdowns and the search box drive the QUERY, not a client-side filter
   // over whichever page happened to load. See `useServerFilters`.
   const filters = useServerFilters(EMPTY_FILTERS);
 
-  const { data, isLoading, error, refetch } = useDashboardData<Request[]>({
-    url: "/api/blood-bank",
-    params: { limit: "100", ...filters.params },
-  });
+  const { kind, ...rest } = filters.params;
+  const query = { url: "/api/blood-bank", params: { ...rest, ...KINDS[kind ?? ""]?.params } };
+  const { data, isLoading, error, refetch, complete } = useAllRows<Request>(query);
+  // The same request as the first page above — one cache key, one round trip.
+  const { meta } = useDashboardData<Request[]>({ url: query.url, params: { ...query.params, limit: "100" } });
+  // Over the whole blood bank, whatever the filters show.
+  const stats = meta?.summary as Summary | undefined;
 
   const { data: governorates } = useDashboardData<{ id: string; name: string }[]>({
     url: "/api/governorates",
+    params: { activeOnly: "true" },
     staleTime: STALE_TIME.reference,
   });
 
   const refresh = useCallback(() => void refetch(), [refetch]);
   const crud = useCrudDialogs<Request, FormState>(EMPTY_FORM, refresh);
 
-  const { mutate: setStatus } = useMutation(
+  const [cancelling, setCancelling] = useState<Request | null>(null);
+  const closeCancel = useCallback(() => setCancelling(null), []);
+
+  const { mutate: setStatus, isPending: movingStatus } = useMutation(
     // PATCH, not PUT — and `broadcastAt` is stamped server-side from the status,
     // so the client never sends a time that could disagree with it.
     async (id: string, status: string) =>
@@ -148,7 +176,13 @@ export default function BloodBankPage() {
         method: "PATCH",
         body: JSON.stringify({ status }),
       }),
-    { successMessage: "تم تحديث الحالة", onSuccess: refresh }
+    {
+      successMessage: "تم تحديث الحالة",
+      onSuccess: () => {
+        closeCancel();
+        refresh();
+      },
+    }
   );
 
   // #53 — a donor shows on the public list only once the admin approves the
@@ -184,6 +218,13 @@ export default function BloodBankPage() {
         operationType: isRequester ? f.operationType : null,
         bagsNeeded: isRequester && f.bagsNeeded !== "" ? Number(f.bagsNeeded) : null,
         operationPlace: isRequester ? f.operationPlace : null,
+        ...(isRequester
+          ? {
+              drawAppointment: f.drawAppointment === "" ? null : new Date(f.drawAppointment).toISOString(),
+              testStatus: f.testStatus,
+              deliveryStatus: f.deliveryStatus,
+            }
+          : {}),
       };
 
       return crud.editing
@@ -205,27 +246,13 @@ export default function BloodBankPage() {
   );
 
   const { mutate: assignDonor, isPending: assigning } = useMutation(
-    async (id: string, donorName: string) =>
+    async (id: string, donor: { donorId: string | null; donorName: string }) =>
       apiFetch(`/api/blood-bank/${id}`, {
         method: "PATCH",
-        body: JSON.stringify({ status: "matched", donorName }),
+        body: JSON.stringify({ status: "matched", ...donor }),
       }),
     { successMessage: "تم ربط المتبرع بالطلب", onSuccess: refresh }
   );
-
-  const requests = useMemo(() => data ?? [], [data]);
-
-  const stats = useMemo(() => {
-    const requesters = requests.filter((r) => r.requestType === "REQUESTER");
-    return {
-      open: requesters.filter((r) => r.status === "new").length,
-      broadcast: requesters.filter((r) => r.status === "broadcast").length,
-      donors: requests.filter((r) => r.requestType === "DONOR").length,
-      bags: requesters
-        .filter((r) => r.status !== "fulfilled" && r.status !== "cancelled")
-        .reduce((a, r) => a + (r.bagsNeeded ?? 0), 0),
-    };
-  }, [requests]);
 
   const governorateOptions = useMemo<SelectOption[]>(
     () => (governorates ?? []).map((g) => ({ value: g.id, label: g.name })),
@@ -239,16 +266,19 @@ export default function BloodBankPage() {
         fullName: row.fullName,
         phone: row.phone,
         age: row.age?.toString() ?? "",
-        gender: row.gender ?? "",
+        gender: genderOf(row.gender),
         residence: row.residence ?? "",
         area: row.area ?? "",
         landmark: row.landmark ?? "",
         bloodType: row.bloodType,
         governorateId: row.governorateId ?? "",
-        lastDonation: toDateInput(row.lastDonation),
+        lastDonation: dayInputOf(row.lastDonation),
         operationType: row.operationType ?? "",
         bagsNeeded: row.bagsNeeded?.toString() ?? "",
         operationPlace: row.operationPlace ?? "",
+        drawAppointment: toDateTimeInput(row.drawAppointment),
+        testStatus: row.testStatus ?? "",
+        deliveryStatus: row.deliveryStatus ?? "",
         notes: row.notes ?? "",
       })),
     [crud]
@@ -264,6 +294,9 @@ export default function BloodBankPage() {
             <p className="truncate font-medium text-foreground">{r.fullName}</p>
             <p className="truncate text-xs text-muted-foreground" dir="ltr">
               {r.phone}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {[r.governorate?.name, r.area, r.residence].filter(Boolean).join(" - ")}
             </p>
           </div>
         ),
@@ -322,16 +355,6 @@ export default function BloodBankPage() {
           ),
       },
       {
-        key: "governorate",
-        header: "الموقع",
-        secondary: true,
-        render: (r) => (
-          <span className="text-xs text-muted-foreground">
-            {[r.governorate?.name, r.area, r.residence].filter(Boolean).join(" - ") || "—"}
-          </span>
-        ),
-      },
-      {
         key: "status",
         header: "الحالة",
         render: (r) => (
@@ -339,6 +362,27 @@ export default function BloodBankPage() {
             {STATUS_LABELS[r.status] ?? r.status}
           </Pill>
         ),
+      },
+      {
+        key: "donor",
+        header: "المتبرع والمتابعة",
+        secondary: true,
+        render: (r) =>
+          r.requestType === "REQUESTER" ? (
+            <div className="min-w-0 text-xs">
+              <p className="text-foreground">{r.donorName || "لم يُحدَّد متبرع"}</p>
+              <p className="text-muted-foreground">
+                السحب: {r.drawAppointment ? formatDateTime(r.drawAppointment) : "—"}
+              </p>
+              {r.testStatus || r.deliveryStatus ? (
+                <p className="text-muted-foreground">
+                  {[r.testStatus, r.deliveryStatus].filter(Boolean).join(" · ")}
+                </p>
+              ) : null}
+            </div>
+          ) : (
+            <span className="text-xs text-muted-foreground">—</span>
+          ),
       },
       {
         key: "createdAt",
@@ -367,10 +411,15 @@ export default function BloodBankPage() {
       />
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatTile label="طلبات جديدة" value={formatNumber(stats.open)} icon={Droplet} />
-        <StatTile label="أُرسلت للمتبرعين" value={formatNumber(stats.broadcast)} icon={Send} />
-        <StatTile label="أكياس مطلوبة" value={formatNumber(stats.bags)} hint="للطلبات غير المكتملة" />
-        <StatTile label="متبرعون مسجّلون" value={formatNumber(stats.donors)} icon={Users} />
+        <StatTile label="طلبات جديدة" value={formatNumber(stats?.open)} icon={Droplet} />
+        <StatTile label="أُرسلت للمتبرعين" value={formatNumber(stats?.broadcast)} icon={Send} />
+        <StatTile label="أكياس مطلوبة" value={formatNumber(stats?.bags)} hint="للطلبات المفتوحة" />
+        <StatTile
+          label="متبرعون معتمدون"
+          value={formatNumber(stats?.donors)}
+          hint={stats ? `${formatNumber(stats.donorsPending)} بانتظار الاعتماد` : undefined}
+          icon={Users}
+        />
       </div>
 
       {/* Server-backed. `DataTable`'s own `searchable`/`filters` props are
@@ -382,13 +431,16 @@ export default function BloodBankPage() {
         search={{ placeholder: "بحث بالاسم أو الهاتف أو نوع العملية..." }}
         selects={[
           {
-            key: "requestType",
+            key: "kind",
             label: "نوع الاستمارة",
-            placeholder: "الكل",
-            options: [
-              { value: "REQUESTER", label: "طالبو الدم" },
-              { value: "DONOR", label: "المتبرعون" },
-            ],
+            placeholder: "كل الاستمارات",
+            options: Object.entries(KINDS).map(([value, k]) => ({ value, label: k.label })),
+          },
+          {
+            key: "governorateId",
+            label: "المحافظة",
+            placeholder: "كل المحافظات",
+            options: governorateOptions,
           },
           {
             key: "status",
@@ -410,11 +462,12 @@ export default function BloodBankPage() {
       />
 
       <DataTable
-        rows={requests}
+        rows={data}
         columns={columns}
         isLoading={isLoading}
         error={error}
         onRetry={refetch}
+        isPartial={!complete}
         emptyMessage={filters.isActive ? "لا نتائج مطابقة" : "لا توجد طلبات بعد"}
         actions={(r) => (
           <div className="flex items-center justify-end gap-1">
@@ -434,22 +487,33 @@ export default function BloodBankPage() {
             {r.requestType === "REQUESTER" && r.status === "new" ? (
               <button
                 type="button"
+                disabled={movingStatus}
                 onClick={() => void setStatus(r.id, "broadcast")}
                 className="whitespace-nowrap rounded-lg px-2 py-1.5 text-xs font-medium text-sky-600 transition-colors hover:bg-sky-500/10 dark:text-sky-400"
               >
                 إرسال للمتبرعين
               </button>
             ) : null}
-            {r.requestType === "REQUESTER" && ["new", "broadcast"].includes(r.status) ? (
+            {r.requestType === "REQUESTER" && ["new", "broadcast", "matched"].includes(r.status) ? (
               <DonorButton row={r} onAssign={assignDonor} disabled={assigning} />
             ) : null}
-            {r.status === "matched" ? (
+            {r.requestType === "REQUESTER" && r.status === "matched" ? (
               <button
                 type="button"
+                disabled={movingStatus}
                 onClick={() => void setStatus(r.id, "fulfilled")}
                 className="whitespace-nowrap rounded-lg px-2 py-1.5 text-xs font-medium text-emerald-600 transition-colors hover:bg-emerald-500/10 dark:text-emerald-400"
               >
                 إكمال
+              </button>
+            ) : null}
+            {["new", "broadcast", "matched"].includes(r.status) ? (
+              <button
+                type="button"
+                onClick={() => setCancelling(r)}
+                className="whitespace-nowrap rounded-lg px-2 py-1.5 text-xs font-medium text-destructive transition-colors hover:bg-destructive/10"
+              >
+                إلغاء
               </button>
             ) : null}
             <RowActions
@@ -485,7 +549,9 @@ export default function BloodBankPage() {
         submitDisabled={
           crud.form.fullName.trim().length < 3 ||
           crud.form.phone.trim().length < 6 ||
+          // A «طلب تنسيق» names its donor and takes these on the call.
           (isRequester &&
+            !crud.editing?.donorId &&
             (crud.form.operationType.trim() === "" ||
               crud.form.bagsNeeded === "" ||
               crud.form.operationPlace.trim() === ""))
@@ -644,6 +710,41 @@ export default function BloodBankPage() {
                 />
               </Field>
             </div>
+
+            {crud.editing ? (
+              <>
+                <Field label="موعد السحب" htmlFor="bb-draw">
+                  <input
+                    id="bb-draw"
+                    type="datetime-local"
+                    dir="ltr"
+                    className={fieldClass}
+                    value={crud.form.drawAppointment}
+                    onChange={(e) => crud.setField("drawAppointment", e.target.value)}
+                  />
+                </Field>
+                <div className="grid grid-cols-2 gap-3">
+                  <Field label="التحاليل" htmlFor="bb-test">
+                    <input
+                      id="bb-test"
+                      className={fieldClass}
+                      value={crud.form.testStatus}
+                      onChange={(e) => crud.setField("testStatus", e.target.value)}
+                      maxLength={60}
+                    />
+                  </Field>
+                  <Field label="التسليم" htmlFor="bb-delivery">
+                    <input
+                      id="bb-delivery"
+                      className={fieldClass}
+                      value={crud.form.deliveryStatus}
+                      onChange={(e) => crud.setField("deliveryStatus", e.target.value)}
+                      maxLength={60}
+                    />
+                  </Field>
+                </div>
+              </>
+            ) : null}
           </>
         ) : (
           <Field label="آخر تبرع" htmlFor="bb-last" hint="يحدّد أهلية المتبرع">
@@ -674,7 +775,7 @@ export default function BloodBankPage() {
         title="حذف الطلب"
         description={
           crud.deleting
-            ? `سيُحذف سجل «${crud.deleting.fullName}» نهائياً. لإغلاق حالة قائمة استخدم «ملغي» بدلاً من الحذف — فهو يحفظ السجل.`
+            ? `سيُحذف سجل «${crud.deleting.fullName}» نهائياً. لإغلاق حالة قائمة استخدم زر «إلغاء» في الجدول بدلاً من الحذف — فهو يحفظ السجل.`
             : undefined
         }
         onClose={crud.close}
@@ -683,16 +784,38 @@ export default function BloodBankPage() {
         submitLabel="حذف"
         submitTone="danger"
       />
+
+      <FormDialog
+        open={cancelling !== null}
+        title={cancelling?.requestType === "DONOR" ? "إلغاء تسجيل المتبرع" : "إلغاء الطلب"}
+        description={
+          cancelling
+            ? cancelling.requestType === "DONOR"
+              ? `يخرج «${cancelling.fullName}» من قائمة المتبرعين، ويبقى سجله محفوظاً.`
+              : `يُغلق طلب «${cancelling.fullName}» ويبقى سجله محفوظاً.`
+            : undefined
+        }
+        submitLabel="تأكيد الإلغاء"
+        submitTone="danger"
+        onClose={closeCancel}
+        onSubmit={() => void (cancelling && setStatus(cancelling.id, "cancelled"))}
+        isPending={movingStatus}
+      />
     </div>
   );
 }
 
 /* ------------------------------ donor matching ---------------------------- */
 
+type Donor = Pick<Request, "id" | "fullName" | "phone" | "bloodType" | "area" | "available"> & {
+  governorate: { name: string } | null;
+};
+
 /**
- * "ربط متبرع" — its own component so the donor name lives with the row it
- * belongs to. Holding it in the page meant one `donorName` state shared by
- * every row, which is only safe while exactly one dialog can be open.
+ * "ربط متبرع" — its own component so the donor lives with the row it belongs
+ * to. Chosen from the approved donors, or typed for one who is not registered
+ * with us; the free text alone left the donor list unused by the one step it
+ * exists for.
  */
 function DonorButton({
   row,
@@ -700,39 +823,73 @@ function DonorButton({
   disabled,
 }: {
   row: Request;
-  onAssign: (id: string, donorName: string) => void;
+  onAssign: (id: string, donor: { donorId: string | null; donorName: string }) => void;
   disabled: boolean;
 }) {
-  const crud = useCrudDialogs<Request, { donorName: string }>({ donorName: "" });
+  const crud = useCrudDialogs<Request, { donorId: string; donorName: string }>({ donorId: "", donorName: "" });
+  const { data: donors, isLoading } = useDashboardData<Donor[]>({
+    url: "/api/blood-bank",
+    params: { limit: "100", approved: "yes" },
+    enabled: crud.isFormOpen,
+  });
+
+  const options = useMemo<SelectOption[]>(
+    () =>
+      [...(donors ?? [])]
+        // The same group first. Which others would do is for the doctor to say.
+        .sort((a, b) => Number(b.bloodType === row.bloodType) - Number(a.bloodType === row.bloodType))
+        .map((d) => ({
+          value: d.id,
+          label: `${d.fullName} · ${BLOOD_LABELS[d.bloodType] ?? d.bloodType}`,
+          hint: [d.governorate?.name, d.area, d.phone, d.available ? null : "غير متاح الآن"].filter(Boolean).join(" · "),
+        })),
+    [donors, row.bloodType]
+  );
+
+  const picked = donors?.find((d) => d.id === crud.form.donorId);
+  const name = crud.form.donorName.trim();
 
   return (
     <>
       <button
         type="button"
-        onClick={() => crud.openEdit(row, (r) => ({ donorName: r.donorName ?? "" }))}
+        onClick={() =>
+          crud.openEdit(row, (r) => ({ donorId: r.donorId ?? "", donorName: r.donorId ? "" : (r.donorName ?? "") }))
+        }
         disabled={disabled}
         className="whitespace-nowrap rounded-lg px-2 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-50"
       >
-        ربط متبرع
+        {row.status === "matched" ? "تغيير المتبرع" : "ربط متبرع"}
       </button>
 
       <FormDialog
         open={crud.isFormOpen}
         title="ربط متبرع بالطلب"
-        description={`${row.fullName} · ${BLOOD_LABELS[row.bloodType] ?? row.bloodType} · ${
-          row.bagsNeeded ?? "—"
-        } كيس`}
+        description={`${row.fullName} · ${BLOOD_LABELS[row.bloodType] ?? row.bloodType} · ${row.bagsNeeded ?? "—"} كيس`}
         submitLabel="ربط المتبرع"
-        submitDisabled={crud.form.donorName.trim() === ""}
+        submitDisabled={!picked && name === ""}
         onClose={crud.close}
         onSubmit={() => {
-          onAssign(row.id, crud.form.donorName.trim());
+          onAssign(
+            row.id,
+            picked ? { donorId: picked.id, donorName: picked.fullName } : { donorId: null, donorName: name }
+          );
           crud.close();
         }}
         isPending={disabled}
       >
+        <Field label="من المتبرعين المعتمدين" htmlFor={`donor-pick-${row.id}`} hint="صاحب الفصيلة نفسها أولاً">
+          <SearchableSelect
+            id={`donor-pick-${row.id}`}
+            value={crud.form.donorId}
+            onChange={(v) => crud.setForm({ donorId: v, donorName: "" })}
+            options={options}
+            placeholder={isLoading ? "جاري التحميل..." : "— اختر —"}
+            emptyMessage="لا متبرعين معتمدين"
+          />
+        </Field>
         <Field
-          label="اسم المتبرع"
+          label="أو متبرع من خارج القائمة"
           htmlFor={`donor-${row.id}`}
           hint="يتولى الموظف التواصل بين الطالب والمتبرع"
         >
@@ -740,8 +897,9 @@ function DonorButton({
             id={`donor-${row.id}`}
             className={fieldClass}
             value={crud.form.donorName}
-            onChange={(e) => crud.setField("donorName", e.target.value)}
+            onChange={(e) => crud.setForm({ donorId: "", donorName: e.target.value })}
             placeholder="اسم المتبرع الثلاثي"
+            maxLength={120}
           />
         </Field>
       </FormDialog>

@@ -1,3 +1,4 @@
+import { liveComplex } from "./complex-membership";
 import type { Prisma } from "@prisma/client";
 import {
   parseClinical,
@@ -74,21 +75,23 @@ export async function complexContextFor(identity: Identity): Promise<ComplexCont
     select: {
       id: true,
       complex: { select: { id: true, name: true } },
-      ownedComplex: { select: { id: true, name: true } },
+      ownedComplex: { select: { id: true, name: true, deletedAt: true } },
     },
   });
   if (!partner) return null;
 
   // Owning wins over membership. A complex cannot sit inside another complex —
   // the members endpoint refuses it — so in practice only one is ever set.
-  const complex = partner.ownedComplex ?? partner.complex;
+  // A closed complex keeps its row for its referrals; nobody refers inside it.
+  const owned = liveComplex(partner.ownedComplex);
+  const complex = owned ?? partner.complex;
   if (!complex) return null;
 
   return {
     partnerId: partner.id,
     complexId: complex.id,
     complexName: complex.name,
-    isOwner: partner.ownedComplex !== null,
+    isOwner: owned !== null,
   };
 }
 

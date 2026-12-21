@@ -165,8 +165,8 @@ export default function SettingsPage() {
       <div className="flex items-start gap-2.5 rounded-2xl border border-border bg-muted/30 p-4">
         <MapPin size={16} className="mt-0.5 shrink-0 text-primary" aria-hidden="true" />
         <p className="text-xs leading-relaxed text-muted-foreground">
-          تعطيل محافظة يخفيها من كل قوائم الاختيار في المنصة دون المساس بالطلبات السابقة
-          المسجّلة فيها. الحذف متاح فقط للمحافظات غير المرتبطة بأي سجل.
+          تعطيل محافظة يخفيها عن المرضى ومن نماذج الإضافة دون المساس بالسجلات السابقة فيها. تغيير
+          اسمها يتبعه تغييره في تغطية الخدمات والعقود. الحذف متاح فقط للمحافظات غير المرتبطة بأي سجل.
         </p>
       </div>
 
@@ -230,10 +230,13 @@ export default function SettingsPage() {
             value={form.name}
             onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
             placeholder="بغداد"
+            required
+            minLength={2}
+            maxLength={64}
           />
         </Field>
 
-        <Field label="المناطق" htmlFor="gov-areas" hint="افصل بينها بفاصلة أو سطر جديد">
+        <Field label="المناطق" htmlFor="gov-areas" hint="افصل بينها بفاصلة أو سطر جديد. حين تُضاف مناطق يُطلب من المريض اختيار منطقته عند التسجيل">
           <textarea
             id="gov-areas"
             rows={4}

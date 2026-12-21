@@ -1,8 +1,10 @@
 import { z } from "zod";
-import { prisma } from "@/lib/prisma";
+import { TX_OPTIONS, prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ok } from "@/lib/api-response";
 import { parseBody, safeUrl } from "@/lib/validation";
+import { logAction } from "@/server/services/audit";
+import { storageReady } from "@/server/services/file-storage";
 
 /**
  * Home-screen promo banners — "الإعلانات".
@@ -54,28 +56,36 @@ export const GET = withAuth({ roles: ROLES.ADMIN }, async (req) => {
     orderBy: [{ sortOrder: "asc" }, { createdAt: "desc" }],
   });
 
-  return ok(data, { requestId });
+  // Whether «رفع صورة» can work: the form offers the link alone when it cannot.
+  return ok(data, { requestId, meta: { summary: { storageReady: storageReady() } } });
 });
 
-export const POST = withAuth({ roles: ROLES.ADMIN }, async (req) => {
+export const POST = withAuth({ roles: ROLES.ADMIN }, async (req, _ctx, identity) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
   const input = await parseBody(req, createSchema);
 
-  const data = await prisma.banner.create({
-    // Explicit allow-list — never spread the request body into Prisma.
-    data: {
-      title: input.title,
-      subtitle: input.subtitle ?? null,
-      imageUrl: input.imageUrl,
-      href: input.href ?? null,
-      channel: input.channel ?? null,
-      placement: input.placement,
-      isActive: input.isActive,
-      sortOrder: input.sortOrder,
-      startsAt: input.startsAt ?? null,
-      endsAt: input.endsAt ?? null,
-    },
-  });
+  const data = await prisma.$transaction(async (tx) => {
+    const row = await tx.banner.create({
+      // Explicit allow-list — never spread the request body into Prisma.
+      data: {
+        title: input.title,
+        subtitle: input.subtitle ?? null,
+        imageUrl: input.imageUrl,
+        href: input.href ?? null,
+        channel: input.channel ?? null,
+        placement: input.placement,
+        isActive: input.isActive,
+        sortOrder: input.sortOrder,
+        startsAt: input.startsAt ?? null,
+        endsAt: input.endsAt ?? null,
+      },
+    });
+    await logAction(
+      { userId: identity.userId, action: "إضافة إعلان", entityType: "banner", entityId: row.id, subject: row.title },
+      tx
+    );
+    return row;
+  }, TX_OPTIONS);
 
   return ok(data, { status: 201, requestId });
 });

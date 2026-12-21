@@ -2,6 +2,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { keysetArgs, okList, toPage } from "@/lib/api-response";
+import { invoiceNumber, invoiceState } from "@/lib/ledger";
 import { parseQuery } from "@/lib/validation";
 
 type Ctx = { params: Promise<{ partnerId: string }> };
@@ -28,5 +29,9 @@ export const GET = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params })
   });
 
   const { items, page } = toPage(rows, limit);
-  return okList(items, page, { requestId });
+  return okList(
+    items.map((i) => ({ ...i, number: invoiceNumber(i.seq), state: invoiceState(i) })),
+    page,
+    { requestId }
+  );
 });

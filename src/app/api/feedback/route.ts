@@ -3,23 +3,25 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { keysetArgs, okList, toPage } from "@/lib/api-response";
-import { parseQuery } from "@/lib/validation";
+import { parseQuery, serviceTypeSchema } from "@/lib/validation";
 
 /**
  * Patient satisfaction — backs "مؤشرات الجودة" (req L262).
  *
- * `PatientFeedback` is the only quality signal the system actually holds, so
- * it is the only one the quality screen shows. Response time and uptime are
- * not measured anywhere; displaying them would be inventing numbers.
- *
- * `summary=true` returns the aggregate (average, per-star distribution,
- * per-service averages) computed in SQL rather than shipping every row to the
- * browser to be reduced there.
+ * `meta.summary` is the average and the per-star distribution over the whole
+ * filtered set, computed in SQL rather than from the page.
  */
+
+const emptyToUndefined = (value: unknown) => (value === "" ? undefined : value);
+
+const name = { select: { name: true } } as const;
 
 const listQuerySchema = z.object({
   cursor: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50),
+  /** The patient, the words, or the order's number. */
+  q: z.preprocess(emptyToUndefined, z.string().trim().max(80).optional()),
+  serviceType: z.preprocess(emptyToUndefined, serviceTypeSchema.optional()),
   minRating: z.coerce.number().int().min(1).max(5).optional(),
   maxRating: z.coerce.number().int().min(1).max(5).optional(),
   from: z.coerce.date().optional(),
@@ -28,13 +30,23 @@ const listQuerySchema = z.object({
 
 export const GET = withAuth({ roles: ROLES.OPERATIONS }, async (req) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
-  const { cursor, limit, minRating, maxRating, from, to } = parseQuery(
+  const { cursor, limit, q, serviceType, minRating, maxRating, from, to } = parseQuery(
     req.nextUrl.searchParams,
     listQuerySchema
   );
 
   const keyset = keysetArgs(cursor, limit);
   const filters: Prisma.PatientFeedbackWhereInput[] = [];
+  if (serviceType) filters.push({ order: { serviceType } });
+  if (q) {
+    filters.push({
+      OR: [
+        { comment: { contains: q, mode: "insensitive" } },
+        { patient: { name: { contains: q, mode: "insensitive" } } },
+        { order: { orderNumber: { contains: q, mode: "insensitive" } } },
+      ],
+    });
+  }
   if (minRating || maxRating) {
     filters.push({
       rating: { ...(minRating ? { gte: minRating } : {}), ...(maxRating ? { lte: maxRating } : {}) },
@@ -53,7 +65,21 @@ export const GET = withAuth({ roles: ROLES.OPERATIONS }, async (req) => {
       where: paged,
       include: {
         patient: { select: { id: true, name: true, phone: true } },
-        order: { select: { id: true, orderNumber: true, serviceType: true, status: true } },
+        order: {
+          select: {
+            id: true,
+            orderNumber: true,
+            serviceType: true,
+            status: true,
+            // Who the stars are about.
+            assignedDoctor: name,
+            assignedLab: name,
+            assignedPharmacy: name,
+            assignedRadiology: name,
+            assignedNurse: name,
+            assignedDriver: name,
+          },
+        },
       },
       orderBy: keyset.orderBy,
       take: keyset.take,
@@ -75,7 +101,16 @@ export const GET = withAuth({ roles: ROLES.OPERATIONS }, async (req) => {
 
   // `okList` has no slot for a domain summary, so it goes in `meta` — which
   // keeps the `{data, meta}` envelope every other endpoint returns.
-  return okList(items, page, {
+  const rowsOut = items.map(({ order, ...row }) => {
+    if (!order) return { ...row, order: null };
+    const { assignedDoctor, assignedLab, assignedPharmacy, assignedRadiology, assignedNurse, assignedDriver, ...rest } = order;
+    const providers = [assignedDoctor, assignedLab, assignedPharmacy, assignedRadiology, assignedNurse, assignedDriver]
+      .filter((p): p is { name: string } => p !== null)
+      .map((p) => p.name);
+    return { ...row, order: { ...rest, providers } };
+  });
+
+  return okList(rowsOut, page, {
     requestId,
     summary: {
       total,

@@ -3,6 +3,7 @@ import { TX_OPTIONS, prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { parseBody, patchOf } from "@/lib/validation";
+import { changesOf, logAction } from "@/server/services/audit";
 import { PLAN_INCLUDE } from "@/server/services/membership";
 import { duplicateServiceType, planFields } from "../route";
 
@@ -19,7 +20,7 @@ export const GET = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params })
   return ok(data, { requestId });
 });
 
-export const PATCH = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params }) => {
+export const PATCH = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params }, identity) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
   const { id } = await params;
   const input = await parseBody(req, updateSchema);
@@ -32,6 +33,32 @@ export const PATCH = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params 
       });
     }
   }
+
+  const before = await prisma.healthPlan.findUnique({
+    where: { id },
+    include: { ...PLAN_INCLUDE, _count: { select: { memberships: true } } },
+  });
+  if (!before) return fail(ErrorCode.NOT_FOUND, 404, "الباقة غير موجودة", { requestId });
+  // The code is what a sold membership's record is recognised by.
+  if (input.code !== undefined && input.code !== before.code && before._count.memberships > 0) {
+    return fail(ErrorCode.BUSINESS_RULE_VIOLATION, 422, "بيعت هذه الباقة — لا يتغيّر رمزها", { requestId });
+  }
+
+  const snapshot = (p: Pick<typeof before, keyof typeof before>) => ({
+    code: p.code,
+    name: p.name,
+    description: p.description,
+    price: Number(p.price),
+    durationDays: p.durationDays,
+    discountPercent: Number(p.discountPercent),
+    accent: p.accent,
+    icon: p.icon,
+    isPopular: p.isPopular,
+    isActive: p.isActive,
+    isComingSoon: p.isComingSoon,
+    sortOrder: p.sortOrder,
+    benefits: p.benefits.map((b) => ({ label: b.label, serviceType: b.serviceType, quota: b.quota, state: b.state })),
+  });
 
   const data = await prisma.$transaction(async (tx) => {
     // Benefits are replaced wholesale, not merged.
@@ -46,7 +73,7 @@ export const PATCH = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params 
       await tx.healthPlanBenefit.deleteMany({ where: { planId: id } });
     }
 
-    return tx.healthPlan.update({
+    const after = await tx.healthPlan.update({
       where: { id },
       data: {
         code: input.code,
@@ -68,12 +95,24 @@ export const PATCH = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params 
       },
       include: PLAN_INCLUDE,
     });
+    await logAction(
+      {
+        userId: identity.userId,
+        action: "تعديل باقة",
+        entityType: "plan",
+        entityId: id,
+        subject: after.name,
+        changes: changesOf(snapshot(before), snapshot({ ...before, ...after })),
+      },
+      tx
+    );
+    return after;
   }, TX_OPTIONS);
 
   return ok(data, { requestId });
 });
 
-export const DELETE = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params }) => {
+export const DELETE = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params }, identity) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
   const { id } = await params;
 
@@ -85,10 +124,13 @@ export const DELETE = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params
   // has to stay readable for as long as any membership points at it.
   const sold = await prisma.membership.count({ where: { planId: id } });
   if (sold > 0) {
-    const data = await prisma.healthPlan.update({
-      where: { id },
-      data: { isActive: false },
-      include: PLAN_INCLUDE,
+    const data = await prisma.$transaction(async (tx) => {
+      const plan = await tx.healthPlan.update({ where: { id }, data: { isActive: false }, include: PLAN_INCLUDE });
+      await logAction(
+        { userId: identity.userId, action: "إيقاف باقة", entityType: "plan", entityId: id, subject: plan.name },
+        tx
+      );
+      return plan;
     });
     return ok(
       { ...data, message: `تم إيقاف الباقة — لا يمكن حذفها لوجود ${sold} عضوية مرتبطة بها` },
@@ -96,6 +138,12 @@ export const DELETE = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params
     );
   }
 
-  await prisma.healthPlan.delete({ where: { id } });
+  await prisma.$transaction(async (tx) => {
+    const gone = await tx.healthPlan.delete({ where: { id } });
+    await logAction(
+      { userId: identity.userId, action: "حذف باقة", entityType: "plan", entityId: id, subject: gone.name },
+      tx
+    );
+  });
   return ok({ message: "تم حذف الباقة" }, { requestId });
 });

@@ -8,6 +8,7 @@ import { apiFetch, useMutation } from "@/hooks/use-mutation";
 import { DataTable, type Column } from "@/components/data/data-table";
 import { Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
 import { PageHeader, Pill, RowActions } from "@/components/data/crud-kit";
+import { SPECIALTY_ICONS, specialtyStyle } from "@/lib/constants/specializations";
 import { formatNumber } from "@/lib/format";
 
 // ─────────────────────────────────────────────────────────────
@@ -18,7 +19,7 @@ import { formatNumber } from "@/lib/format";
 //
 // The patient app's filter rows read THIS table (active rows, in sortOrder) —
 // a hard-coded list used to sit beside it and drift. The owner's twelve
-// (answer #50) are set here; the icon is the only thing kept in code.
+// (answer #50) are set here, icon included.
 // ─────────────────────────────────────────────────────────────
 
 type Specialty = {
@@ -26,7 +27,6 @@ type Specialty = {
   slug: string;
   name: string;
   icon: string | null;
-  color: string | null;
   sortOrder: number;
   isActive: boolean;
   _count: { doctors: number };
@@ -36,7 +36,6 @@ type FormState = {
   slug: string;
   name: string;
   icon: string;
-  color: string;
   sortOrder: string;
   isActive: boolean;
 };
@@ -45,7 +44,6 @@ const EMPTY: FormState = {
   slug: "",
   name: "",
   icon: "",
-  color: "",
   sortOrder: "0",
   isActive: true,
 };
@@ -58,11 +56,13 @@ export default function SpecialtiesPage() {
 
   const [editing, setEditing] = useState<Specialty | null>(null);
   const [creating, setCreating] = useState(false);
+  const [deleting, setDeleting] = useState<Specialty | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY);
 
   const close = useCallback(() => {
     setEditing(null);
     setCreating(false);
+    setDeleting(null);
     setForm(EMPTY);
   }, []);
 
@@ -75,8 +75,7 @@ export default function SpecialtiesPage() {
     async () => {
       const body = {
         name: form.name,
-        icon: form.icon.trim() || null,
-        color: form.color.trim() || null,
+        icon: form.icon || null,
         sortOrder: Number(form.sortOrder || 0),
         isActive: form.isActive,
       };
@@ -104,18 +103,31 @@ export default function SpecialtiesPage() {
     { successMessage: "تم تحديث حالة التخصص", onSuccess: () => void refetch() }
   );
 
+  const { mutate: remove, isPending: removing } = useMutation(
+    async () => apiFetch(`/api/specialties/${deleting!.id}`, { method: "DELETE" }),
+    { successMessage: "تم حذف التخصص", onSuccess: done }
+  );
+
   const columns: Column<Specialty>[] = [
     {
       key: "name",
       header: "التخصص",
-      render: (r) => (
-        <div className="min-w-0">
-          <p className="truncate font-medium text-foreground">{r.name}</p>
-          <p className="truncate text-xs text-muted-foreground" dir="ltr">
-            {r.slug}
-          </p>
-        </div>
-      ),
+      render: (r) => {
+        const { icon: Icon, color } = specialtyStyle(r.slug, r.icon);
+        return (
+          <div className="flex min-w-0 items-center gap-3">
+            <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${color}`}>
+              <Icon size={17} aria-hidden="true" />
+            </span>
+            <div className="min-w-0">
+              <p className="truncate font-medium text-foreground">{r.name}</p>
+              <p className="truncate text-xs text-muted-foreground" dir="ltr">
+                {r.slug}
+              </p>
+            </div>
+          </div>
+        );
+      },
       sortValue: (r) => r.name,
     },
     {
@@ -194,11 +206,13 @@ export default function SpecialtiesPage() {
                   slug: r.slug,
                   name: r.name,
                   icon: r.icon ?? "",
-                  color: r.color ?? "",
                   sortOrder: String(r.sortOrder),
                   isActive: r.isActive,
                 });
               }}
+              // A specialty doctors carry is hidden, not deleted; the server
+              // refuses it, so the button is not offered.
+              onDelete={(r._count?.doctors ?? 0) > 0 ? undefined : () => setDeleting(r)}
             />
           </div>
         )}
@@ -215,6 +229,7 @@ export default function SpecialtiesPage() {
         onClose={close}
         onSubmit={() => void save()}
         isPending={saving}
+        submitDisabled={form.name.trim().length < 2 || (creating && form.slug.trim().length < 2)}
       >
         <div className="grid grid-cols-2 gap-3">
           <Field label="الاسم" htmlFor="s-name">
@@ -241,16 +256,6 @@ export default function SpecialtiesPage() {
               placeholder="cardiology"
             />
           </Field>
-          <Field label="الأيقونة" htmlFor="s-icon" hint="مفتاح يترجمه التطبيق">
-            <input
-              id="s-icon"
-              dir="ltr"
-              className={fieldClass}
-              value={form.icon}
-              onChange={(e) => setForm((f) => ({ ...f, icon: e.target.value }))}
-              placeholder="heart"
-            />
-          </Field>
           <Field label="الترتيب" htmlFor="s-order">
             <input
               id="s-order"
@@ -264,6 +269,29 @@ export default function SpecialtiesPage() {
           </Field>
         </div>
 
+        <fieldset>
+          <legend className="mb-1.5 text-[13px] font-semibold text-foreground">الأيقونة</legend>
+          <div className="grid grid-cols-7 gap-1.5">
+            {Object.entries(SPECIALTY_ICONS).map(([key, { icon: Icon, label }]) => (
+              <button
+                key={key}
+                type="button"
+                title={label}
+                aria-label={label}
+                aria-pressed={form.icon === key}
+                onClick={() => setForm((f) => ({ ...f, icon: f.icon === key ? "" : key }))}
+                className={`flex h-10 items-center justify-center rounded-lg border transition-colors ${
+                  form.icon === key
+                    ? "border-primary bg-primary/10 text-primary"
+                    : "border-border text-muted-foreground hover:bg-accent"
+                }`}
+              >
+                <Icon size={18} aria-hidden="true" />
+              </button>
+            ))}
+          </div>
+        </fieldset>
+
         <label className="flex cursor-pointer items-center gap-2.5 text-sm text-foreground">
           <input
             type="checkbox"
@@ -274,6 +302,17 @@ export default function SpecialtiesPage() {
           ظاهر في فلاتر التطبيق
         </label>
       </FormDialog>
+
+      <FormDialog
+        open={deleting !== null}
+        title="حذف التخصص"
+        description={`سيُحذف «${deleting?.name ?? ""}» نهائياً. لا طبيب مرتبط به.`}
+        submitLabel="حذف"
+        submitTone="danger"
+        onClose={close}
+        onSubmit={() => void remove()}
+        isPending={removing}
+      />
     </div>
   );
 }

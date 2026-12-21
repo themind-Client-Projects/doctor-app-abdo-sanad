@@ -21,6 +21,8 @@ const statusConfig: Record<string, { label: string; style: string }> = {
   SUSPENDED:   { label: "معلق",         style: "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300" },
   PENDING:     { label: "بانتظار",      style: "bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300" },
   PAUSED:      { label: "متوقف",        style: "bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400" },
+  // A service switched back on is stored as REACTIVATED, never ACTIVE.
+  REACTIVATED: { label: "أُعيد تفعيلها", style: "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300" },
   // Priority
   NORMAL:      { label: "عادي",         style: "bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400" },
   URGENT:      { label: "عاجل",         style: "bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-300" },

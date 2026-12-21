@@ -1,13 +1,10 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import Link from "next/link";
 import { Check, Minus, ShieldCheck } from "lucide-react";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
-import { apiFetch, useMutation } from "@/hooks/use-mutation";
-import { DataTable, type Column } from "@/components/data/data-table";
-import { Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
-import { PageHeader, Pill } from "@/components/data/crud-kit";
-import { USER_ROLE_KEYS, USER_ROLE_LABELS, labelOf, optionsOf } from "@/lib/labels";
+import { PageHeader } from "@/components/data/crud-kit";
+import { USER_ROLE_KEYS, USER_ROLE_LABELS } from "@/lib/labels";
 import { formatNumber } from "@/lib/format";
 
 // ─────────────────────────────────────────────────────────────
@@ -19,17 +16,10 @@ import { formatNumber } from "@/lib/format";
 // fiction: a permissions UI whose toggles do not change what the API enforces
 // is worse than none, because it tells an administrator a lie they will act on.
 //
-// What IS changeable is which role a user holds, and that is here.
+// What IS changeable is which role a user holds, and that is on /admin/users,
+// beside everything else about the account. This screen had its own copy of the
+// role dialog, with its own rules to keep in step; it links there instead.
 // ─────────────────────────────────────────────────────────────
-
-type User = {
-  id: string;
-  name: string | null;
-  email: string | null;
-  phone: string | null;
-  role: string;
-  isActive: boolean;
-};
 
 /** Mirrors the `ROLES` groups in src/lib/api-auth.ts. */
 const CAPABILITIES: { key: string; label: string; roles: readonly string[] }[] = [
@@ -65,93 +55,46 @@ const CAPABILITIES: { key: string; label: string; roles: readonly string[] }[] =
 ];
 
 export default function RolesPage() {
-  const { data, isLoading, error, refetch } = useDashboardData<User[]>({
+  // Counted by the server over every account; the list itself is not needed.
+  const { meta, isLoading, error, refetch } = useDashboardData<unknown[]>({
     url: "/api/users",
-    params: { limit: "100" },
+    params: { limit: "1", census: "true" },
   });
-
-  const [target, setTarget] = useState<User | null>(null);
-  const [nextRole, setNextRole] = useState("");
-
-  const close = useCallback(() => {
-    setTarget(null);
-    setNextRole("");
-  }, []);
-
-  const { mutate: changeRole, isPending } = useMutation(
-    async () =>
-      apiFetch(`/api/users/${target!.id}/role`, {
-        method: "PUT",
-        body: JSON.stringify({ role: nextRole }),
-      }),
-    {
-      successMessage: "تم تغيير الدور",
-      onSuccess: () => {
-        close();
-        void refetch();
-      },
-    }
-  );
-
-  const counts = useMemo(() => {
-    const out: Record<string, number> = {};
-    for (const u of data ?? []) out[u.role] = (out[u.role] ?? 0) + 1;
-    return out;
-  }, [data]);
-
-  const columns: Column<User>[] = [
-    {
-      key: "name",
-      header: "المستخدم",
-      render: (r) => (
-        <div className="min-w-0">
-          <p className="truncate font-medium text-foreground">{r.name ?? "بدون اسم"}</p>
-          <p className="truncate text-xs text-muted-foreground" dir="ltr">
-            {r.email ?? r.phone ?? "—"}
-          </p>
-        </div>
-      ),
-      sortValue: (r) => r.name ?? "",
-    },
-    {
-      key: "role",
-      header: "الدور",
-      render: (r) => (
-        <Pill tone={r.role === "SUPER_ADMIN" ? "info" : "neutral"}>
-          {labelOf(USER_ROLE_LABELS, r.role)}
-        </Pill>
-      ),
-      sortValue: (r) => labelOf(USER_ROLE_LABELS, r.role),
-    },
-    {
-      key: "isActive",
-      header: "الحساب",
-      secondary: true,
-      render: (r) => (
-        <Pill tone={r.isActive ? "positive" : "neutral"}>{r.isActive ? "نشط" : "معطّل"}</Pill>
-      ),
-    },
-  ];
+  const counts = (meta?.summary ?? {}) as Record<string, number>;
 
   return (
     <div className="space-y-5">
       <PageHeader
         title="الصلاحيات والأدوار"
-        subtitle="الأدوار محدَّدة في النظام وتُطبَّق على كل نقطة وصول — هنا تُسنَد للمستخدمين"
+        subtitle="ما يستطيعه كل دور، وعدد الحسابات فيه — اضغط الدور لترى أصحابه وتغيّره"
         icon={ShieldCheck}
       />
 
-      {/* Role census — real counts over the loaded users. */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-        {USER_ROLE_KEYS.map((role) => (
-          <div key={role} className="rounded-2xl border border-border bg-card p-3">
-            <p className="truncate text-xs text-muted-foreground">{USER_ROLE_LABELS[role]}</p>
-            <p className="mt-1 text-xl font-bold tabular-nums text-foreground">
-              {formatNumber(counts[role] ?? 0)}
-            </p>
-          </div>
-        ))}
-      </div>
+      {error ? (
+        <p className="flex flex-wrap items-center gap-3 rounded-2xl border border-border bg-card p-4 text-sm text-destructive">
+          تعذّر تحميل أعداد الحسابات
+          <button type="button" onClick={() => void refetch()} className="rounded-lg border border-border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-accent">
+            إعادة المحاولة
+          </button>
+        </p>
+      ) : (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+          {USER_ROLE_KEYS.map((role) => (
+            <Link
+              key={role}
+              href={`/admin/users?role=${role}`}
+              className="rounded-2xl border border-border bg-card p-3 transition-colors hover:border-primary/40"
+            >
+              <p className="truncate text-xs text-muted-foreground">{USER_ROLE_LABELS[role]}</p>
+              {isLoading ? (
+                <div className="mt-1 h-7 w-10 animate-pulse rounded bg-muted" />
+              ) : (
+                <p className="mt-1 text-xl font-bold tabular-nums text-foreground">{formatNumber(counts[role] ?? 0)}</p>
+              )}
+            </Link>
+          ))}
+        </div>
+      )}
 
       <section className="rounded-2xl border border-border bg-card">
         <div className="border-b border-border p-4">
@@ -207,69 +150,6 @@ export default function RolesPage() {
           </table>
         </div>
       </section>
-
-      <DataTable
-        rows={data}
-        columns={columns}
-        isLoading={isLoading}
-        error={error}
-        onRetry={refetch}
-        searchable={(r) => `${r.name ?? ""} ${r.email ?? ""} ${r.phone ?? ""}`}
-        searchPlaceholder="بحث بالاسم أو البريد..."
-        filters={[
-          {
-            key: "role",
-            label: "كل الأدوار",
-            options: optionsOf(USER_ROLE_LABELS),
-            match: (r, v) => r.role === v,
-          },
-        ]}
-        emptyMessage="لا يوجد مستخدمون"
-        actions={(r) => (
-          <button
-            type="button"
-            onClick={() => {
-              setTarget(r);
-              setNextRole(r.role);
-            }}
-            className="whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-          >
-            تغيير الدور
-          </button>
-        )}
-      />
-
-      <FormDialog
-        open={target !== null}
-        title="تغيير دور المستخدم"
-        description={`${target?.name ?? target?.email ?? ""} — الدور الحالي: ${labelOf(
-          USER_ROLE_LABELS,
-          target?.role
-        )}`}
-        submitLabel="تغيير الدور"
-        onClose={close}
-        onSubmit={() => void changeRole()}
-        isPending={isPending}
-      >
-        <Field
-          label="الدور الجديد"
-          htmlFor="next-role"
-          hint="لا يمكن تغيير دور حسابك الخاص، ولا دور آخر مدير عام في النظام"
-        >
-          <select
-            id="next-role"
-            className={fieldClass}
-            value={nextRole}
-            onChange={(e) => setNextRole(e.target.value)}
-          >
-            {USER_ROLE_KEYS.map((role) => (
-              <option key={role} value={role}>
-                {USER_ROLE_LABELS[role]}
-              </option>
-            ))}
-          </select>
-        </Field>
-      </FormDialog>
     </div>
   );
 }

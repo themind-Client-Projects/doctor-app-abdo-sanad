@@ -51,6 +51,14 @@ const clearableText = (max: number) =>
     .transform((v) => (v === null || v === "" ? null : v));
 
 /**
+ * One spelling of the gender. The patient's form stores MALE/FEMALE and this
+ * screen stored «ذكر»/«أنثى», so each showed the other's records as blank.
+ */
+const gender = z
+  .union([z.null(), z.literal(""), z.enum(["MALE", "FEMALE", "ذكر", "أنثى"])], { message: "الجنس غير صالح" })
+  .transform((v) => (v === "ذكر" ? "MALE" : v === "أنثى" ? "FEMALE" : v || null));
+
+/**
  * Everything a blood-bank record holds, minus the derived columns.
  *
  * `broadcastAt` is absent by design: it evidences when the case actually went
@@ -68,7 +76,7 @@ const fields = {
   // through `safeUrl` — a `javascript:` photo link would run in their session.
   photoUrl: safeUrl.optional(),
   age: z.number().int().min(1).max(120).nullish(),
-  gender: clearableText(16).optional(),
+  gender: gender.optional(),
   residence: clearableText(240).optional(),
   landmark: clearableText(160).optional(),
   bloodType,
@@ -86,7 +94,8 @@ const fields = {
 
   // ── Workflow — the employee's side, not the form's ────────────────────────
   status: requestStatus,
-  donorId: nonEmpty.optional(),
+  /** The registered donor's form; null when the donor is not on our list. */
+  donorId: nonEmpty.nullable().optional(),
   donorName: clearableText(120).optional(),
   drawAppointment: nullableDate.optional(),
   testStatus: clearableText(60).optional(),

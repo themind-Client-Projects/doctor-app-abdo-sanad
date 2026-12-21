@@ -2,8 +2,9 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
+import { formatCurrency } from "@/lib/format";
 import { parseBody } from "@/lib/validation";
-import { InsufficientBalance, creditWallet, debitWallet } from "@/server/services/patient-wallet";
+import { AdjustmentKeyReused, InsufficientBalance, adjustByAdmin } from "@/server/services/patient-wallet";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -21,6 +22,8 @@ const adjustSchema = z
     amount: z.number().finite().positive({ message: "المبلغ يجب أن يكون أكبر من صفر" }),
     reason: z.enum(["TOPUP", "REFUND", "REWARD", "PAYMENT"]).default("TOPUP"),
     description: z.string().trim().max(160).optional(),
+    /** Made once per opened form; a repeat returns the first result. */
+    key: z.string().uuid().optional(),
   })
   .strict();
 
@@ -57,46 +60,39 @@ export const POST = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params }
   const { id } = await params;
   const input = await parseBody(req, adjustSchema);
 
-  const patient = await prisma.user.findUnique({ where: { id }, select: { id: true, name: true } });
+  const patient = await prisma.user.findFirst({
+    where: { id, deletedAt: null },
+    select: { id: true, name: true, role: true },
+  });
   if (!patient) return fail(ErrorCode.NOT_FOUND, 404, "المستخدم غير موجود", { requestId });
+  // Any account id was accepted, so a provider could be given money they have
+  // no screen to spend.
+  if (patient.role !== "PATIENT") {
+    return fail(ErrorCode.BUSINESS_RULE_VIOLATION, 422, "المحفظة للمرضى فقط", { requestId });
+  }
 
   try {
-    const wallet =
-      input.direction === "CREDIT"
-        ? await creditWallet({
-            userId: id,
-            amount: input.amount,
-            reason: input.reason === "PAYMENT" ? "TOPUP" : input.reason,
-            description: input.description ?? "إيداع من الإدارة",
-          })
-        : await debitWallet({
-            userId: id,
-            amount: input.amount,
-            description: input.description ?? "خصم من الإدارة",
-          });
-
-    // Money moved by hand is the first thing anyone asks about later.
-    await prisma.activityLog.create({
-      data: {
-        userId: identity.userId,
-        action: `${input.direction === "CREDIT" ? "إيداع" : "خصم"} ${input.amount} د.ع ${
-          input.direction === "CREDIT" ? "إلى" : "من"
-        } محفظة ${patient.name ?? id}`,
-        entityType: "patient_wallet",
-        entityId: id,
-        details: { direction: input.direction, amount: input.amount, reason: input.reason },
-      },
+    const { balance, repeated } = await adjustByAdmin({
+      patient,
+      direction: input.direction,
+      amount: input.amount,
+      reason: input.reason === "PAYMENT" ? "TOPUP" : input.reason,
+      description: input.description || undefined,
+      adminId: identity.userId,
+      key: input.key,
     });
-
-    return ok({ balance: wallet.balance }, { requestId });
+    return ok({ balance, repeated }, { requestId });
   } catch (error) {
     if (error instanceof InsufficientBalance) {
       return fail(
         ErrorCode.BUSINESS_RULE_VIOLATION,
         422,
-        `الرصيد غير كافٍ — الرصيد الحالي ${error.balance} والمطلوب ${error.required}`,
+        `الرصيد غير كافٍ — الرصيد الحالي ${formatCurrency(error.balance)} والمطلوب ${formatCurrency(error.required)}`,
         { requestId }
       );
+    }
+    if (error instanceof AdjustmentKeyReused) {
+      return fail(ErrorCode.DUPLICATE_RESOURCE, 409, error.message, { requestId });
     }
     throw error;
   }

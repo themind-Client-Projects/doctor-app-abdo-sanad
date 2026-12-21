@@ -1,10 +1,10 @@
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { storageReady } from "@/server/services/file-storage";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, keysetArgs, ok, okList, toPage } from "@/lib/api-response";
-import { nonEmpty, paginationSchema, parseBody, parseQuery } from "@/lib/validation";
+import { paginationSchema, parseQuery } from "@/lib/validation";
+import { liveComplex } from "@/server/services/complex-membership";
 
 const partnerType = z.enum(
   ["DOCTOR", "LAB", "PHARMACY", "NURSE", "DRIVER", "RADIOLOGY"],
@@ -26,6 +26,8 @@ const listQuerySchema = paginationSchema.extend({
   channel: z.enum(["DIRECT", "SANAD", "COMPLEX"]).optional(),
   /** Attach each partner's live workload — see `attachActiveLoad`. */
   withLoad: z.coerce.boolean().optional(),
+  /** «المؤرشفون» — retired partners only. The owner's; dispatch never sees one. */
+  archived: z.enum(["true", "false"]).optional(),
 });
 
 /** Which order column records an assignment to a partner of this type. */
@@ -74,32 +76,20 @@ async function attachActiveLoad<T extends { id: string }>(
   return rows.map((r) => ({ ...r, activeOrders: load.get(r.id) ?? 0 }));
 }
 
-// `rating` and `totalTasks` are derived server-side and are deliberately absent,
-// so `.strict()` turns an attempt to set them into a 400.
-const createPartnerSchema = z
-  .object({
-    userId: z.string().trim().min(1, { message: "المستخدم والاسم ورقم الهاتف مطلوبة" }),
-    type: partnerType,
-    name: z.string().trim().min(1, { message: "المستخدم والاسم ورقم الهاتف مطلوبة" }),
-    phone: z.string().trim().min(1, { message: "المستخدم والاسم ورقم الهاتف مطلوبة" }),
-    email: z.string().trim().min(1).optional(),
-    governorateId: nonEmpty.optional(),
-    address: z.string().trim().min(1).optional(),
-    status: partnerStatus.default("PENDING"),
-    complexId: nonEmpty.optional(),
-  })
-  .strict();
-
 // GET /api/partners — List all partners (req L128-182).
 // Dispatch (OPERATIONS) needs to read partners to assign orders.
-export const GET = withAuth({ roles: ROLES.OPERATIONS }, async (req) => {
+export const GET = withAuth({ roles: ROLES.OPERATIONS }, async (req, _ctx, identity) => {
   // Clamped by `paginationSchema`: pageSize was unbounded and a non-numeric
   // ?page produced skip: NaN.
   const requestId = req.headers.get("x-request-id") ?? undefined;
-  const { page, pageSize, type, status, cursor, limit, channel, withLoad } = parseQuery(
+  const { page, pageSize, type, status, cursor, limit, channel, withLoad, archived } = parseQuery(
     req.nextUrl.searchParams,
     listQuerySchema
   );
+
+  if (archived === "true" && identity.role !== "SUPER_ADMIN") {
+    return fail(ErrorCode.FORBIDDEN, 403, "الشركاء المؤرشفون من صلاحية الإدارة", { requestId });
+  }
 
   // Only meaningful for the five assignable types — a DOCTOR is not dispatched.
   const loadType =
@@ -110,7 +100,7 @@ export const GET = withAuth({ roles: ROLES.OPERATIONS }, async (req) => {
   const where: Prisma.PartnerWhereInput = {
     // Partners are retired by soft-delete, so historical orders keep naming who
     // served them. Without this they would keep appearing in dispatch pickers.
-    deletedAt: null,
+    deletedAt: archived === "true" ? { not: null } : null,
     ...(type ? { type } : {}),
     ...(status ? { status } : {}),
     // Membership is a row, so "in this storefront" is an indexed join rather
@@ -134,10 +124,13 @@ export const GET = withAuth({ roles: ROLES.OPERATIONS }, async (req) => {
     // @unique, so a complex IS a partner plus this row. The admin screen had a
     // "المجمعات الطبية" tab filtering on `type: "COMPLEX"`, a value the
     // `UserRole` enum has never contained, so that tab always came back empty.
-    ownedComplex: { select: { id: true, name: true } },
+    ownedComplex: { select: { id: true, name: true, deletedAt: true } },
     channels: { select: { channel: true, status: true } },
     contract: { select: { id: true, isActive: true, endDate: true } },
   } as const;
+
+  const present = <T extends { ownedComplex: { id: string; name: string; deletedAt: Date | null } | null }>(rows: T[]) =>
+    rows.map((r) => ({ ...r, ownedComplex: liveComplex(r.ownedComplex) }));
 
   // Keyset paging — preferred. Offset paging over `createdAt desc` duplicates
   // and skips rows as new partners are onboarded between requests.
@@ -154,7 +147,8 @@ export const GET = withAuth({ roles: ROLES.OPERATIONS }, async (req) => {
 
     const { items, page: pageMeta } = toPage(rows, take);
     // After `toPage`, so the count is only run for rows actually returned.
-    return okList(loadType ? await attachActiveLoad(items, loadType) : items, pageMeta, {
+    const shown = present(items);
+    return okList(loadType ? await attachActiveLoad(shown, loadType) : shown, pageMeta, {
       requestId,
     });
   }
@@ -171,48 +165,10 @@ export const GET = withAuth({ roles: ROLES.OPERATIONS }, async (req) => {
     prisma.partner.count({ where }),
   ]);
 
+  const shown = present(partners);
   return okList(
-    loadType ? await attachActiveLoad(partners, loadType) : partners,
+    loadType ? await attachActiveLoad(shown, loadType) : shown,
     { nextCursor: null, hasMore: page * pageSize < total, limit: pageSize },
     { requestId, legacy: { total, page, pageSize } }
   );
-});
-
-// POST /api/partners — Create partner.
-// The body used to be spread into prisma.partner.create, so a caller could set
-// `rating`, `totalTasks` or `status: "ACTIVE"` on a partner that had not been
-// vetted. Only the fields below are writable.
-export const POST = withAuth({ roles: ROLES.ADMIN }, async (req) => {
-  const requestId = req.headers.get("x-request-id") ?? undefined;
-  const input = await parseBody(req, createPartnerSchema);
-
-  // #41 — a provider is activated only with an approved photo, so once storage
-  // is on, an account is created pending and activated after its photo.
-  if (input.status === "ACTIVE" && storageReady()) {
-    return fail(
-      ErrorCode.BUSINESS_RULE_VIOLATION,
-      422,
-      "أنشئ الحساب معلّقاً، ثم فعّله بعد رفع صورة مقدم الخدمة واعتمادها",
-      { requestId }
-    );
-  }
-
-  const partner = await prisma.partner.create({
-    // Explicit allow-list — never spread the request body into Prisma.
-    data: {
-      userId: input.userId,
-      type: input.type,
-      name: input.name,
-      phone: input.phone,
-      email: input.email ?? null,
-      governorateId: input.governorateId ?? null,
-      address: input.address ?? null,
-      status: input.status,
-      complexId: input.complexId ?? null,
-      wallet: { create: {} }, // Auto-create wallet
-    },
-    include: { wallet: true },
-  });
-
-  return ok(partner, { status: 201, requestId });
 });

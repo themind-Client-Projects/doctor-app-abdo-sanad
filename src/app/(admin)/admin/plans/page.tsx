@@ -24,7 +24,8 @@ import { formatCurrency, formatNumber } from "@/lib/format";
 //
 // EDITS DO NOT REACH MEMBERSHIPS ALREADY SOLD. Every membership copies its
 // terms at purchase, so changing a price here sets what the NEXT buyer pays and
-// silently rewrites nothing.
+// silently rewrites nothing. A renewal charges the plan's price that day and
+// keeps the terms the membership was sold with.
 // ─────────────────────────────────────────────────────────────
 
 const ACCENTS = ["blue", "emerald", "purple", "amber", "rose", "slate"] as const;
@@ -87,6 +88,8 @@ type Plan = {
   isComingSoon: boolean;
   sortOrder: number;
   benefits: Benefit[];
+  /** Memberships ever sold of it. */
+  sold: number;
 };
 
 type BenefitDraft = {
@@ -185,7 +188,7 @@ export default function PlansPage() {
 
   const { mutate: remove, isPending: removing } = useMutation(
     async () => apiFetch(`/api/plans/${deleting!.id}`, { method: "DELETE" }),
-    { successMessage: "تم تنفيذ الطلب", onSuccess: done }
+    { successMessage: deleting && deleting.sold > 0 ? "أُوقفت الباقة" : "تم حذف الباقة", onSuccess: done }
   );
 
   const setBenefit = useCallback((index: number, patch: Partial<BenefitDraft>) => {
@@ -381,12 +384,13 @@ export default function PlansPage() {
           <Field
             label="الرمز"
             htmlFor="plan-code"
-            hint="ثابت — لا يتغيّر بعد البيع"
+            hint={editing && editing.sold > 0 ? "بيعت — الرمز لا يتغيّر" : "أحرف إنجليزية وأرقام، لا يتغيّر بعد البيع"}
           >
             <input
               id="plan-code"
               dir="ltr"
-              className={fieldClass}
+              className={`${fieldClass} disabled:opacity-60`}
+              disabled={Boolean(editing && editing.sold > 0)}
               value={form.code}
               onChange={(e) => setForm((f) => ({ ...f, code: e.target.value.toUpperCase() }))}
               placeholder="MONTHLY"
@@ -464,18 +468,19 @@ export default function PlansPage() {
             {form.benefits.map((benefit, index) => (
               <div
                 key={index}
-                className="grid grid-cols-[1fr_1fr_4.5rem_6rem_2rem] items-center gap-2"
+                // Stacked on a phone: on one line the name was 51 pixels wide.
+                className="grid grid-cols-[1fr_1fr_2rem] items-center gap-2 rounded-xl border border-border p-2 sm:grid-cols-[1fr_1fr_4.5rem_6rem_2rem] sm:rounded-none sm:border-0 sm:p-0"
               >
                 <input
                   aria-label={`اسم الميزة ${index + 1}`}
-                  className={fieldClass}
+                  className={`${fieldClass} col-span-3 sm:col-span-1`}
                   value={benefit.label}
                   onChange={(e) => setBenefit(index, { label: e.target.value })}
                   placeholder="حجز الأطباء"
                 />
                 <select
                   aria-label={`الخدمة المرتبطة بالميزة ${index + 1}`}
-                  className={fieldClass}
+                  className={`${fieldClass} col-span-3 sm:col-span-1`}
                   value={benefit.serviceType}
                   onChange={(e) => setBenefit(index, { serviceType: e.target.value })}
                 >
@@ -609,12 +614,12 @@ export default function PlansPage() {
         open={deleting !== null}
         title="حذف الباقة"
         description={
-          // The server keeps a sold package and deactivates it instead. Saying
-          // "لا يمكن التراجع" over an action that may not delete anything would
-          // be the dialog lying about what the button does.
-          `سيتم حذف «${deleting?.name ?? ""}» — وإن كانت مباعة لمشترك فسيتم إيقافها بدل حذفها.`
+          // The server keeps a sold package and deactivates it instead.
+          deleting && deleting.sold > 0
+            ? `بيعت «${deleting.name}» ${formatNumber(deleting.sold)} مرة — تُوقف وتختفي من التطبيق، ويبقى سجل من اشترك بها.`
+            : `تُحذف «${deleting?.name ?? ""}» نهائياً — لم يشترك بها أحد.`
         }
-        submitLabel="تأكيد"
+        submitLabel={deleting && deleting.sold > 0 ? "إيقاف" : "حذف"}
         submitTone="danger"
         onClose={close}
         onSubmit={() => void remove()}

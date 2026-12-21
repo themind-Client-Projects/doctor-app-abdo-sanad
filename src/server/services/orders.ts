@@ -2,6 +2,7 @@ import { Prisma, type OrderStatus } from "@prisma/client";
 import { prisma, TX_OPTIONS } from "@/lib/prisma";
 import { quoteService, redeemCoupon } from "./pricing";
 import { settleOrder } from "./commission";
+import { logAction } from "./audit";
 import { orderChanged, type OrderEvent } from "./patient-notices";
 import { PROVIDER_SLOTS_IN_PRECEDENCE } from "@/lib/order-slots";
 
@@ -130,6 +131,8 @@ export async function advanceOrder(params: {
    * only what happened.
    */
   mayPassOver?: readonly number[];
+  /** Written in the same transaction as the step, or not at all. */
+  alongside?: (tx: Prisma.TransactionClient) => Promise<void>;
 }) {
   const target = STEP_BY_CODE.get(params.stepCode);
   if (!target) throw new OrderError("NOT_FOUND", "خطوة غير معروفة");
@@ -177,11 +180,13 @@ export async function advanceOrder(params: {
       },
     });
 
-    return tx.order.update({
+    const row = await tx.order.update({
       where: { id: order.id },
       data: { status: nextStatus },
       include: { timeline: { orderBy: { step: "asc" } } },
     });
+    await params.alongside?.(tx);
+    return row;
   }, TX_OPTIONS);
   const event = PATIENT_EVENT[params.stepCode];
   if (event) await orderChanged(order.id, event);
@@ -465,6 +470,10 @@ export const CASH_DUE_DAYS = 7;
  * confirms the collection (`cashReceived`), and completion records it exactly
  * as the provider's own «مكتمل» does (#38): the order PAID, the whole amount a
  * Debt on that provider, due in CASH_DUE_DAYS.
+ *
+ * An order already completed but never marked collected is finished here too —
+ * «تسجيل التحصيل» on التسويات. Repeating the call used to answer «تم تسجيل هذه
+ * الخطوة مسبقاً», so such an order could never be collected or paid out.
  */
 export async function completeOrder(params: {
   orderId: string;
@@ -489,6 +498,7 @@ export async function completeOrder(params: {
       assignedRadiologyId: true,
       assignedNurseId: true,
       assignedDriverId: true,
+      orderSettlement: { select: { status: true } },
     },
   });
   if (!order) throw new OrderError("NOT_FOUND", "الطلب غير موجود");
@@ -513,47 +523,65 @@ export async function completeOrder(params: {
     throw new OrderError("NOT_PRICED", "يجب تسعير الطلب قبل إكماله");
   }
 
-  const completed = await advanceOrder({
-    orderId: params.orderId,
-    stepCode: "COMPLETED",
-    actorId: params.actorId,
-    ...(fieldOnly ? { mayPassOver: FIELD_PASS_OVER } : {}),
-  });
-
-  if (cash) {
+  /** The cash recorded: the order paid, the whole amount owed by the provider. */
+  const recordCash = async (tx: Prisma.TransactionClient) => {
     const now = new Date();
-    await prisma.$transaction(async (tx) => {
-      // Guarded: only an order still unpaid becomes paid, once.
-      const n = await tx.order.updateMany({
-        where: { id: order.id, status: "COMPLETED", paymentStatus: { not: "PAID" } },
-        data: {
-          paymentStatus: "PAID",
-          paymentMethod: "CASH",
-          cashCollectedById: params.actorId ?? null,
-          cashCollectedAt: now,
-        },
-      });
-      if (n.count === 0) return;
-      await tx.debt.create({
-        data: {
-          partnerId: collector!,
-          orderId: order.id,
-          amount: order.totalAmount!,
-          reason: `تحصيل نقدي — طلب #${order.orderNumber.slice(-8)}`,
-          dueDate: new Date(now.getTime() + CASH_DUE_DAYS * 24 * 60 * 60 * 1000),
-        },
-      });
-      if (params.actorId) await tx.activityLog.create({
-        data: {
+    // Guarded: only an order still unpaid becomes paid, once.
+    const n = await tx.order.updateMany({
+      where: { id: order.id, status: "COMPLETED", paymentStatus: { not: "PAID" } },
+      data: {
+        paymentStatus: "PAID",
+        paymentMethod: "CASH",
+        cashCollectedById: params.actorId ?? null,
+        cashCollectedAt: now,
+      },
+    });
+    if (n.count === 0) return;
+    await tx.debt.create({
+      data: {
+        partnerId: collector!,
+        orderId: order.id,
+        amount: order.totalAmount!,
+        reason: `تحصيل نقدي — طلب #${order.orderNumber.slice(-8)}`,
+        dueDate: new Date(now.getTime() + CASH_DUE_DAYS * 24 * 60 * 60 * 1000),
+      },
+    });
+    if (params.actorId) {
+      await logAction(
+        {
           userId: params.actorId,
-          action: "CASH_COLLECTED",
-          entityType: "Order",
+          action: "تسجيل تحصيل نقدي لطلب",
+          entityType: "order",
           entityId: order.id,
-          details: { amount: order.totalAmount!.toString(), partnerId: collector, recordedBy: "operations" },
+          subject: order.orderNumber,
+          details: { amount: order.totalAmount!.toString(), partnerId: collector },
         },
-      });
-    }, TX_OPTIONS);
+        tx
+      );
+    }
+  };
+
+  const uncollected = cash && order.status === "COMPLETED";
+  if (uncollected && order.orderSettlement?.status === "SETTLED") {
+    throw new OrderError("INVALID_TRANSITION", "وُزّعت حصص هذا الطلب مسبقاً");
   }
+  // One transaction for the step and the cash: apart, a failure between them
+  // left the order completed, unpaid and owed by nobody.
+  const completed = uncollected
+    ? await prisma.$transaction(async (tx) => {
+        await recordCash(tx);
+        return tx.order.findUniqueOrThrow({
+          where: { id: order.id },
+          include: { timeline: { orderBy: { step: "asc" } } },
+        });
+      }, TX_OPTIONS)
+    : await advanceOrder({
+        orderId: params.orderId,
+        stepCode: "COMPLETED",
+        actorId: params.actorId,
+        ...(fieldOnly ? { mayPassOver: FIELD_PASS_OVER } : {}),
+        ...(cash ? { alongside: recordCash } : {}),
+      });
 
   if (params.settle === false) return { order: completed, settlement: null, settlementError: null };
 

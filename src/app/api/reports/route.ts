@@ -1,84 +1,117 @@
+import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ok } from "@/lib/api-response";
-import { startOfBaghdadDay, startOfBaghdadMonth } from "@/lib/time";
+import { parseQuery } from "@/lib/validation";
 import { unsettledOrderWhere } from "@/server/services/commission";
+import { periodWhere, rankComplexes, rankPartners, settledMoney } from "@/server/services/platform-figures";
 
-// GET /api/reports — All 9 report types (req L255-264)
+const emptyToUndefined = (value: unknown) => (value === "" ? undefined : value);
+
+const querySchema = z
+  .object({
+    from: z.preprocess(emptyToUndefined, z.coerce.date({ message: "تاريخ البداية غير صالح" }).optional()),
+    to: z.preprocess(emptyToUndefined, z.coerce.date({ message: "تاريخ النهاية غير صالح" }).optional()),
+  })
+  .strict()
+  .refine((v) => !v.from || !v.to || v.from <= v.to, {
+    message: "تاريخ البداية يجب أن يسبق تاريخ النهاية",
+    path: ["to"],
+  });
+
+/**
+ * GET /api/reports — التقارير (req L255-264), all nine, for ONE period.
+ *
+ * Orders were this month's while revenue, profit and satisfaction were all
+ * time, side by side with nothing on screen saying so. The period applies to
+ * everything now: orders and ratings by the day they were made, money by the
+ * day it was settled. The one exception is what still waits to be settled —
+ * a backlog has no period, and the screen labels it «الآن».
+ */
 export const GET = withAuth({ roles: ROLES.ADMIN }, async (req) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
-  const today = startOfBaghdadDay();
-  const thisMonth = startOfBaghdadMonth();
+  const period = parseQuery(req.nextUrl.searchParams, querySchema);
+  const within = periodWhere(period);
+  const placed = { deletedAt: null, ...(within ? { createdAt: within } : {}) };
 
   const [
-    totalOrders,
-    completedOrders,
-    avgRating,
-    topDoctors,
-    topLabs,
-    topPharmacies,
-    settledThisMonth,
-    reversedThisMonth,
+    money,
+    byStatus,
+    sanadByStatus,
+    satisfaction,
+    sanadSatisfaction,
+    sanadSessions,
+    doctors,
+    labs,
+    pharmacies,
+    complexes,
+    reversed,
     unsettled,
   ] = await Promise.all([
-      prisma.order.count({ where: { createdAt: { gte: thisMonth } } }),
-      prisma.order.count({ where: { status: "COMPLETED", createdAt: { gte: thisMonth } } }),
-      prisma.patientFeedback.aggregate({ _avg: { rating: true } }),
-      prisma.partner.findMany({
-        where: { type: "DOCTOR" },
-        orderBy: { rating: "desc" },
-        take: 10,
-        select: { name: true, rating: true, totalTasks: true },
-      }),
-      prisma.partner.findMany({
-        where: { type: "LAB" },
-        orderBy: { rating: "desc" },
-        take: 10,
-        select: { name: true, rating: true, totalTasks: true },
-      }),
-      prisma.partner.findMany({
-        where: { type: "PHARMACY" },
-        orderBy: { rating: "desc" },
-        take: 10,
-        select: { name: true, rating: true, totalTasks: true },
-      }),
-      // التسويات — this report had no settlement query at all, so the one
-      // report that is supposed to answer "where did the money go" could not
-      // say whether it had been distributed.
-      prisma.orderSettlement.aggregate({
-        where: { status: "SETTLED", settledAt: { gte: thisMonth } },
-        _sum: { totalAmount: true },
-        _count: true,
-      }),
-      prisma.orderSettlement.aggregate({
-        where: { status: "REVERSED", reversedAt: { gte: thisMonth } },
-        _sum: { totalAmount: true },
-        _count: true,
-      }),
-      // Not scoped to the month: unsettled work is a backlog that carries, and
-      // an order stuck since last month is exactly the one worth seeing.
-      prisma.order.aggregate({
-        where: unsettledOrderWhere(),
-        _sum: { totalAmount: true },
-        _count: true,
-      }),
-    ]);
+    settledMoney(period),
+    prisma.order.groupBy({ by: ["status"], where: placed, _count: { _all: true } }),
+    prisma.order.groupBy({ by: ["status"], where: { ...placed, source: "SANAD" }, _count: { _all: true } }),
+    prisma.patientFeedback.aggregate({
+      where: within ? { createdAt: within } : {},
+      _avg: { rating: true },
+      _count: true,
+    }),
+    prisma.patientFeedback.aggregate({
+      where: { ...(within ? { createdAt: within } : {}), order: { source: "SANAD" } },
+      _avg: { rating: true },
+      _count: true,
+    }),
+    prisma.sanadSession.count({ where: within ? { createdAt: within } : {} }),
+    rankPartners("DOCTOR", period),
+    rankPartners("LAB", period),
+    rankPartners("PHARMACY", period),
+    rankComplexes(period),
+    prisma.orderSettlement.aggregate({
+      where: { status: "REVERSED", ...(within ? { reversedAt: within } : {}) },
+      _sum: { totalAmount: true },
+      _count: true,
+    }),
+    prisma.order.aggregate({ where: unsettledOrderWhere(), _sum: { totalAmount: true }, _count: true }),
+  ]);
+
+  const tally = (rows: { status: string; _count: { _all: number } }[]) => {
+    const of = (s: string) => rows.find((r) => r.status === s)?._count._all ?? 0;
+    const total = rows.reduce((a, r) => a + r._count._all, 0);
+    const completed = of("COMPLETED");
+    const cancelled = of("CANCELLED");
+    return { total, completed, cancelled, open: total - completed - cancelled };
+  };
+  const rating = (a: { _avg: { rating: number | null }; _count: number }) => ({
+    average: a._avg.rating === null ? null : Math.round(a._avg.rating * 100) / 100,
+    count: a._count,
+  });
 
   return ok(
     {
-      totalOrders,
-      completedOrders,
-      avgSatisfaction: avgRating._avg.rating || 0,
-      topDoctors, // أفضل الأطباء (L259)
-      topLabs, // أفضل المختبرات (L260)
-      topPharmacies, // أفضل الصيدليات (L261)
+      revenue: money.revenue,
+      profit: money.profit,
+      packages: money.packages,
+      orders: tally(byStatus),
+      satisfaction: rating(satisfaction),
+      topDoctors: doctors,
+      topLabs: labs,
+      topPharmacies: pharmacies,
+      topComplexes: complexes,
+      sanad: {
+        orders: tally(sanadByStatus),
+        revenue: money.byChannel.find((c) => c.key === "SANAD")?.revenue ?? 0,
+        sessions: sanadSessions,
+        satisfaction: rating(sanadSatisfaction),
+      },
+      revenueByService: money.byService,
+      revenueByDay: money.byDay.map((d) => ({ date: d.key, revenue: d.revenue, settlements: d.orders })),
       settlements: {
-        settledCount: settledThisMonth._count,
-        settledAmount: settledThisMonth._sum.totalAmount ?? 0,
-        reversedCount: reversedThisMonth._count,
-        reversedAmount: reversedThisMonth._sum.totalAmount ?? 0,
+        settledCount: money.settlements,
+        settledAmount: money.revenue,
+        reversedCount: reversed._count,
+        reversedAmount: Number(reversed._sum.totalAmount ?? 0),
         pendingCount: unsettled._count,
-        pendingAmount: unsettled._sum.totalAmount ?? 0,
+        pendingAmount: Number(unsettled._sum.totalAmount ?? 0),
       },
     },
     { requestId }

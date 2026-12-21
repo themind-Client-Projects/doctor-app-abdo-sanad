@@ -29,22 +29,19 @@ import {
   TicketPercent,
   Inbox,
   Package,
+  ClipboardList,
+  Headset,
+  History,
 } from "lucide-react";
 
 /**
  * Super Admin navigation, grouped to match the requirement's own sections
  * (req L117-265) rather than one flat list of ten links.
- *
- * `ready: true` marks a destination that does not exist yet. It renders
- * disabled instead of as a working link — 24 of 35 links in the staff sidebars
- * were 404s, which is worse than an honest "coming soon" because the user
- * cannot tell a broken app from an unbuilt one.
  */
 export type AdminNavItem = {
   label: string;
   href: string;
   icon: LucideIcon;
-  ready?: boolean;
 };
 
 export type AdminNavGroup = {
@@ -55,23 +52,32 @@ export type AdminNavGroup = {
 export const ADMIN_NAV: AdminNavGroup[] = [
   {
     title: "إدارة المنصة",
-    items: [{ label: "الرئيسية", href: "/admin", icon: LayoutDashboard, ready: true }],
+    items: [{ label: "الرئيسية", href: "/admin", icon: LayoutDashboard }],
+  },
+  {
+    // The orders themselves are worked in غرفة العمليات, which has always let
+    // the owner in and which nothing here led to.
+    title: "الطلبات والعمليات",
+    items: [
+      { label: "غرفة العمليات", href: "/operations", icon: Headset },
+      { label: "كل الطلبات", href: "/operations/orders", icon: ClipboardList },
+      { label: "العمل الوارد للأقسام", href: "/admin/incoming", icon: Inbox },
+    ],
   },
   {
     title: "الشركاء والخدمات",
     items: [
-      { label: "إدارة الشركاء", href: "/admin/partners", icon: Handshake, ready: true },
-      { label: "الخدمات", href: "/admin/services", icon: FileText, ready: true },
-      { label: "الأسعار", href: "/admin/pricing", icon: Tags, ready: true },
-      { label: "العمولات والنسب", href: "/admin/commissions", icon: Percent, ready: true },
-      { label: "منتجات الصيدليات", href: "/admin/products", icon: Package, ready: true },
-      { label: "المجمعات الطبية", href: "/admin/complexes", icon: Building2, ready: true },
+      { label: "إدارة الشركاء", href: "/admin/partners", icon: Handshake },
+      { label: "الخدمات", href: "/admin/services", icon: FileText },
+      { label: "الأسعار", href: "/admin/pricing", icon: Tags },
+      { label: "العمولات والنسب", href: "/admin/commissions", icon: Percent },
+      { label: "منتجات الصيدليات", href: "/admin/products", icon: Package },
+      { label: "المجمعات الطبية", href: "/admin/complexes", icon: Building2 },
       // #41/#54 — providers' photos and price lists awaiting approval.
-      { label: "اعتماد الصور", href: "/admin/files", icon: ImageIcon, ready: true },
+      { label: "اعتماد الصور", href: "/admin/files", icon: ImageIcon },
       // #19/#29 — doctors' and complexes' letterheads.
-      { label: "الترويسات", href: "/admin/letterheads", icon: FileImage, ready: true },
-      { label: "مصرف الدم", href: "/admin/blood-bank", icon: Droplet, ready: true },
-      { label: "العمل الوارد للأقسام", href: "/admin/incoming", icon: Inbox, ready: true },
+      { label: "الترويسات", href: "/admin/letterheads", icon: FileImage },
+      { label: "مصرف الدم", href: "/admin/blood-bank", icon: Droplet },
     ],
   },
   {
@@ -80,45 +86,45 @@ export const ADMIN_NAV: AdminNavGroup[] = [
     // runs dispatch.
     title: "واجهة التطبيق",
     items: [
-      { label: "الإعلانات", href: "/admin/banners", icon: Megaphone, ready: true },
-      { label: "الاشتراكات والباقات", href: "/admin/plans", icon: Layers, ready: true },
+      { label: "الإعلانات", href: "/admin/banners", icon: Megaphone },
+      { label: "الاشتراكات والباقات", href: "/admin/plans", icon: Layers },
       // What was SOLD, beside what is offered. /admin/plans prices the packages;
       // this is who bought one, what it brought in, and stepping in on one.
-      { label: "العضويات المُباعة", href: "/admin/memberships", icon: Crown, ready: true },
-      { label: "العروض والحملات", href: "/admin/offers", icon: PercentSquare, ready: true },
+      { label: "العضويات المُباعة", href: "/admin/memberships", icon: Crown },
+      { label: "العروض والحملات", href: "/admin/offers", icon: PercentSquare },
       // A code the patient types, which is not a campaign — see the page header.
-      { label: "الكوبونات", href: "/admin/coupons", icon: TicketPercent, ready: true },
-      { label: "التخصصات الطبية", href: "/admin/specialties", icon: Stethoscope, ready: true },
+      { label: "الكوبونات", href: "/admin/coupons", icon: TicketPercent },
+      { label: "التخصصات الطبية", href: "/admin/specialties", icon: Stethoscope },
     ],
   },
   {
     title: "الإدارة المالية",
     items: [
-      { label: "المحافظ المالية", href: "/admin/wallets", icon: Wallet, ready: true },
+      { label: "المحافظ المالية", href: "/admin/wallets", icon: Wallet },
       // What the commission engine moved, and what it has not moved yet. The
       // engine's RULES live under «العمولات والنسب»; this is the money.
-      { label: "التسويات", href: "/admin/settlements", icon: Scale, ready: true },
-      { label: "سجل التحويلات", href: "/admin/transfers", icon: ArrowLeftRight, ready: true },
-      { label: "الفواتير والمدفوعات", href: "/admin/invoices", icon: Receipt, ready: true },
+      { label: "التسويات", href: "/admin/settlements", icon: Scale },
+      { label: "سجل التحويلات", href: "/admin/transfers", icon: ArrowLeftRight },
+      { label: "الفواتير والمدفوعات", href: "/admin/invoices", icon: Receipt },
     ],
   },
   {
     title: "التقارير والتحليلات",
     items: [
-      { label: "التقارير العامة", href: "/admin/reports", icon: BarChart3, ready: true },
-      { label: "مراقبة النظام", href: "/admin/monitoring", icon: Gauge, ready: true },
-      { label: "مؤشرات الجودة", href: "/admin/quality", icon: Activity, ready: true },
+      { label: "التقارير العامة", href: "/admin/reports", icon: BarChart3 },
+      { label: "مراقبة النظام", href: "/admin/monitoring", icon: Gauge },
+      { label: "مؤشرات الجودة", href: "/admin/quality", icon: Activity },
     ],
   },
   {
     title: "إدارة النظام",
     items: [
-      { label: "المستخدمون", href: "/admin/users", icon: UserCog, ready: true },
-      { label: "المرضى والمحافظ", href: "/admin/patients", icon: Users, ready: true },
-      { label: "الصلاحيات والأدوار", href: "/admin/roles", icon: ShieldCheck, ready: true },
-      { label: "سجل النشاطات", href: "/admin/activity", icon: Activity, ready: true },
-      { label: "خيارات النظام", href: "/admin/features", icon: ToggleLeft, ready: true },
-      { label: "إعدادات النظام", href: "/admin/settings", icon: Settings, ready: true },
+      { label: "المستخدمون", href: "/admin/users", icon: UserCog },
+      { label: "المرضى والمحافظ", href: "/admin/patients", icon: Users },
+      { label: "الصلاحيات والأدوار", href: "/admin/roles", icon: ShieldCheck },
+      { label: "سجل النشاطات", href: "/admin/activity", icon: History },
+      { label: "خيارات النظام", href: "/admin/features", icon: ToggleLeft },
+      { label: "إعدادات النظام", href: "/admin/settings", icon: Settings },
     ],
   },
 ];

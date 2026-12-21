@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { dateish, parseBody } from "@/lib/validation";
+import { changesOf, logAction } from "@/server/services/audit";
 import { couponCode, discountType, discountValue, percentageCap } from "@/server/services/coupon-rules";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -36,19 +37,42 @@ export const GET = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params })
     },
   });
   if (!data) return fail(ErrorCode.NOT_FOUND, 404, "الكوبون غير موجود", { requestId });
-  return ok(data, { requestId });
+
+  // The redemption keeps ids; the owner asks WHO and on WHICH order.
+  const [users, orders] = await Promise.all([
+    prisma.user.findMany({
+      where: { id: { in: data.redemptions.map((r) => r.userId) } },
+      select: { id: true, name: true, phone: true },
+    }),
+    prisma.order.findMany({
+      where: { id: { in: data.redemptions.flatMap((r) => r.orderId ?? []) } },
+      select: { id: true, orderNumber: true, serviceType: true, totalAmount: true },
+    }),
+  ]);
+  const userOf = new Map(users.map((u) => [u.id, u]));
+  const orderOf = new Map(orders.map((o) => [o.id, o]));
+  return ok(
+    {
+      ...data,
+      redemptions: data.redemptions.map((r) => ({
+        ...r,
+        user: userOf.get(r.userId) ?? null,
+        order: r.orderId ? (orderOf.get(r.orderId) ?? null) : null,
+      })),
+    },
+    { requestId }
+  );
 });
 
 // PUT /api/coupons/[id] — the body used to be spread into update, so a caller
 // could reset `usedCount` and revive an exhausted coupon.
-export const PUT = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params }) => {
+export const PUT = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params }, identity) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
   const { id } = await params;
   const input = await parseBody(req, updateCouponSchema);
 
   const existing = await prisma.coupon.findUnique({
     where: { id },
-    select: { discountType: true, discountValue: true, usedCount: true },
   });
   if (!existing) return fail(ErrorCode.NOT_FOUND, 404, "الكوبون غير موجود", { requestId });
 
@@ -76,17 +100,40 @@ export const PUT = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params })
     );
   }
 
-  const data = await prisma.coupon.update({
-    where: { id },
-    // Explicit allow-list — `usedCount` is server-owned and not writable here.
-    data: {
-      code: input.code,
-      discountType: input.discountType,
-      discountValue: input.discountValue,
-      expiresAt: input.expiresAt,
-      maxUses: input.maxUses,
-      isActive: input.isActive,
-    },
+  const snapshot = (c: typeof existing) => ({
+    code: c.code,
+    discountType: c.discountType,
+    discountValue: Number(c.discountValue),
+    maxUses: c.maxUses,
+    expiresAt: c.expiresAt.toISOString(),
+    isActive: c.isActive,
+  });
+
+  const data = await prisma.$transaction(async (tx) => {
+    const after = await tx.coupon.update({
+      where: { id },
+      // Explicit allow-list — `usedCount` is server-owned and not writable here.
+      data: {
+        code: input.code,
+        discountType: input.discountType,
+        discountValue: input.discountValue,
+        expiresAt: input.expiresAt,
+        maxUses: input.maxUses,
+        isActive: input.isActive,
+      },
+    });
+    await logAction(
+      {
+        userId: identity.userId,
+        action: "تعديل كوبون",
+        entityType: "coupon",
+        entityId: id,
+        subject: after.code,
+        changes: changesOf(snapshot(existing), snapshot(after)),
+      },
+      tx
+    );
+    return after;
   });
 
   return ok(data, { requestId });
@@ -109,7 +156,13 @@ export const DELETE = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params
   if (!coupon) return fail(ErrorCode.NOT_FOUND, 404, "الكوبون غير موجود", { requestId });
 
   if (coupon._count.redemptions > 0 || coupon.usedCount > 0) {
-    await prisma.coupon.update({ where: { id }, data: { isActive: false } });
+    await prisma.$transaction(async (tx) => {
+      await tx.coupon.update({ where: { id }, data: { isActive: false } });
+      await logAction(
+        { userId: identity.userId, action: "إيقاف كوبون", entityType: "coupon", entityId: id, subject: coupon.code },
+        tx
+      );
+    });
     return ok(
       {
         deactivated: true,
@@ -119,16 +172,12 @@ export const DELETE = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params
     );
   }
 
-  await prisma.$transaction([
-    prisma.coupon.delete({ where: { id } }),
-    prisma.activityLog.create({
-      data: {
-        userId: identity.userId,
-        action: `حذف كوبون ${coupon.code}`,
-        entityType: "coupon",
-        entityId: id,
-      },
-    }),
-  ]);
+  await prisma.$transaction(async (tx) => {
+    await tx.coupon.delete({ where: { id } });
+    await logAction(
+      { userId: identity.userId, action: "حذف كوبون", entityType: "coupon", entityId: id, subject: coupon.code },
+      tx
+    );
+  });
   return ok({ deactivated: false, message: "تم حذف الكوبون" }, { requestId });
 });

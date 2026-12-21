@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
+import { useAllRows } from "@/hooks/use-all-rows";
 import { apiFetch, useMutation } from "@/hooks/use-mutation";
 import { DataTable, type Column } from "@/components/data/data-table";
 import { Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
@@ -28,23 +29,16 @@ import {
   optionsOf,
 } from "@/lib/labels";
 import { formatNumber } from "@/lib/format";
+import { roundShare } from "@/lib/shares";
+import { CONTRACT_STATE_LABELS, CONTRACT_STATE_TONES, contractState, type ContractState } from "./contract-state";
 
 // ─────────────────────────────────────────────────────────────
 // إدارة الشركاء (req L128-182) — الأطباء، المختبرات، الصيدليات،
 // مراكز الأشعة، الممرضون، السائقون، والمجمعات الطبية.
 //
-// The old screen's "إضافة شريك" button linked to /admin/partners/new, a page
-// that was never built — so no doctor, lab or complex could be added from the
-// admin area at all. The cause is relational: `Partner.userId` is required and
-// @unique, and `POST /api/partners` only accepted an existing `userId`, so
-// there was nothing for a create form to call. It now posts to
-// /api/partners/onboard, which creates User + Partner + Wallet (+ DoctorProfile,
-// + MedicalComplex) in one transaction.
-//
-// Its "المجمعات الطبية" tab also filtered on `type: "COMPLEX"` — a value the
-// `UserRole` enum has never contained — so that tab was always empty. A complex
-// is a partner that OWNS a `MedicalComplex` row, which is what the filter below
-// actually matches.
+// A partner is created whole by /api/partners/onboard — account, wallet,
+// contract and services in one transaction. A complex is a partner that OWNS a
+// `MedicalComplex` row, not a type of its own.
 // ─────────────────────────────────────────────────────────────
 
 const TYPE_ICONS: Record<string, LucideIcon> = {
@@ -135,27 +129,30 @@ const EMPTY: FormState = {
  * COMPLEX is not offered here: complex membership is set by picking a complex
  * below, and the API derives that channel from it.
  */
-type Reach = "DIRECT" | "SANAD" | "BOTH";
+type Reach = "DIRECT" | "SANAD" | "BOTH" | "NONE";
 
-const REACH_LABELS: Record<Reach, string> = {
+const REACH_LABELS: Record<Exclude<Reach, "NONE">, string> = {
   DIRECT: "خارج سند فقط",
   SANAD: "داخل سند فقط",
   BOTH: "داخل سند وخارجه",
 };
 
 const reachToChannels = (r: Reach): string[] =>
-  r === "BOTH" ? ["DIRECT", "SANAD"] : [r];
+  r === "BOTH" ? ["DIRECT", "SANAD"] : r === "NONE" ? [] : [r];
 
 function channelsToReach(channels: { channel: string }[]): Reach {
   const has = (c: string) => channels.some((x) => x.channel === c);
   if (has("DIRECT") && has("SANAD")) return "BOTH";
   if (has("SANAD")) return "SANAD";
-  return "DIRECT";
+  // Neither: this read «خارج سند فقط», which was both untrue and unsavable —
+  // choosing it changed nothing in the form.
+  return has("DIRECT") ? "DIRECT" : "NONE";
 }
 
-/** Omit empty optional strings — the API's `.strict()` schemas reject "" where
- *  a non-empty string is expected, and `undefined` means "not provided". */
+/** An empty box on a new partner means «not given». */
 const opt = (v: string) => (v.trim() === "" ? undefined : v.trim());
+/** An empty box on an edit means «take it out», which the API reads as null. */
+const orNull = (v: string) => (v.trim() === "" ? null : v.trim());
 
 /** The three facts the patient app filters doctors by. */
 const doctorFields = (form: FormState) => ({
@@ -164,20 +161,44 @@ const doctorFields = (form: FormState) => ({
   gender: opt(form.gender),
 });
 
+/**
+ * Only what the owner changed. Sending the whole form re-checked fields nobody
+ * touched, so an old address or a landline could refuse a change of name.
+ */
+function editBody(form: FormState, seed: FormState, partner: Partner) {
+  const changed = (k: keyof FormState) => form[k] !== seed[k];
+  return {
+    ...(changed("name") ? { name: form.name.trim() } : {}),
+    ...(changed("phone") ? { phone: form.phone.trim() } : {}),
+    ...(changed("email") ? { email: orNull(form.email) } : {}),
+    ...(changed("governorateId") ? { governorateId: orNull(form.governorateId) } : {}),
+    ...(changed("address") ? { address: orNull(form.address) } : {}),
+    ...(changed("status") ? { status: form.status } : {}),
+    // COMPLEX is not sent: it follows the complex, on the server.
+    ...(changed("reach") ? { channels: reachToChannels(form.reach) } : {}),
+    ...(changed("complexId") ? { complexId: orNull(form.complexId) } : {}),
+    ...(partner.type === "DOCTOR"
+      ? {
+          ...(changed("specialtyId") ? { specialtyId: orNull(form.specialtyId) } : {}),
+          ...(changed("experience") ? { experience: form.experience.trim() === "" ? null : Number(form.experience) } : {}),
+          ...(changed("gender") ? { gender: orNull(form.gender) } : {}),
+        }
+      : {}),
+  };
+}
+
 export default function PartnersPage() {
-  const { data, isLoading, error, refetch } = useDashboardData<Partner[]>({
+  const [archived, setArchived] = useState(false);
+  const { data, isLoading, error, refetch, complete } = useAllRows<Partner>({
     url: "/api/partners",
-    params: { limit: "100" },
+    params: { archived: archived ? "true" : undefined },
   });
   const { data: governorates } = useDashboardData<Governorate[]>({
     url: "/api/governorates",
     staleTime: STALE_TIME.reference,
     params: { activeOnly: "true" },
   });
-  const { data: complexes } = useDashboardData<Complex[]>({
-    url: "/api/complexes",
-    params: { limit: "100" },
-  });
+  const { data: complexes } = useAllRows<Complex>({ url: "/api/complexes" });
   const { data: specialties } = useDashboardData<Specialty[]>({
     url: "/api/v1/specialties",
     staleTime: STALE_TIME.reference,
@@ -191,13 +212,20 @@ export default function PartnersPage() {
   const [editing, setEditing] = useState<Partner | null>(null);
   const [creating, setCreating] = useState(false);
   const [retiring, setRetiring] = useState<Partner | null>(null);
+  const [restoring, setRestoring] = useState<Partner | null>(null);
+  const [suspending, setSuspending] = useState<Partner | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY);
+  /** The form as it opened, to send only what changed. */
+  const [seed, setSeed] = useState<FormState>(EMPTY);
 
   const close = useCallback(() => {
     setEditing(null);
     setCreating(false);
     setRetiring(null);
+    setRestoring(null);
+    setSuspending(null);
     setForm(EMPTY);
+    setSeed(EMPTY);
   }, []);
 
   const done = useCallback(() => {
@@ -212,29 +240,7 @@ export default function PartnersPage() {
         // user is a NURSE would authorise as one and dispatch as the other.
         return apiFetch(`/api/partners/${editing.id}`, {
           method: "PATCH",
-          body: JSON.stringify({
-            name: form.name,
-            phone: form.phone,
-            email: opt(form.email),
-            governorateId: opt(form.governorateId),
-            address: opt(form.address),
-            status: form.status,
-            // Only when the admin changed it, and with whatever this form does
-            // not show: `channels` replaces the whole set, so saving a new
-            // phone number took a complex member off their complex's page.
-            ...(form.reach !== channelsToReach(editing.channels ?? [])
-              ? {
-                  channels: [
-                    ...reachToChannels(form.reach),
-                    ...(editing.channels ?? [])
-                      .map((c) => c.channel)
-                      .filter((c) => c !== "DIRECT" && c !== "SANAD"),
-                  ],
-                }
-              : {}),
-            complexId: opt(form.complexId),
-            ...(editing.type === "DOCTOR" ? doctorFields(form) : {}),
-          }),
+          body: JSON.stringify(editBody(form, seed, editing)),
         });
       }
 
@@ -253,9 +259,7 @@ export default function PartnersPage() {
           ...(form.type === "DOCTOR" ? doctorFields(form) : {}),
           partnerShare: Number(form.partnerShare),
           services: form.services,
-          ...(form.ownsComplex && form.complexName.trim()
-            ? { complexName: form.complexName.trim() }
-            : {}),
+          ...(form.ownsComplex ? { complexName: form.complexName.trim() } : {}),
         }),
       });
     },
@@ -267,18 +271,23 @@ export default function PartnersPage() {
 
   const { mutate: retire, isPending: retirePending } = useMutation(
     async () => apiFetch(`/api/partners/${retiring!.id}`, { method: "DELETE" }),
-    { successMessage: "تم إيقاف الشريك", onSuccess: done }
+    { successMessage: "أُرشف الشريك", onSuccess: done }
   );
 
-  const { mutate: setStatus } = useMutation(
+  const { mutate: restore, isPending: restorePending } = useMutation(
+    async () => apiFetch(`/api/partners/${restoring!.id}/restore`, { method: "POST" }),
+    { successMessage: "استُعيد الشريك — معلّقاً حتى تفعّله", onSuccess: done }
+  );
+
+  const { mutate: setStatus, isPending: statusPending } = useMutation(
     async (id: string, status: string) =>
       apiFetch(`/api/partners/${id}`, { method: "PATCH", body: JSON.stringify({ status }) }),
-    { successMessage: "تم تحديث حالة الشريك", onSuccess: () => void refetch() }
+    { successMessage: "تم تحديث حالة الشريك", onSuccess: done }
   );
 
   const openEdit = useCallback((p: Partner) => {
     setEditing(p);
-    setForm({
+    const opened: FormState = {
       name: p.name,
       phone: p.phone,
       email: p.email ?? "",
@@ -303,8 +312,20 @@ export default function PartnersPage() {
       // overwriting the rate old orders were settled at.
       partnerShare: EMPTY.partnerShare,
       services: EMPTY.services,
-    });
+    };
+    setForm(opened);
+    setSeed(opened);
   }, []);
+
+  const share = Number(form.partnerShare);
+  // What the server would refuse, refused before it is sent.
+  const incomplete = editing
+    ? form.name.trim().length < 2 || form.phone.trim() === "" || JSON.stringify(form) === JSON.stringify(seed)
+    : form.name.trim().length < 2 ||
+      form.phone.trim() === "" ||
+      form.services.length === 0 ||
+      !(share >= 1 && share <= 100) ||
+      (form.ownsComplex && form.complexName.trim().length < 2);
 
   const counts = useMemo(() => {
     const out: Record<string, number> = {};
@@ -340,10 +361,10 @@ export default function PartnersPage() {
       render: (r) => (
         <div className="flex flex-wrap gap-1">
           <Pill>{labelOf(PARTNER_TYPE_LABELS, r.type)}</Pill>
-          {r.ownedComplex ? <Pill tone="info">مجمع</Pill> : null}
+          {r.ownedComplex ? <Pill tone="info">يملك مجمعاً</Pill> : null}
           {(r.channels ?? []).map((c) => (
             <Pill key={c.channel} tone={c.status === "SUSPENDED" ? "danger" : "info"}>
-              {c.channel === "SANAD" ? "سند" : c.channel === "COMPLEX" ? "مجمع" : "مباشر"}
+              {c.channel === "SANAD" ? "سند" : c.channel === "COMPLEX" ? "عبر مجمع" : "خارج سند"}
             </Pill>
           ))}
         </div>
@@ -358,35 +379,26 @@ export default function PartnersPage() {
       ),
     },
     {
+      // One column for both, so the row's actions fit beside it on a laptop.
       key: "governorate",
-      header: "المحافظة",
+      header: "المحافظة والمجمع",
       secondary: true,
-      render: (r) => r.governorate?.name ?? "—",
+      render: (r) => (
+        <div>
+          <p className="text-foreground">{r.governorate?.name ?? "—"}</p>
+          {r.complex ? <p className="text-xs text-muted-foreground">{r.complex.name}</p> : null}
+        </div>
+      ),
       sortValue: (r) => r.governorate?.name ?? "",
-    },
-    {
-      key: "complex",
-      header: "المجمع",
-      secondary: true,
-      render: (r) =>
-        r.complex ? (
-          <span className="text-xs text-foreground">{r.complex.name}</span>
-        ) : (
-          <span className="text-xs text-muted-foreground">—</span>
-        ),
     },
     {
       key: "contract",
       header: "العقد",
       secondary: true,
-      render: (r) =>
-        r.contract ? (
-          <Pill tone={r.contract.isActive ? "positive" : "warning"}>
-            {r.contract.isActive ? "فعّال" : "منتهٍ"}
-          </Pill>
-        ) : (
-          <Pill tone="warning">بلا عقد</Pill>
-        ),
+      render: (r) => {
+        const state = contractState(r.contract);
+        return <Pill tone={CONTRACT_STATE_TONES[state]}>{CONTRACT_STATE_LABELS[state]}</Pill>;
+      },
     },
     {
       key: "rating",
@@ -421,23 +433,46 @@ export default function PartnersPage() {
         }}
       />
 
-      {/* Census across the six partner types the requirement names. */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-        {Object.entries(PARTNER_TYPE_LABELS).map(([type, label]) => {
-          const Icon = TYPE_ICONS[type] ?? Handshake;
-          return (
-            <div key={type} className="rounded-2xl border border-border bg-card p-3">
-              <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                <Icon size={13} aria-hidden="true" />
-                <span className="truncate">{label}</span>
-              </div>
-              <p className="mt-1 text-xl font-bold tabular-nums text-foreground">
-                {formatNumber(counts[type] ?? 0)}
-              </p>
-            </div>
-          );
-        })}
+      <div role="tablist" aria-label="قائمة الشركاء" className="flex gap-1 rounded-xl border border-border bg-card p-1 sm:max-w-sm">
+        {[
+          { on: false, label: "الشركاء" },
+          { on: true, label: "المؤرشفون" },
+        ].map((t) => (
+          <button
+            key={t.label}
+            type="button"
+            role="tab"
+            aria-selected={archived === t.on}
+            onClick={() => setArchived(t.on)}
+            className={`flex-1 rounded-lg px-3 py-2 text-sm font-semibold transition-colors ${
+              archived === t.on ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
       </div>
+
+      {/* Census across the six partner types the requirement names. */}
+      {archived ? null : (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+          {Object.entries(PARTNER_TYPE_LABELS).map(([type, label]) => {
+            const Icon = TYPE_ICONS[type] ?? Handshake;
+            return (
+              <div key={type} className="rounded-2xl border border-border bg-card p-3">
+                <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <Icon size={13} aria-hidden="true" />
+                  <span className="truncate">{label}</span>
+                </div>
+                <p className="mt-1 text-xl font-bold tabular-nums text-foreground">
+                  {/* A count is only a count once every page has arrived. */}
+                  {complete ? formatNumber(counts[type] ?? 0) : "…"}
+                </p>
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       <DataTable
         rows={data}
@@ -484,21 +519,29 @@ export default function PartnersPage() {
           {
             key: "contract",
             label: "كل العقود",
-            options: [
-              { value: "active", label: "عقد فعّال" },
-              { value: "none", label: "بلا عقد" },
-            ],
-            match: (r, v) =>
-              v === "active" ? Boolean(r.contract?.isActive) : r.contract === null,
+            options: (Object.keys(CONTRACT_STATE_LABELS) as ContractState[]).map((value) => ({
+              value,
+              label: CONTRACT_STATE_LABELS[value],
+            })),
+            match: (r, v) => contractState(r.contract) === v,
           },
         ]}
-        emptyMessage="لا يوجد شركاء بعد"
+        isPartial={!complete}
+        emptyMessage={archived ? "لا شركاء مؤرشفون" : "لا يوجد شركاء بعد"}
         actions={(r) => (
           <div className="flex items-center justify-end gap-1">
-            {r.status === "ACTIVE" ? (
+            {archived ? (
               <button
                 type="button"
-                onClick={() => void setStatus(r.id, "SUSPENDED")}
+                onClick={() => setRestoring(r)}
+                className="whitespace-nowrap rounded-lg px-2 py-1.5 text-xs font-medium text-emerald-600 transition-colors hover:bg-emerald-500/10 dark:text-emerald-400"
+              >
+                استعادة
+              </button>
+            ) : r.status === "ACTIVE" ? (
+              <button
+                type="button"
+                onClick={() => setSuspending(r)}
                 className="whitespace-nowrap rounded-lg px-2 py-1.5 text-xs font-medium text-red-600 transition-colors hover:bg-red-500/10 dark:text-red-400"
               >
                 تعليق
@@ -506,8 +549,9 @@ export default function PartnersPage() {
             ) : (
               <button
                 type="button"
+                disabled={statusPending}
                 onClick={() => void setStatus(r.id, "ACTIVE")}
-                className="whitespace-nowrap rounded-lg px-2 py-1.5 text-xs font-medium text-emerald-600 transition-colors hover:bg-emerald-500/10 dark:text-emerald-400"
+                className="whitespace-nowrap disabled:opacity-50 rounded-lg px-2 py-1.5 text-xs font-medium text-emerald-600 transition-colors hover:bg-emerald-500/10 dark:text-emerald-400"
               >
                 تفعيل
               </button>
@@ -518,7 +562,9 @@ export default function PartnersPage() {
             >
               التفاصيل
             </Link>
-            <RowActions label={r.name} onEdit={() => openEdit(r)} onDelete={() => setRetiring(r)} />
+            {archived ? null : (
+              <RowActions label={r.name} onEdit={() => openEdit(r)} onDelete={() => setRetiring(r)} />
+            )}
           </div>
         )}
       />
@@ -529,11 +575,12 @@ export default function PartnersPage() {
         description={
           editing
             ? `${labelOf(PARTNER_TYPE_LABELS, editing.type)} — النوع غير قابل للتغيير`
-            : "يُنشأ حساب المستخدم والمحفظة تلقائياً. كلمة المرور تُضبط لاحقاً من صفحة المستخدمين."
+            : "يُنشأ حساب المستخدم والمحفظة والعقد تلقائياً. بعدها: ارفع صورته من صفحته، فعّله، واضبط كلمة مروره من «المستخدمون»."
         }
         onClose={close}
         onSubmit={() => void save()}
         isPending={saving}
+        submitDisabled={incomplete}
       >
         <div className="grid grid-cols-2 gap-3">
           <Field label="الاسم" htmlFor="p-name">
@@ -557,7 +604,15 @@ export default function PartnersPage() {
             />
           </Field>
 
-          <Field label="البريد الإلكتروني" htmlFor="p-email" hint="اختياري">
+          <Field
+            label="البريد الإلكتروني"
+            htmlFor="p-email"
+            hint={
+              editing?.user?.email
+                ? `بريد التواصل. الدخول يبقى بـ ${editing.user.email} ويُغيَّر من «المستخدمون»`
+                : "لازم ليسجّل الدخول إلى لوحته — يدخل به وبكلمة المرور"
+            }
+          >
             <input
               id="p-email"
               type="email"
@@ -630,13 +685,13 @@ export default function PartnersPage() {
         <Field
           label="الربط بمجمع طبي"
           htmlFor="p-complex"
-          hint="اختياري — العضوية في مجمع هي ما يتيح إرسال واستقبال الإحالات"
+          hint="اختياري — العضوية في مجمع تفتح قناة المجمع وتتيح الإحالات داخله"
         >
           <SearchableSelect
             id="p-complex"
             value={form.complexId}
             options={complexOptions}
-            onChange={(v) => setForm((f) => ({ ...f, complexId: v }))}
+            onChange={(v) => setForm((f) => ({ ...f, complexId: v, ownsComplex: v ? false : f.ownsComplex }))}
             placeholder="— غير مرتبط —"
             searchPlaceholder="ابحث باسم المجمع..."
             emptyMessage="لا مجمع بهذا الاسم"
@@ -688,7 +743,7 @@ export default function PartnersPage() {
               label="نسبة الشريك %"
               htmlFor="p-share"
               hint={`من قيمة كل طلب يخدمه. الباقي لوريد: ${
-                100 - (Number(form.partnerShare) || 0)
+                roundShare(100 - (Number(form.partnerShare) || 0))
               }%`}
             >
               <input
@@ -707,7 +762,7 @@ export default function PartnersPage() {
         ) : null}
 
         {form.type === "DOCTOR" ? (
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <Field label="التخصص" htmlFor="p-specialty">
               <select
                 id="p-specialty"
@@ -767,7 +822,8 @@ export default function PartnersPage() {
             value={form.reach}
             onChange={(e) => setForm((f) => ({ ...f, reach: e.target.value as Reach }))}
           >
-            {(Object.keys(REACH_LABELS) as Reach[]).map((r) => (
+            {seed.reach === "NONE" ? <option value="NONE">— غير معروض في التطبيق —</option> : null}
+            {(Object.keys(REACH_LABELS) as (keyof typeof REACH_LABELS)[]).map((r) => (
               <option key={r} value={r}>
                 {REACH_LABELS[r]}
               </option>
@@ -782,7 +838,11 @@ export default function PartnersPage() {
                 type="checkbox"
                 className="h-4 w-4 rounded border-input accent-[hsl(var(--primary))]"
                 checked={form.ownsComplex}
-                onChange={(e) => setForm((f) => ({ ...f, ownsComplex: e.target.checked }))}
+                onChange={(e) => {
+                  const on = e.target.checked;
+                  // An owner is not a member: the server refuses both at once.
+                  setForm((f) => ({ ...f, ownsComplex: on, complexId: on ? "" : f.complexId }));
+                }}
               />
               هذا الشريك يملك مجمعاً طبياً
             </label>
@@ -808,13 +868,34 @@ export default function PartnersPage() {
 
       <FormDialog
         open={retiring !== null}
-        title="إيقاف الشريك"
-        description={`سيتم إيقاف «${retiring?.name ?? ""}» وتعطيل حسابه، مع الاحتفاظ بكل طلباته وسجلّه المالي. لا يمكن إيقاف شريك له رصيد أو مستحقات.`}
-        submitLabel="إيقاف"
+        title="أرشفة الشريك"
+        description={`يختفي «${retiring?.name ?? ""}» من القوائم والتطبيق، ويُغلق دخوله وتنتهي جلساته، مع بقاء كل طلباته وسجلّه المالي. تستطيع استعادته من «المؤرشفون». لا يُؤرشف من له رصيد أو طلبات أو ديون مفتوحة.`}
+        submitLabel="أرشفة"
         submitTone="danger"
         onClose={close}
         onSubmit={() => void retire()}
         isPending={retirePending}
+      />
+
+      <FormDialog
+        open={suspending !== null}
+        title="تعليق الشريك"
+        description={`لن يظهر «${suspending?.name ?? ""}» في التطبيق ولن يستقبل حجوزات جديدة حتى تفعّله. إعادة تفعيله تتطلب صورة معتمدة.`}
+        submitLabel="تعليق"
+        submitTone="danger"
+        onClose={close}
+        onSubmit={() => suspending && void setStatus(suspending.id, "SUSPENDED")}
+        isPending={statusPending}
+      />
+
+      <FormDialog
+        open={restoring !== null}
+        title="استعادة الشريك"
+        description={`يعود «${restoring?.name ?? ""}» إلى قائمة الشركاء معلّقاً. فعّله من القائمة ليعود إلى التطبيق ويُفتح دخوله.`}
+        submitLabel="استعادة"
+        onClose={close}
+        onSubmit={() => void restore()}
+        isPending={restorePending}
       />
     </div>
   );

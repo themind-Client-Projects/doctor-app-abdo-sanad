@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { keysetArgs, ok, okList, toPage } from "@/lib/api-response";
 import { dateish, parseBody, parseQuery } from "@/lib/validation";
+import { logAction } from "@/server/services/audit";
 import { couponCode, discountType, discountValue, percentageCap } from "@/server/services/coupon-rules";
 
 const emptyToUndefined = (value: unknown) => (value === "" ? undefined : value);
@@ -94,8 +95,8 @@ export const POST = withAuth({ roles: ROLES.ADMIN }, async (req, _ctx, identity)
   const requestId = req.headers.get("x-request-id") ?? undefined;
   const input = await parseBody(req, createCouponSchema);
 
-  const [data] = await prisma.$transaction([
-    prisma.coupon.create({
+  const data = await prisma.$transaction(async (tx) => {
+    const coupon = await tx.coupon.create({
       // Explicit allow-list — `usedCount` is server-owned and not writable here.
       data: {
         code: input.code,
@@ -105,16 +106,20 @@ export const POST = withAuth({ roles: ROLES.ADMIN }, async (req, _ctx, identity)
         maxUses: input.maxUses,
         isActive: input.isActive,
       },
-    }),
-    prisma.activityLog.create({
-      data: {
+    });
+    await logAction(
+      {
         userId: identity.userId,
-        action: `إنشاء كوبون ${input.code}`,
+        action: "إنشاء كوبون",
         entityType: "coupon",
+        entityId: coupon.id,
+        subject: coupon.code,
         details: { discountType: input.discountType, discountValue: input.discountValue, maxUses: input.maxUses },
       },
-    }),
-  ]);
+      tx
+    );
+    return coupon;
+  });
 
   return ok(data, { status: 201, requestId });
 });

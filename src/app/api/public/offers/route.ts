@@ -1,3 +1,4 @@
+import { liveComplex } from "@/server/services/complex-membership";
 import { z } from "zod";
 import type { Prisma, ServiceType } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -59,14 +60,14 @@ const COSMETIC_SPECIALTY = "dermatology";
 function providerKindOf(
   partner: {
     type: string;
-    ownedComplex: { id: string } | null;
+    ownedComplex: { id: string; deletedAt: Date | null } | null;
     user: {
       doctorProfile: { specialty: { slug: string } | null } | null;
     } | null;
   } | null,
 ): OfferProviderKind | null {
   if (!partner) return null;
-  if (partner.ownedComplex) return "complex";
+  if (liveComplex(partner.ownedComplex)) return "complex";
   switch (partner.type) {
     case "DOCTOR":
       return partner.user?.doctorProfile?.specialty?.slug === COSMETIC_SPECIALTY
@@ -152,7 +153,7 @@ export const GET = withPublic(async (req) => {
               },
             },
           },
-          ownedComplex: { select: { id: true } },
+          ownedComplex: { select: { id: true, deletedAt: true } },
         },
       },
     },
@@ -227,7 +228,7 @@ export const GET = withPublic(async (req) => {
         partnerType: c.partner?.type ?? null,
         providerKind: providerKindOf(c.partner),
         doctorProfileId: c.partner?.user?.doctorProfile?.id ?? null,
-        complexId: c.partner?.ownedComplex?.id ?? null,
+        complexId: liveComplex(c.partner?.ownedComplex)?.id ?? null,
         location: c.partner?.governorate?.name ?? c.partner?.address ?? null,
         /** 0 is "not rated yet", not a bad score — so it is not sent as one. */
         rating: c.partner?.rating ? c.partner.rating : null,

@@ -15,6 +15,7 @@ import {
   type IncomingRejectReason,
 } from "@/lib/labels";
 import { formatCurrency, formatDateTime, formatTime } from "@/lib/format";
+import { baghdadDayKey } from "@/lib/time";
 
 // ─────────────────────────────────────────────────────────────
 // جدول العمل الوارد — owner's answers #9–#16.
@@ -95,7 +96,9 @@ export function IncomingWorkScreen({ mode }: { mode: "section" | "admin" }) {
   // #28/#38 — «أرسلت» on a billed referral: the patient paid the section cash.
   const [confirmingCash, setConfirmingCash] = useState<Row | null>(null);
 
-  const { data, isLoading, error, refetch } = useDashboardData<Row[]>({
+  const [undoing, setUndoing] = useState<Row | null>(null);
+
+  const { data, meta, isLoading, error, refetch } = useDashboardData<Row[]>({
     url: "/api/incoming",
     params: { tab },
     refreshInterval: 30_000,
@@ -108,7 +111,7 @@ export function IncomingWorkScreen({ mode }: { mode: "section" | "admin" }) {
   );
 
   const { mutate: act, isPending } = useMutation(
-    async (row: Row, action: Action | "undo", cashReceived?: boolean) =>
+    async (row: Row, action: Action, cashReceived?: boolean) =>
       apiFetch(`/api/incoming/${row.sourceType}/${row.sourceId}`, {
         method: "POST",
         body: JSON.stringify({
@@ -119,6 +122,23 @@ export function IncomingWorkScreen({ mode }: { mode: "section" | "admin" }) {
         }),
       }),
     { successMessage: null, onSuccess: refresh }
+  );
+
+  // Its own call, so it can say it worked: the press buttons change the row in
+  // front of you, an undo in the archive makes the row leave the tab.
+  const { mutate: undo, isPending: undoPending } = useMutation(
+    async (row: Row) =>
+      apiFetch(`/api/incoming/${row.sourceType}/${row.sourceId}`, {
+        method: "POST",
+        body: JSON.stringify({ action: "undo", ...(mode === "admin" ? { partnerId: row.partnerId } : {}) }),
+      }),
+    {
+      successMessage: "تم التراجع عن الخطوة",
+      onSuccess: () => {
+        setUndoing(null);
+        refresh();
+      },
+    }
   );
 
   const columns: Column<TableRow>[] = useMemo(() => {
@@ -133,7 +153,7 @@ export function IncomingWorkScreen({ mode }: { mode: "section" | "admin" }) {
           onPress={() =>
             s.action === "send" && r.cashDue ? setConfirmingCash(r) : void act(r, s.action)
           }
-          onUndo={() => void act(r, "undo")}
+          onUndo={() => setUndoing(r)}
           onReject={() => setRejecting(r)}
         />
       ),
@@ -289,6 +309,7 @@ export function IncomingWorkScreen({ mode }: { mode: "section" | "admin" }) {
             match: (r, v) => r.sourceType === v,
           },
         ]}
+        isPartial={Boolean(meta?.page?.hasMore)}
         emptyMessage={tab === "current" ? "لا طلبات جارية" : "لا شيء في الأرشيف بعد"}
       />
 
@@ -316,6 +337,23 @@ export function IncomingWorkScreen({ mode }: { mode: "section" | "admin" }) {
         </p>
       </FormDialog>
 
+      <FormDialog
+        open={undoing !== null}
+        title="التراجع عن الخطوة"
+        description={
+          undoing
+            ? `سيُمحى تسجيل «${INCOMING_STAGE_LABELS[undoing.stage]}» لطلب ${undoing.patient.name ?? ""}${
+                undoing.partnerName ? ` عند ${undoing.partnerName}` : ""
+              } ويعود إلى الخطوة السابقة.`
+            : ""
+        }
+        submitLabel="تراجع"
+        submitTone="danger"
+        onClose={() => setUndoing(null)}
+        onSubmit={() => undoing && void undo(undoing)}
+        isPending={undoPending}
+      />
+
       {rejecting ? (
         <RejectDialog
           key={rejecting.key}
@@ -330,6 +368,10 @@ export function IncomingWorkScreen({ mode }: { mode: "section" | "admin" }) {
     </div>
   );
 }
+
+/** A time alone is enough today; an older step needs its date. */
+const stepTime = (at: string) =>
+  baghdadDayKey(new Date(at)) === baghdadDayKey(new Date()) ? formatTime(at) : formatDateTime(at);
 
 /* --------------------------------- cells ---------------------------------- */
 
@@ -356,7 +398,7 @@ function StepCell({
     const undoHere = row.undo.allowed && row.stage === step.stage;
     return (
       <div className="space-y-0.5">
-        <span className="whitespace-nowrap text-xs text-foreground">{formatTime(at)}</span>
+        <span className="whitespace-nowrap text-xs text-foreground">{stepTime(at)}</span>
         {undoHere ? (
           <button
             type="button"

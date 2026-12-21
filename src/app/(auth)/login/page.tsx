@@ -77,7 +77,10 @@ function LoginForm() {
           </p>
         </header>
 
-        <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+        {/* `method="post"`: pressed before the page's script is ready, a form with
+            no method submits as GET — the email and the password in the address
+            bar, the history and every log on the way. */}
+        <form method="post" onSubmit={handleSubmit} className="space-y-4" noValidate>
           <div>
             <label
               htmlFor="email"

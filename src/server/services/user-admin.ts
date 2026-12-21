@@ -75,18 +75,69 @@ export class AccountRuleError extends Error {
  */
 export async function assertMayDisable(
   callerId: string,
-  target: { id: string; role: UserRole }
+  target: {
+    id: string;
+    role: UserRole;
+    isActive: boolean;
+    partner: { name: string; deletedAt: Date | null } | null;
+  }
 ): Promise<void> {
   if (target.id === callerId) {
     throw new AccountRuleError("لا يمكنك إيقاف أو حذف حسابك الخاص");
   }
-  if (target.role === "SUPER_ADMIN") {
+  // The account is half of a pair. Switching it off alone left the partner
+  // ACTIVE: still on the patient app and still offered to dispatch, with nobody
+  // able to sign in — and skipped the check on money the partner is owed.
+  if (target.partner && !target.partner.deletedAt) {
+    throw new AccountRuleError(
+      `هذا حساب الشريك «${target.partner.name}» — علّقه أو أوقفه من صفحة الشريك، فيتوقف ظهوره وحسابه معاً`
+    );
+  }
+  // Only while the account still counts: an admin already switched off is not
+  // the last one, and could otherwise never be deleted.
+  if (target.role === "SUPER_ADMIN" && target.isActive) {
     const admins = await prisma.user.count({
       where: { role: "SUPER_ADMIN", isActive: true, deletedAt: null },
     });
     if (admins <= 1) {
       throw new AccountRuleError("لا يمكن إيقاف آخر مدير عام في النظام");
     }
+  }
+}
+
+/** Roles that exist only alongside a Partner record — created by onboarding. */
+export const PROVIDER_ROLES: readonly UserRole[] = ["DOCTOR", "LAB", "PHARMACY", "NURSE", "DRIVER", "RADIOLOGY"];
+
+/** Roles an administrator may hand to an existing account. */
+export const ASSIGNABLE_ROLES = ["SUPER_ADMIN", "OPERATIONS", "PATIENT"] as const satisfies readonly UserRole[];
+
+/**
+ * May this account's role change at all?
+ *
+ * A provider's role lives on two rows, and `Partner.type` is what dispatch and
+ * settlement read. Changing one without the other left a live partner behind an
+ * operations account — so a provider's account keeps its role for as long as
+ * the partner exists.
+ *
+ * @throws {AccountRuleError}
+ */
+export async function assertMayChangeRole(
+  callerId: string,
+  target: { id: string; role: UserRole; isActive: boolean; partner: { name: string; deletedAt: Date | null } | null }
+): Promise<void> {
+  // An admin demoting themselves is how an organisation locks itself out of its
+  // own platform — and it is irreversible from inside the app.
+  if (target.id === callerId) throw new AccountRuleError("لا يمكنك تغيير دور حسابك الخاص");
+  if (target.partner && !target.partner.deletedAt) {
+    throw new AccountRuleError(
+      `هذا حساب الشريك «${target.partner.name}» — دوره من نوع الشريك ولا يتغيّر. أوقف الشريك أولاً، أو أنشئ للشخص حساباً آخر`
+    );
+  }
+  if (target.role === "SUPER_ADMIN" && target.isActive) {
+    const admins = await prisma.user.count({
+      where: { role: "SUPER_ADMIN", isActive: true, deletedAt: null },
+    });
+    if (admins <= 1) throw new AccountRuleError("لا يمكن تغيير دور آخر مدير عام في النظام");
   }
 }
 

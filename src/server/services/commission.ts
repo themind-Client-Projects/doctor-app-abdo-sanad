@@ -1,5 +1,7 @@
 import { Prisma, type ServiceType, type SettlementParty } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { SETTLEMENT_PARTY_LABELS } from "@/lib/labels";
+import { logAction } from "@/server/services/audit";
 
 /**
  * The commission engine — "محرك النسب", the platform's core financial rule.
@@ -284,6 +286,7 @@ export async function settleOrder(orderId: string, settledById?: string) {
     where: { id: orderId },
     select: {
       id: true,
+      orderNumber: true,
       status: true,
       paymentStatus: true,
       serviceType: true,
@@ -447,7 +450,8 @@ export async function settleOrder(orderId: string, settledById?: string) {
             orderId: order.id,
             amount: share.amount,
             type: "CREDIT",
-            description: `تسوية الطلب — ${share.party}`,
+            kind: "SETTLEMENT",
+            description: `تسوية الطلب — ${SETTLEMENT_PARTY_LABELS[share.party]}`,
           },
         });
         transactionId = txn.id;
@@ -476,19 +480,21 @@ export async function settleOrder(orderId: string, settledById?: string) {
     // Financial changes must leave a trace — ActivityLog existed but nothing
     // ever wrote to it.
     if (settledById) {
-      await tx.activityLog.create({
-        data: {
+      await logAction(
+        {
           userId: settledById,
-          action: "ORDER_SETTLED",
-          entityType: "Order",
+          action: "تسوية طلب وتوزيع الحصص",
+          entityType: "settlement",
           entityId: order.id,
+          subject: order.orderNumber,
           details: {
             totalAmount: order.totalAmount!.toString(),
             currency: order.currency,
-            shares: shares.map((x) => ({ party: x.party, amount: x.amount.toString() })),
+            shares: shares.map((x) => ({ party: SETTLEMENT_PARTY_LABELS[x.party], amount: x.amount.toString() })),
           },
         },
-      });
+        tx
+      );
     }
 
     return tx.orderSettlement.findUniqueOrThrow({
@@ -533,7 +539,7 @@ export async function reverseSettlement(orderId: string, reversedById?: string) 
 
     const settlement = await tx.orderSettlement.findUniqueOrThrow({
       where: { id: existing.id },
-      include: { shares: true },
+      include: { shares: true, order: { select: { orderNumber: true } } },
     });
 
     for (const share of settlement.shares) {
@@ -545,7 +551,7 @@ export async function reverseSettlement(orderId: string, reversedById?: string) 
       if (!wallet) {
         throw new CommissionError(
           "NOT_SETTLED",
-          `لا توجد محفظة للشريك ${share.partnerId} — تعذّر عكس التسوية`
+          "لا توجد محفظة لأحد أطراف هذه التسوية — تعذّر عكسها"
         );
       }
 
@@ -555,7 +561,8 @@ export async function reverseSettlement(orderId: string, reversedById?: string) 
           orderId,
           amount: share.amount,
           type: "DEBIT",
-          description: `عكس تسوية الطلب — ${share.party}`,
+          kind: "REVERSAL",
+          description: `عكس تسوية الطلب — ${SETTLEMENT_PARTY_LABELS[share.party]}`,
         },
       });
 
@@ -569,15 +576,17 @@ export async function reverseSettlement(orderId: string, reversedById?: string) 
     }
 
     if (reversedById) {
-      await tx.activityLog.create({
-        data: {
+      await logAction(
+        {
           userId: reversedById,
-          action: "SETTLEMENT_REVERSED",
-          entityType: "Order",
+          action: "عكس تسوية طلب",
+          entityType: "settlement",
           entityId: orderId,
+          subject: settlement.order.orderNumber,
           details: { totalAmount: settlement.totalAmount.toString() },
         },
-      });
+        tx
+      );
     }
 
     // Status was already flipped when the reversal was claimed above.

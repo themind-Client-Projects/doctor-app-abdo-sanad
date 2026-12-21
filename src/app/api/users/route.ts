@@ -1,11 +1,13 @@
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
-import { prisma } from "@/lib/prisma";
+import { TX_OPTIONS, prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, keysetArgs, ok, okList, toPage } from "@/lib/api-response";
 import { paginationSchema, parseBody, parseQuery } from "@/lib/validation";
 import { normalizePhone } from "@/lib/phone";
-import { canHavePassword, hashPassword, passwordSchema } from "@/server/services/user-admin";
+import { USER_ROLE_LABELS } from "@/lib/labels";
+import { logAction } from "@/server/services/audit";
+import { PROVIDER_ROLES, canHavePassword, hashPassword, passwordSchema } from "@/server/services/user-admin";
 
 const userRole = z.enum([
   "SUPER_ADMIN",
@@ -21,9 +23,6 @@ const userRole = z.enum([
 
 const emptyToUndefined = (value: unknown) => (value === "" ? undefined : value);
 
-/** Roles that exist only alongside a Partner record — created by onboarding. */
-const PROVIDER_ROLES: readonly string[] = ["DOCTOR", "LAB", "PHARMACY", "NURSE", "DRIVER", "RADIOLOGY"];
-
 // `cursor`/`limit` select keyset paging; `page`/`pageSize` stay for the existing
 // dashboard screens. Not `.strict()` — an unknown query key is still ignored.
 const listQuerySchema = paginationSchema.extend({
@@ -37,7 +36,23 @@ const listQuerySchema = paginationSchema.extend({
   status: z.preprocess(emptyToUndefined, z.enum(["active", "inactive"]).optional()),
   cursor: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(100).optional(),
+  /** Also count every account by role — over the platform, not this page. */
+  census: z.enum(["true", "false"]).optional(),
 });
+
+/**
+ * A typed phone, whole or in part, in the spelling the numbers are stored in.
+ *
+ * «0780100» found nobody: a number is stored `964780…`, and the leading zero is
+ * in no stored number. Null when the text is not a number at all — a search for
+ * «علي 2» is about a name.
+ */
+function phoneDigits(q: string): string | null {
+  if (/\p{L}/u.test(q)) return null;
+  const digits = q.replace(/\D/g, "").replace(/^00/, "");
+  const national = digits.replace(/^964/, "").replace(/^0/, "");
+  return national.length >= 2 ? national : null;
+}
 
 // `.strict()` so an unexpected key is a 400 rather than being silently ignored.
 const createUserSchema = z
@@ -72,10 +87,12 @@ const USER_SELECT = {
   isActive: true,
   image: true,
   governorateId: true,
+  governorate: { select: { name: true } },
+  area: true,
   createdAt: true,
   // Whether the account CAN sign in with a password — never the hash itself.
   passwordHash: true,
-  partner: { select: { id: true, name: true } },
+  partner: { select: { id: true, name: true, deletedAt: true } },
 } as const satisfies Prisma.UserSelect;
 
 /** The hash leaves the server as a boolean, and never as itself. */
@@ -87,7 +104,7 @@ function present<T extends { passwordHash: string | null }>(row: T) {
 // GET /api/users — List users (req L265)
 export const GET = withAuth({ roles: ROLES.ADMIN }, async (req) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
-  const { page, pageSize, role, q, status, cursor, limit } = parseQuery(
+  const { page, pageSize, role, q, status, cursor, limit, census } = parseQuery(
     req.nextUrl.searchParams,
     listQuerySchema
   );
@@ -100,15 +117,12 @@ export const GET = withAuth({ roles: ROLES.ADMIN }, async (req) => {
   if (role) filters.push({ role });
   if (status) filters.push({ isActive: status === "active" });
   if (q) {
-    // A phone is matched on its canonical digits too, so "0770 123 4567" finds
-    // the row stored as 9647701234567.
-    const canonical = normalizePhone(q);
+    const digits = phoneDigits(q);
     filters.push({
       OR: [
         { name: { contains: q, mode: "insensitive" } },
         { email: { contains: q, mode: "insensitive" } },
-        { phone: { contains: q.replace(/\D/g, "") || q } },
-        ...(canonical ? [{ phone: canonical }] : []),
+        ...(digits ? [{ phone: { contains: digits } }] : []),
       ],
     });
   }
@@ -128,7 +142,14 @@ export const GET = withAuth({ roles: ROLES.ADMIN }, async (req) => {
     });
 
     const { items, page: pageMeta } = toPage(rows, take);
-    return okList(items.map(present), pageMeta, { requestId });
+    const byRole =
+      census === "true"
+        ? await prisma.user.groupBy({ by: ["role"], where: { deletedAt: null }, _count: { _all: true } })
+        : null;
+    return okList(items.map(present), pageMeta, {
+      requestId,
+      ...(byRole ? { summary: Object.fromEntries(byRole.map((r) => [r.role, r._count._all])) } : {}),
+    });
   }
 
   // Legacy offset mode — response shape unchanged for existing callers.
@@ -184,6 +205,15 @@ export const POST = withAuth({ roles: ROLES.ADMIN }, async (req, _ctx, identity)
     );
   }
 
+  // The password sign-in is by email; a staff account with a phone alone was
+  // created, listed, and could never be opened.
+  if (canHavePassword(input.role) && !input.email) {
+    return fail(ErrorCode.VALIDATION_FAILED, 400, "حساب الموظف يحتاج بريداً إلكترونياً — به يدخل إلى لوحته", {
+      requestId,
+      details: [{ field: "email", code: "required", message: "البريد الإلكتروني مطلوب لحساب الموظف" }],
+    });
+  }
+
   if (input.password && !canHavePassword(input.role)) {
     return fail(
       ErrorCode.BUSINESS_RULE_VIOLATION,
@@ -195,8 +225,8 @@ export const POST = withAuth({ roles: ROLES.ADMIN }, async (req, _ctx, identity)
 
   const passwordHash = input.password ? await hashPassword(input.password) : null;
 
-  const [created] = await prisma.$transaction([
-    prisma.user.create({
+  const created = await prisma.$transaction(async (tx) => {
+    const user = await tx.user.create({
       data: {
         name: input.name ?? null,
         email: input.email ?? null,
@@ -207,23 +237,20 @@ export const POST = withAuth({ roles: ROLES.ADMIN }, async (req, _ctx, identity)
         passwordHash,
       },
       select: USER_SELECT,
-    }),
-    prisma.activityLog.create({
-      data: {
+    });
+    await logAction(
+      {
         userId: identity.userId,
-        action: `إنشاء حساب ${input.role}`,
+        action: `إنشاء حساب ${USER_ROLE_LABELS[input.role]}`,
         entityType: "user",
-        // The new id is not known until the insert above commits; the details
-        // carry enough to find the account from the log.
-        details: {
-          role: input.role,
-          email: input.email ?? null,
-          phone,
-          withPassword: passwordHash !== null,
-        },
+        entityId: user.id,
+        subject: user.name ?? user.email ?? user.phone,
+        details: { role: input.role, email: user.email, phone, withPassword: passwordHash !== null },
       },
-    }),
-  ]);
+      tx
+    );
+    return user;
+  }, TX_OPTIONS);
 
   return ok(present(created), { status: 201, requestId });
 });

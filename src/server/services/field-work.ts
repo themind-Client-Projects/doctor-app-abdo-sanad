@@ -1,3 +1,4 @@
+import { logAction } from "./audit";
 import type { OrderStatus, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import type { Identity } from "@/lib/api-auth";
@@ -454,15 +455,17 @@ export async function completeByProvider(
           dueDate: new Date(now.getTime() + CASH_DUE_DAYS * 24 * 60 * 60 * 1000),
         },
       });
-      await tx.activityLog.create({
-        data: {
+      await logAction(
+        {
           userId: identity.userId,
-          action: "CASH_COLLECTED",
-          entityType: "Order",
+          action: "تسجيل تحصيل نقدي لطلب",
+          entityType: "order",
           entityId: orderId,
+          subject: order.orderNumber,
           details: { amount: order.totalAmount!.toString(), partnerId },
         },
-      });
+        tx
+      );
     }
   });
 

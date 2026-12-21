@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { parseBody } from "@/lib/validation";
+import { logAction } from "@/server/services/audit";
 import { PRODUCT_ROLES, PRODUCT_SELECT, catalogueOwner, createProductSchema } from "@/server/services/products";
 
 /** The admin picks a pharmacy; a pharmacy is its own. */
@@ -50,6 +51,14 @@ export const POST = withAuth({ roles: PRODUCT_ROLES }, async (req, _ctx, identit
       imageUrl: input.imageUrl ?? null,
     },
     select: { id: true },
+  });
+  await logAction({
+    userId: identity.userId,
+    action: "إضافة منتج",
+    entityType: "product",
+    entityId: row.id,
+    subject: `${input.name} — ${pharmacy.name}`,
+    details: { price: input.price },
   });
   return ok(row, { status: 201, requestId });
 });

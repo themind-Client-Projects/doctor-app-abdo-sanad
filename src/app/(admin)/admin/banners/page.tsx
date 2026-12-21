@@ -16,9 +16,11 @@ import { dayInputOf, windowEndIso, windowStartIso } from "@/lib/date-window";
 // الإعلانات
 //
 // Channel-scoped, unlike the subscription plans: the main home runs
-// "إعلانات وتخفيضات" while the Sanad home runs "خصم 20% على التحاليل". Both
-// were hardcoded — the main one was literally the same image repeated by a
-// `[1,2,3].map`.
+// "إعلانات وتخفيضات" while the Sanad home runs "خصم 20% على التحاليل".
+//
+// صفحة الرعاية المنزلية (#47) is different: it shows ONE picture, the first live
+// one, to everybody — no text, no link, no storefront. So those fields are not
+// offered for it, and a second banner there says that it is waiting.
 // ─────────────────────────────────────────────────────────────
 
 type Banner = {
@@ -51,7 +53,7 @@ type FormState = {
 const EMPTY: FormState = {
   title: "",
   subtitle: "",
-  imageUrl: "/ads/real_clinic_banner.png",
+  imageUrl: "",
   href: "",
   channel: "",
   placement: "HOME",
@@ -73,15 +75,49 @@ function isLive(b: Banner, now: number): boolean {
   return true;
 }
 
+/** The two homes. No page of the app reads a banner «عبر مجمع», so it is not
+ *  offered as a place to show one. */
+const HOMES = optionsOf(CHANNEL_LABELS).filter((o) => o.value !== "COMPLEX");
+const PLACEMENTS: Record<string, string> = { HOME: "الصفحة الرئيسية", HOMECARE: "الرعاية المنزلية" };
+
 export default function BannersPage() {
-  const { data, isLoading, error, refetch } = useDashboardData<Banner[]>({ url: "/api/banners" });
+  const { data, meta, isLoading, error, refetch } = useDashboardData<Banner[]>({ url: "/api/banners" });
+  const canUpload = Boolean(meta?.summary?.storageReady);
+  // Already in the order the app reads them.
+  const homecareShown = data?.find((b) => b.placement === "HOMECARE" && isLive(b, Date.now()))?.id;
+  const showsNow = (b: Banner) =>
+    isLive(b, Date.now()) && (b.placement !== "HOMECARE" || b.id === homecareShown);
 
   const [editing, setEditing] = useState<Banner | null>(null);
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState<Banner | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY);
 
+  const [uploading, setUploading] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const isHomecare = form.placement === "HOMECARE";
+
+  const upload = async (file: File | undefined) => {
+    if (!file) return;
+    setProblem(null);
+    if (file.size > 10 * 1024 * 1024) return setProblem("الحد الأقصى لحجم الصورة 10 ميغابايت");
+    setUploading(true);
+    try {
+      const body = new FormData();
+      body.append("file", file);
+      const res = await fetch("/api/banners/image", { method: "POST", body });
+      const answer = (await res.json().catch(() => null)) as { data?: { url: string }; error?: string } | null;
+      if (!res.ok || !answer?.data) setProblem(answer?.error ?? "تعذّر رفع الصورة");
+      else setForm((f) => ({ ...f, imageUrl: answer.data!.url }));
+    } catch {
+      setProblem("تعذّر رفع الصورة — تحقق من الاتصال");
+    } finally {
+      setUploading(false);
+    }
+  };
+
   const close = useCallback(() => {
+    setProblem(null);
     setEditing(null);
     setCreating(false);
     setDeleting(null);
@@ -97,10 +133,10 @@ export default function BannersPage() {
     async () => {
       const body = {
         title: form.title,
-        subtitle: form.subtitle.trim() || null,
+        subtitle: isHomecare ? null : form.subtitle.trim() || null,
         imageUrl: form.imageUrl,
-        href: form.href.trim() || null,
-        channel: form.channel === "" ? null : form.channel,
+        href: isHomecare ? null : form.href.trim() || null,
+        channel: isHomecare || form.channel === "" ? null : form.channel,
         placement: form.placement,
         isActive: form.isActive,
         sortOrder: Number(form.sortOrder || 0),
@@ -141,23 +177,26 @@ export default function BannersPage() {
     {
       key: "channel",
       header: "الظهور",
-      render: (r) =>
-        r.channel ? (
-          <Pill tone="info">{labelOf(CHANNEL_LABELS, r.channel)}</Pill>
-        ) : (
-          <Pill>كل الواجهات</Pill>
-        ),
+      render: (r) => (
+        <div className="space-y-1">
+          <p className="text-xs text-foreground">{labelOf(PLACEMENTS, r.placement)}</p>
+          {r.placement === "HOMECARE" ? null : (
+            <Pill tone={r.channel ? "info" : "neutral"}>
+              {r.channel ? labelOf(CHANNEL_LABELS, r.channel) : "في سند وخارجه"}
+            </Pill>
+          )}
+        </div>
+      ),
+      sortValue: (r) => r.placement,
     },
     {
       key: "status",
       header: "الحالة",
       render: (r) => {
-        const live = isLive(r, Date.now());
-        return (
-          <Pill tone={live ? "positive" : "neutral"}>
-            {!r.isActive ? "معطّل" : live ? "يعرض الآن" : "خارج الفترة"}
-          </Pill>
-        );
+        if (showsNow(r)) return <Pill tone="positive">يعرض الآن</Pill>;
+        if (!r.isActive) return <Pill>معطّل</Pill>;
+        if (!isLive(r, Date.now())) return <Pill>خارج الفترة</Pill>;
+        return <Pill tone="warning">لا يظهر — الصفحة تعرض الأول فقط</Pill>;
       },
     },
     {
@@ -186,7 +225,7 @@ export default function BannersPage() {
     <div className="space-y-5">
       <PageHeader
         title="الإعلانات"
-        subtitle="بانرات الصفحة الرئيسية — لكل واجهة إعلاناتها: سند أو خارج سند أو الاثنان"
+        subtitle="إعلانات الصفحة الرئيسية في سند وخارجه، وصورة صفحة الرعاية المنزلية"
         icon={Megaphone}
         action={{
           label: "إعلان جديد",
@@ -206,11 +245,12 @@ export default function BannersPage() {
         searchable={(r) => `${r.title} ${r.subtitle ?? ""}`}
         searchPlaceholder="بحث عن إعلان..."
         filters={[
+          { key: "placement", label: "كل الأماكن", options: optionsOf(PLACEMENTS), match: (r, v) => r.placement === v },
           {
             key: "channel",
             label: "كل الواجهات",
-            options: [...optionsOf(CHANNEL_LABELS), { value: "__all", label: "كل الواجهات" }],
-            match: (r, v) => (v === "__all" ? r.channel === null : r.channel === v),
+            options: [...HOMES, { value: "__both", label: "في سند وخارجه معاً" }],
+            match: (r, v) => r.placement === "HOME" && (v === "__both" ? r.channel === null : r.channel === v),
           },
           {
             key: "live",
@@ -219,7 +259,7 @@ export default function BannersPage() {
               { value: "live", label: "يعرض الآن" },
               { value: "off", label: "غير معروض" },
             ],
-            match: (r, v) => (v === "live" ? isLive(r, Date.now()) : !isLive(r, Date.now())),
+            match: (r, v) => (v === "live") === showsNow(r),
           },
         ]}
         emptyMessage="لا توجد إعلانات بعد"
@@ -249,79 +289,124 @@ export default function BannersPage() {
       <FormDialog
         open={creating || editing !== null}
         title={editing ? "تعديل الإعلان" : "إعلان جديد"}
-        description={editing?.title ?? "يظهر أعلى الصفحة الرئيسية للواجهة المختارة"}
+        description={editing?.title ?? "يظهر للمرضى في المكان الذي تختاره"}
         onClose={close}
         onSubmit={() => void save()}
         isPending={saving}
+        submitDisabled={uploading || form.title.trim().length < 2 || form.imageUrl.trim() === ""}
       >
-        <Field label="العنوان" htmlFor="b-title">
+        <Field
+          label="مكان الظهور"
+          htmlFor="b-placement"
+          hint={isHomecare ? "تعرض الصفحة صورة واحدة بلا نص ولا رابط: أول إعلان فعّال حسب الترتيب" : undefined}
+        >
+          <select
+            id="b-placement"
+            className={fieldClass}
+            value={form.placement}
+            onChange={(e) => setForm((f) => ({ ...f, placement: e.target.value }))}
+          >
+            {optionsOf(PLACEMENTS).map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </Field>
+
+        <Field label="العنوان" htmlFor="b-title" hint={isHomecare ? "اسم الإعلان عندك، ووصف الصورة لقارئ الشاشة" : undefined}>
           <input
             id="b-title"
             className={fieldClass}
             value={form.title}
             onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))}
             placeholder="إعلانات وتخفيضات"
+            maxLength={80}
           />
         </Field>
 
-        <Field label="النص الفرعي" htmlFor="b-subtitle">
-          <input
-            id="b-subtitle"
-            className={fieldClass}
-            value={form.subtitle}
-            onChange={(e) => setForm((f) => ({ ...f, subtitle: e.target.value }))}
-            placeholder="تعرف على أحدث العروض والخدمات في مجمعاتنا"
-          />
-        </Field>
+        {isHomecare ? null : (
+          <Field label="النص الفرعي" htmlFor="b-subtitle">
+            <input
+              id="b-subtitle"
+              className={fieldClass}
+              value={form.subtitle}
+              onChange={(e) => setForm((f) => ({ ...f, subtitle: e.target.value }))}
+              placeholder="تعرف على أحدث العروض والخدمات في مجمعاتنا"
+              maxLength={160}
+            />
+          </Field>
+        )}
 
-        <Field label="رابط الصورة" htmlFor="b-image" hint="مسار داخل /public أو رابط كامل">
+        <Field
+          label="الصورة"
+          htmlFor="b-image"
+          hint={
+            canUpload
+              ? "ارفع صورة JPG أو PNG، أو ألصق رابطها كاملاً"
+              : "ألصق رابط الصورة كاملاً (https). رفع الصور من هنا يعمل بعد تفعيل التخزين"
+          }
+        >
           <input
             id="b-image"
             dir="ltr"
             className={fieldClass}
             value={form.imageUrl}
             onChange={(e) => setForm((f) => ({ ...f, imageUrl: e.target.value }))}
+            placeholder="https://"
           />
         </Field>
+        {canUpload ? (
+          <input
+            type="file"
+            accept="image/jpeg,image/png"
+            aria-label="رفع صورة الإعلان"
+            disabled={uploading}
+            onChange={(e) => {
+              void upload(e.target.files?.[0]);
+              e.target.value = "";
+            }}
+            className="block w-full text-xs text-muted-foreground file:me-3 file:rounded-lg file:border-0 file:bg-muted file:px-3 file:py-2 file:text-xs file:font-semibold file:text-foreground"
+          />
+        ) : null}
+        {uploading ? <p className="text-xs text-muted-foreground">جاري رفع الصورة...</p> : null}
+        {problem ? <p className="text-xs text-destructive">{problem}</p> : null}
+        {/^(\/(?!\/)|https:\/\/\S+\.\S+)/.test(form.imageUrl) ? (
+          // eslint-disable-next-line @next/next/no-img-element -- a preview of whatever link was typed
+          <img src={form.imageUrl} alt="معاينة الإعلان" className="h-32 w-full rounded-xl border border-border bg-muted object-cover" />
+        ) : null}
+
+        {isHomecare ? null : (
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="وجهة الضغط" htmlFor="b-href" hint="اتركه فارغاً لإعلان غير قابل للضغط">
+              <input
+                id="b-href"
+                dir="ltr"
+                className={fieldClass}
+                value={form.href}
+                onChange={(e) => setForm((f) => ({ ...f, href: e.target.value }))}
+                placeholder="/services/offers"
+              />
+            </Field>
+            <Field label="الواجهة" htmlFor="b-channel">
+              <select
+                id="b-channel"
+                className={fieldClass}
+                value={form.channel}
+                onChange={(e) => setForm((f) => ({ ...f, channel: e.target.value }))}
+              >
+                <option value="">في سند وخارجه</option>
+                {HOMES.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          </div>
+        )}
 
         <div className="grid grid-cols-2 gap-3">
-          <Field label="وجهة الضغط" htmlFor="b-href" hint="اتركه فارغاً لإعلان غير قابل للضغط">
-            <input
-              id="b-href"
-              dir="ltr"
-              className={fieldClass}
-              value={form.href}
-              onChange={(e) => setForm((f) => ({ ...f, href: e.target.value }))}
-              placeholder="/services/offers"
-            />
-          </Field>
-          {/* #47 — the رعاية منزلية page's banner is set here too. */}
-          <Field label="مكان الظهور" htmlFor="b-placement">
-            <select
-              id="b-placement"
-              className={fieldClass}
-              value={form.placement}
-              onChange={(e) => setForm((f) => ({ ...f, placement: e.target.value }))}
-            >
-              <option value="HOME">الصفحة الرئيسية</option>
-              <option value="HOMECARE">صفحة الرعاية المنزلية</option>
-            </select>
-          </Field>
-          <Field label="الواجهة" htmlFor="b-channel">
-            <select
-              id="b-channel"
-              className={fieldClass}
-              value={form.channel}
-              onChange={(e) => setForm((f) => ({ ...f, channel: e.target.value }))}
-            >
-              <option value="">كل الواجهات</option>
-              {optionsOf(CHANNEL_LABELS).map((o) => (
-                <option key={o.value} value={o.value}>
-                  {o.label}
-                </option>
-              ))}
-            </select>
-          </Field>
           <Field label="بداية العرض" htmlFor="b-start" hint="اختياري">
             <input
               id="b-start"

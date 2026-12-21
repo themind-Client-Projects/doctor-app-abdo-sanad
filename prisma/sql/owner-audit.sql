@@ -15,3 +15,18 @@ CREATE TABLE IF NOT EXISTS "ErrorEvent" (
   "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS "ErrorEvent_createdAt_idx" ON "ErrorEvent" ("createdAt" DESC);
+
+-- What moved a partner's balance. Filled for old rows from the wording the code
+-- itself wrote; anything else is left null.
+ALTER TABLE "Transaction" ADD COLUMN IF NOT EXISTS "kind" TEXT;
+UPDATE "Transaction" SET "kind" = CASE
+    WHEN "description" LIKE 'عكس تسوية%' THEN 'REVERSAL'
+    WHEN "description" LIKE 'تسوية الطلب%' THEN 'SETTLEMENT'
+    WHEN "description" LIKE 'تسديد دين%' THEN 'DEBT'
+  END
+WHERE "kind" IS NULL
+  AND ("description" LIKE 'عكس تسوية%' OR "description" LIKE 'تسوية الطلب%' OR "description" LIKE 'تسديد دين%');
+
+-- Invoices had no number to quote and nowhere to say what they are for.
+ALTER TABLE "Invoice" ADD COLUMN IF NOT EXISTS "seq" SERIAL;
+ALTER TABLE "Invoice" ADD COLUMN IF NOT EXISTS "reason" TEXT;

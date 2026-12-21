@@ -173,9 +173,11 @@ export function DonutLegend({
               <span className="truncate text-muted-foreground">{d.label}</span>
             </span>
             <span className="shrink-0 font-semibold text-foreground">
-              {money ? formatCurrency(v) : formatNumber(v)}
+              {/* Each its own box: two bare numbers side by side in a right-to-left
+                  line are reordered and read as one, «55» and «43%» as «5543%». */}
+              <span className="inline-block">{money ? formatCurrency(v) : formatNumber(v)}</span>
               {showPercent && total > 0 ? (
-                <span className="ms-1.5 text-xs font-normal text-muted-foreground">
+                <span className="ms-1.5 inline-block text-xs font-normal text-muted-foreground">
                   {Math.round((v / total) * 100)}%
                 </span>
               ) : null}

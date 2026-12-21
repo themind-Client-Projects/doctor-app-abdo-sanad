@@ -18,6 +18,8 @@ export const GET = withAuth<Ctx>({ roles: ROLES.OPERATIONS }, async (req, { para
   // Every order this partner was assigned to, in any role.
   const assignedToPartner = {
     OR: [
+      // Was missing, so every doctor read «0 مكتملة» whatever they had done.
+      { assignedDoctorId: id },
       { assignedNurseId: id },
       { assignedDriverId: id },
       { assignedLabId: id },
@@ -27,7 +29,7 @@ export const GET = withAuth<Ctx>({ roles: ROLES.OPERATIONS }, async (req, { para
   };
 
   const [completedOrders, feedbacks, declines, recentDeclines] = await Promise.all([
-    prisma.order.count({ where: { ...assignedToPartner, status: "COMPLETED" } }),
+    prisma.order.count({ where: { ...assignedToPartner, status: "COMPLETED", deletedAt: null } }),
     // Was `where: { orderId: { not: null } }` — no partner filter at all, so
     // every partner's performance page showed the same global feed of patient
     // comments, including comments about other partners. Now joined through the
@@ -37,6 +39,7 @@ export const GET = withAuth<Ctx>({ roles: ROLES.OPERATIONS }, async (req, { para
       where: { order: { is: assignedToPartner } },
       take: 10,
       orderBy: { createdAt: "desc" },
+      select: { id: true, rating: true, comment: true, createdAt: true },
     }),
     // #35 — «تُسجَّل مرات الرفض في سجل المزوّد لدى الأدمن لمراقبة الأداء فقط».
     // Every «غير موافق» (and a section's «رفض») is a closed `IncomingWork` row

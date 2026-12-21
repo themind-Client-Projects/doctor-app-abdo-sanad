@@ -23,13 +23,12 @@ export default function DoctorListingPage({ params }: { params: Promise<{ id: st
   // React component and cannot come over the wire — but the NAME and the doctor
   // list now come from the database, which is what makes this page agree with
   // the listing that linked to it.
-  const SpecIcon = specialtyStyle(id).icon;
-
   const { storefront } = useStorefront('DIRECT');
   const specialization = useMemo(() => {
     const fromDb = storefront.specialties.find(s => s.slug === id);
-    return fromDb ? { id: fromDb.slug, name: fromDb.name } : undefined;
+    return fromDb ? { id: fromDb.slug, name: fromDb.name, icon: fromDb.icon } : undefined;
   }, [storefront.specialties, id]);
+  const SpecIcon = specialtyStyle(id, specialization?.icon).icon;
 
   const { data: fetchedDoctors, isLoading, error, refetch } = useDashboardData<Doctor[]>({
     url: '/api/public/doctors',

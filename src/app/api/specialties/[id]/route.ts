@@ -1,7 +1,8 @@
-import { prisma } from "@/lib/prisma";
+import { TX_OPTIONS, prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { parseBody, patchOf } from "@/lib/validation";
+import { changesOf, logAction } from "@/server/services/audit";
 import { specialtyFields } from "../route";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -25,33 +26,46 @@ export const GET = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params })
   return ok(data, { requestId });
 });
 
-export const PATCH = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params }) => {
+export const PATCH = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params }, identity) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
   const { id } = await params;
   const input = await parseBody(req, updateSchema);
 
-  const data = await prisma.specialty.update({
-    where: { id },
-    data: {
-      name: input.name,
-      icon: input.icon,
-      color: input.color,
-      sortOrder: input.sortOrder,
-      isActive: input.isActive,
-    },
-    include: { _count: { select: { doctors: true } } },
-  });
+  const before = await prisma.specialty.findUnique({ where: { id } });
+  if (!before) return fail(ErrorCode.NOT_FOUND, 404, "التخصص غير موجود", { requestId });
+
+  const data = await prisma.$transaction(async (tx) => {
+    const updated = await tx.specialty.update({
+      where: { id },
+      data: {
+        name: input.name,
+        icon: input.icon,
+        color: input.color,
+        sortOrder: input.sortOrder,
+        isActive: input.isActive,
+      },
+      include: { _count: { select: { doctors: true } } },
+    });
+    const changes = changesOf(before, input);
+    if (Object.keys(changes).length > 0) {
+      await logAction(
+        { userId: identity.userId, action: "تعديل تخصص", entityType: "specialty", entityId: id, subject: updated.name, changes },
+        tx
+      );
+    }
+    return updated;
+  }, TX_OPTIONS);
 
   return ok(data, { requestId });
 });
 
-export const DELETE = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params }) => {
+export const DELETE = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params }, identity) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
   const { id } = await params;
 
   const existing = await prisma.specialty.findUnique({
     where: { id },
-    select: { _count: { select: { doctors: true } } },
+    select: { name: true, _count: { select: { doctors: true } } },
   });
   if (!existing) return fail(ErrorCode.NOT_FOUND, 404, "التخصص غير موجود", { requestId });
 
@@ -67,6 +81,12 @@ export const DELETE = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params
     );
   }
 
-  await prisma.specialty.delete({ where: { id } });
+  await prisma.$transaction(async (tx) => {
+    await tx.specialty.delete({ where: { id } });
+    await logAction(
+      { userId: identity.userId, action: "حذف تخصص", entityType: "specialty", entityId: id, subject: existing.name },
+      tx
+    );
+  }, TX_OPTIONS);
   return ok({ message: "تم حذف التخصص" }, { requestId });
 });

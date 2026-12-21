@@ -2,9 +2,11 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { ROLES, isPlatformRole, withAuth } from "@/lib/api-auth";
 import { ok } from "@/lib/api-response";
+import { invoiceNumber, invoiceState } from "@/lib/ledger";
 import { startOfBaghdadDay, startOfBaghdadMonth } from "@/lib/time";
 import { orderScopeFor } from "@/lib/order-slots";
 import { unsettledOrderWhere } from "@/server/services/commission";
+import { debtState } from "@/server/services/partner-wallet";
 
 const D = Prisma.Decimal;
 
@@ -31,32 +33,51 @@ export const GET = withAuth({ roles: ROLES.STAFF }, async (req, _ctx, identity) 
   // A platform role has no wallet of its own; the screen is a partner's.
   if (isPlatformRole(identity.role) || !identity.partnerId) {
     return ok(
-      { today: 0, month: 0, upcoming: 0, balance: 0, owedToApp: 0, currency: "د.ع", hasWallet: false },
+      {
+        today: 0, month: 0, upcoming: 0, balance: 0, owedToApp: 0, owedOther: 0,
+        debts: [], invoices: [], currency: "د.ع", hasWallet: false,
+      },
       { requestId }
     );
   }
 
   // #39 — «مبالغ مستحقة للتطبيق بذمتك من التحصيل النقدي»: the cash a nurse or
   // driver collected on «مكتمل» (#38) and has not yet handed back. Only debts
-  // that came from a collection (they carry the order) — a debt the admin
-  // recorded by hand for some other reason is not «من التحصيل النقدي».
+  // that came from a collection (they carry the order). One the admin recorded
+  // by hand is not «من التحصيل النقدي», so it is its own figure — it holds up
+  // a payout just the same, and the provider could not see it anywhere.
   // Read before the wallet: a collection whose settlement failed has a debt
   // and no wallet yet, and the provider must still see what they hold.
-  const [wallet, owed] = await Promise.all([
-    prisma.wallet.findUnique({
-      where: { partnerId: identity.partnerId },
-      select: { id: true, balance: true },
+  const mine = { partnerId: identity.partnerId };
+  const OPEN = { notIn: ["paid", "cancelled"] };
+  const [wallet, owed, byHand, debtRows, invoiceRows] = await Promise.all([
+    prisma.wallet.findUnique({ where: mine, select: { id: true, balance: true } }),
+    prisma.debt.aggregate({ where: { ...mine, orderId: { not: null }, status: OPEN }, _sum: { amount: true } }),
+    prisma.debt.aggregate({ where: { ...mine, orderId: null, status: OPEN }, _sum: { amount: true } }),
+    prisma.debt.findMany({
+      where: { ...mine, status: OPEN },
+      orderBy: { dueDate: "asc" },
+      take: 100,
+      select: { id: true, amount: true, reason: true, dueDate: true, status: true, orderId: true },
     }),
-    prisma.debt.aggregate({
-      where: { partnerId: identity.partnerId, orderId: { not: null }, status: { notIn: ["paid", "cancelled"] } },
-      _sum: { amount: true },
+    prisma.invoice.findMany({
+      where: mine,
+      orderBy: { createdAt: "desc" },
+      take: 100,
+      select: { id: true, seq: true, amount: true, reason: true, dueDate: true, status: true, paidAt: true, createdAt: true },
     }),
   ]);
   const owedToApp = Number(owed._sum.amount ?? 0);
+  const account = {
+    owedToApp,
+    owedOther: Number(byHand._sum.amount ?? 0),
+    debts: debtRows.map((d) => ({ ...d, fromCash: d.orderId !== null, state: debtState(d) })),
+    invoices: invoiceRows.map((i) => ({ ...i, number: invoiceNumber(i.seq), state: invoiceState(i) })),
+  };
 
   if (!wallet) {
     return ok(
-      { today: 0, month: 0, upcoming: 0, balance: 0, owedToApp, currency: "د.ع", hasWallet: false },
+      { today: 0, month: 0, upcoming: 0, balance: 0, ...account, currency: "د.ع", hasWallet: false },
       { requestId }
     );
   }
@@ -102,7 +123,7 @@ export const GET = withAuth({ roles: ROLES.STAFF }, async (req, _ctx, identity) 
       // pending settlement rather than as a payout figure.
       upcoming: Number(new D(unsettled._sum.totalAmount ?? 0)),
       balance: Number(wallet.balance),
-      owedToApp,
+      ...account,
       currency: "د.ع",
       hasWallet: true,
     },

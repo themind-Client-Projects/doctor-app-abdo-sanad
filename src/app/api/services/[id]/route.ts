@@ -1,13 +1,14 @@
 import { z } from "zod";
-import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { parseBody } from "@/lib/validation";
+import { SERVICE_STATUS_LABELS, SERVICE_TYPE_LABELS } from "@/lib/labels";
+import { sortedJson } from "@/lib/sorted-json";
+import { changesOf, logAction } from "@/server/services/audit";
+import { serviceStatus, workHoursSchema } from "../schema";
 
 type Ctx = { params: Promise<{ id: string }> };
-
-const serviceStatus = z.enum(["ACTIVE", "SUSPENDED", "PAUSED", "REACTIVATED"]);
 
 /**
  * `partnerId` and `serviceType` are deliberately absent: moving a config to a
@@ -21,51 +22,85 @@ const updateSchema = z
     isHomeService: z.boolean().optional(),
     isBloodDraw: z.boolean().optional(),
     governorates: z.array(z.string()).optional(),
-    workHours: z.record(z.string(), z.unknown()).optional(),
+    /** `null` clears them — leaving the key out leaves them as they are. */
+    workHours: workHoursSchema.nullable().optional(),
   })
   .strict();
+
+const PARTNER = { select: { id: true, name: true, type: true, status: true } } as const;
 
 export const GET = withAuth<Ctx>({ roles: ROLES.OPERATIONS }, async (req, { params }) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
   const { id } = await params;
 
-  const data = await prisma.serviceConfig.findUnique({
-    where: { id },
-    include: { partner: { select: { id: true, name: true, type: true, status: true } } },
-  });
-
+  const data = await prisma.serviceConfig.findUnique({ where: { id }, include: { partner: PARTNER } });
   if (!data) return fail(ErrorCode.NOT_FOUND, 404, "الخدمة غير موجودة", { requestId });
   return ok(data, { requestId });
 });
 
 // PATCH /api/services/[id] — activate / suspend / pause / set capacity.
-// The admin screen's "update status" was a console.log; this is the endpoint
-// it should have been calling.
-export const PATCH = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params }) => {
+export const PATCH = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params }, identity) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
   const { id } = await params;
   const input = await parseBody(req, updateSchema);
 
-  const data = await prisma.serviceConfig.update({
-    where: { id },
-    data: {
-      status: input.status,
-      dailyCapacity: input.dailyCapacity,
-      isHomeService: input.isHomeService,
-      isBloodDraw: input.isBloodDraw,
-      ...(input.governorates ? { governorates: input.governorates } : {}),
-      ...(input.workHours ? { workHours: input.workHours as Prisma.InputJsonValue } : {}),
-    },
-    include: { partner: { select: { id: true, name: true, type: true, status: true } } },
+  const before = await prisma.serviceConfig.findUnique({ where: { id }, include: { partner: PARTNER } });
+  if (!before) return fail(ErrorCode.NOT_FOUND, 404, "الخدمة غير موجودة", { requestId });
+
+  const fields = {
+    status: input.status,
+    dailyCapacity: input.dailyCapacity,
+    isHomeService: input.isHomeService,
+    isBloodDraw: input.isBloodDraw,
+    governorates: input.governorates,
+    workHours: input.workHours === null ? {} : input.workHours,
+  };
+  const label = SERVICE_TYPE_LABELS[before.serviceType];
+
+  const data = await prisma.$transaction(async (tx) => {
+    const saved = await tx.serviceConfig.update({ where: { id }, data: fields, include: { partner: PARTNER } });
+    const changes = changesOf<Record<string, unknown>>(
+      { ...before, workHours: sortedJson(before.workHours) },
+      { ...fields, workHours: sortedJson(fields.workHours) }
+    );
+    if (Object.keys(changes).length > 0) {
+      await logAction(
+        {
+          userId: identity.userId,
+          action:
+            input.status && input.status !== before.status
+              ? `خدمة «${label}»: ${SERVICE_STATUS_LABELS[input.status]}`
+              : `تعديل خدمة «${label}»`,
+          entityType: "service",
+          entityId: id,
+          subject: before.partner.name,
+          changes,
+        },
+        tx
+      );
+    }
+    return saved;
   });
 
   return ok(data, { requestId });
 });
 
-export const DELETE = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params }) => {
+export const DELETE = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params }, identity) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
   const { id } = await params;
 
-  await prisma.serviceConfig.delete({ where: { id } });
+  await prisma.$transaction(async (tx) => {
+    const row = await tx.serviceConfig.delete({ where: { id }, include: { partner: PARTNER } });
+    await logAction(
+      {
+        userId: identity.userId,
+        action: `حذف خدمة «${SERVICE_TYPE_LABELS[row.serviceType]}»`,
+        entityType: "service",
+        entityId: id,
+        subject: row.partner.name,
+      },
+      tx
+    );
+  });
   return ok({ message: "تم حذف الخدمة" }, { requestId });
 });

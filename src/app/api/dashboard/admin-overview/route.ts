@@ -1,24 +1,24 @@
-import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ok } from "@/lib/api-response";
-import { baghdadDayKey, startOfBaghdadDay } from "@/lib/time";
+import { LIVE_SERVICE_STATUSES, SERVICE_TYPE_KEYS } from "@/lib/labels";
+import { baghdadDayKey, startOfBaghdadDay, startOfBaghdadDayOffset } from "@/lib/time";
+import { ACTIVITY_SELECT, presentActivity } from "@/server/services/activity-view";
+import { settledMoney, topEarners } from "@/server/services/platform-figures";
 
 /**
  * GET /api/dashboard/admin-overview — the Super Admin Command Center
  * (req L117-127).
  *
- * `/api/dashboard/summary` has no SUPER_ADMIN branch, so it fell through to
- * `default: kpis = []` and the admin home rendered zeros for everything.
+ * The owner's alone: it carries the platform's revenue and profit, and was
+ * readable by every operations employee.
  *
- * Every figure here is an aggregate over real rows. Where the platform cannot
- * honestly measure something — server response time, error counts — it is
- * omitted rather than invented, which is the mistake `/api/system-monitoring`
- * makes by reporting a fabricated healthy system.
+ * Money comes from `platform-figures.ts` and nowhere else, so every panel that
+ * says «إيراد» means settled orders.
  */
 
-const D = Prisma.Decimal;
 const TREND_DAYS = 7;
+const OPEN = ["NEW", "ACCEPTED", "ASSIGNED", "IN_TRANSIT", "ARRIVED", "IN_PROGRESS"] as const;
 
 /** Percent change, or null when there is no baseline to compare against. */
 function change(current: number, previous: number): number | null {
@@ -26,192 +26,94 @@ function change(current: number, previous: number): number | null {
   return Math.round(((current - previous) / previous) * 1000) / 10;
 }
 
-export const GET = withAuth({ roles: ROLES.OPERATIONS }, async (req) => {
+export const GET = withAuth({ roles: ROLES.ADMIN }, async (req) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
 
-  const today = startOfBaghdadDay(new Date());
-  const yesterday = new Date(today);
-  yesterday.setDate(yesterday.getDate() - 1);
-  const trendStart = new Date(today);
-  trendStart.setDate(trendStart.getDate() - (TREND_DAYS - 1));
+  const today = startOfBaghdadDay();
+  const yesterday = startOfBaghdadDayOffset(1);
+  const trendStart = startOfBaghdadDayOffset(TREND_DAYS - 1);
 
   const [
     totalUsers,
-    usersYesterday,
-    totalOrders,
+    patients,
+    activeToday,
     ordersToday,
     ordersYesterday,
-    revenueAgg,
-    platformAgg,
-    txToday,
-    txYesterday,
-    satisfaction,
     ordersByStatus,
-    partnersByStatus,
-    revenueByService,
-    trendRows,
-    topPartnerRows,
-    recentActivity,
-    activeServices,
     ordersByChannel,
+    allTime,
+    trend,
+    topPartners,
+    satisfaction,
+    partnersByStatus,
     partnersByChannel,
+    services,
     patientWallets,
     featureFlags,
+    recentActivity,
   ] = await Promise.all([
     prisma.user.count({ where: { deletedAt: null } }),
-    prisma.user.count({ where: { deletedAt: null, createdAt: { lt: today } } }),
-    prisma.order.count({ where: { deletedAt: null } }),
+    prisma.user.count({ where: { deletedAt: null, role: "PATIENT" } }),
+    prisma.user.count({ where: { deletedAt: null, lastSeenAt: { gte: today } } }),
     prisma.order.count({ where: { deletedAt: null, createdAt: { gte: today } } }),
-    prisma.order.count({
-      where: { deletedAt: null, createdAt: { gte: yesterday, lt: today } },
-    }),
-    prisma.orderSettlement.aggregate({
-      _sum: { totalAmount: true },
-      where: { status: "SETTLED" },
-    }),
-    // The platform's own cut. Recorded since the commission engine landed but
-    // surfaced nowhere until now.
-    prisma.settlementShare.aggregate({
-      _sum: { amount: true },
-      where: { party: "WARID", settlement: { status: "SETTLED" } },
-    }),
-    prisma.transaction.count({ where: { createdAt: { gte: today } } }),
-    prisma.transaction.count({ where: { createdAt: { gte: yesterday, lt: today } } }),
+    prisma.order.count({ where: { deletedAt: null, createdAt: { gte: yesterday, lt: today } } }),
+    prisma.order.groupBy({ by: ["status"], _count: { _all: true }, where: { deletedAt: null } }),
+    prisma.order.groupBy({ by: ["source"], _count: { _all: true }, where: { deletedAt: null } }),
+    settledMoney({}),
+    settledMoney({ from: trendStart }),
+    topEarners({}),
     prisma.patientFeedback.aggregate({ _avg: { rating: true }, _count: true }),
-    prisma.order.groupBy({
-      by: ["status"],
-      _count: { _all: true },
-      where: { deletedAt: null },
-    }),
-    prisma.partner.groupBy({
-      by: ["status"],
-      _count: { _all: true },
-      where: { deletedAt: null },
-    }),
-    prisma.order.groupBy({
-      by: ["serviceType"],
-      _sum: { totalAmount: true },
-      _count: { _all: true },
-      where: { status: "COMPLETED", deletedAt: null },
-    }),
-    prisma.order.findMany({
-      where: { deletedAt: null, createdAt: { gte: trendStart } },
-      select: { createdAt: true, totalAmount: true },
-    }),
-    prisma.settlementShare.groupBy({
-      by: ["partnerId"],
-      _sum: { amount: true },
-      where: { party: { in: ["PARTNER", "COMPLEX"] }, partnerId: { not: null } },
-      orderBy: { _sum: { amount: "desc" } },
-      take: 5,
-    }),
-    prisma.activityLog.findMany({
-      orderBy: { createdAt: "desc" },
-      take: 6,
-      select: {
-        id: true,
-        action: true,
-        createdAt: true,
-        user: { select: { name: true, role: true } },
-      },
-    }),
-    // Retiring a partner sets `deletedAt` but leaves their ServiceConfig and
-    // PartnerChannel rows behind, so both of these counted providers the
-    // platform no longer works with. The figures only drift upward, and they
-    // are what an operator reads to understand the platform's actual size.
-    prisma.serviceConfig.groupBy({
-      by: ["status"],
-      where: { partner: { deletedAt: null } },
-      _count: { _all: true },
-    }),
-
-    // ── Added with the sales-channel model ──────────────────────────────────
-    // Revenue and volume per storefront. سند discounts heavily, so the split
-    // by COUNT and the split by MONEY are different questions and the dashboard
-    // has to answer both — a channel can carry most of the orders and a
-    // minority of the revenue.
-    prisma.order.groupBy({
-      by: ["source"],
-      where: { deletedAt: null },
-      _count: { _all: true },
-      _sum: { totalAmount: true },
-    }),
-    // Which providers sell where. Counted from PartnerChannel rather than the
-    // boolean it replaced, so a partner in two channels is counted in both.
+    prisma.partner.groupBy({ by: ["status"], _count: { _all: true }, where: { deletedAt: null } }),
+    // Where a patient would find them today: a suspended or unapproved partner
+    // keeps their channel rows, and was counted as selling there.
     prisma.partnerChannel.groupBy({
       by: ["channel"],
-      // `status` here is the CHANNEL's, not the partner's — a retired partner's
-      // channels stay ACTIVE, so filtering on it alone kept counting them.
-      where: { status: { not: "SUSPENDED" }, partner: { deletedAt: null } },
+      where: { status: { not: "SUSPENDED" }, partner: { deletedAt: null, status: "ACTIVE" } },
       _count: { _all: true },
     }),
-    // Money the platform is holding on behalf of patients — a liability, not
-    // revenue, and previously invisible.
+    prisma.serviceConfig.findMany({
+      where: { partner: { deletedAt: null } },
+      select: { serviceType: true, status: true, partner: { select: { status: true } } },
+    }),
+    // Money the platform is holding on behalf of patients — a liability.
     prisma.patientWallet.aggregate({ _sum: { balance: true }, _count: true }),
-    // Optional features the admin has switched on, so the home screen shows
-    // the platform's actual configuration rather than assuming defaults.
     prisma.featureFlag.findMany({
       select: { key: true, label: true, isEnabled: true },
       orderBy: { group: "asc" },
     }),
+    prisma.activityLog.findMany({ orderBy: { createdAt: "desc" }, take: 6, select: ACTIVITY_SELECT }),
   ]);
 
-  // Names for the top-partner table — groupBy cannot join.
-  const topPartnerIds = topPartnerRows.map((r) => r.partnerId!).filter(Boolean);
-  const partnerNames = new Map(
-    (
-      await prisma.partner.findMany({
-        where: { id: { in: topPartnerIds } },
-        select: { id: true, name: true, type: true },
-      })
-    ).map((p) => [p.id, p])
-  );
-
-  // Bucket the trend by BAGHDAD day — both the labels and the row keys, so an
-  // order placed at 01:00 Baghdad lands on the day the operator calls today.
-  const byDay = new Map<string, { revenue: Prisma.Decimal; orders: number }>();
-  for (let i = 0; i < TREND_DAYS; i++) {
-    const d = new Date(trendStart.getTime() + i * 24 * 60 * 60 * 1000);
-    byDay.set(baghdadDayKey(d), { revenue: new D(0), orders: 0 });
-  }
-  for (const row of trendRows) {
-    const key = baghdadDayKey(row.createdAt);
-    const bucket = byDay.get(key);
-    if (!bucket) continue;
-    bucket.revenue = bucket.revenue.plus(row.totalAmount ?? 0);
-    bucket.orders += 1;
-  }
-
-  const totalOrderCount = ordersByStatus.reduce((a, r) => a + r._count._all, 0);
-  const completedCount =
-    ordersByStatus.find((r) => r.status === "COMPLETED")?._count._all ?? 0;
+  const countOf = (status: string) => ordersByStatus.find((r) => r.status === status)?._count._all ?? 0;
+  const totalOrders = ordersByStatus.reduce((a, r) => a + r._count._all, 0);
+  const completed = countOf("COMPLETED");
   const totalPartners = partnersByStatus.reduce((a, r) => a + r._count._all, 0);
+
+  const settledOn = new Map(trend.byDay.map((d) => [d.key, d]));
+  const live: readonly string[] = LIVE_SERVICE_STATUSES;
 
   return ok(
     {
       kpis: {
-        totalUsers: { value: totalUsers, change: change(totalUsers, usersYesterday) },
-        totalOrders: { value: totalOrders, change: change(ordersToday, ordersYesterday) },
-        totalRevenue: { value: Number(revenueAgg._sum.totalAmount ?? 0), change: null },
-        platformProfit: { value: Number(platformAgg._sum.amount ?? 0), change: null },
-        transactionsToday: { value: txToday, change: change(txToday, txYesterday) },
+        ordersToday: { value: ordersToday, change: change(ordersToday, ordersYesterday) },
+        activeOrders: { value: OPEN.reduce((a, s) => a + countOf(s), 0) },
+        // The operations dashboard's own «متأخرة»: an order put on hold.
+        heldOrders: { value: countOf("DELAYED") },
+        totalOrders: { value: totalOrders },
+        totalRevenue: { value: allTime.revenue },
+        platformProfit: { value: allTime.profit },
+        packages: { value: allTime.packages.revenue, count: allTime.packages.sold },
+        patients: { value: patients },
+        activeUsersToday: { value: activeToday },
+        totalUsers: { value: totalUsers },
         satisfaction: {
-          value: satisfaction._avg.rating
-            ? Math.round(satisfaction._avg.rating * 10) / 10
-            : null,
+          value: satisfaction._avg.rating ? Math.round(satisfaction._avg.rating * 10) / 10 : null,
           count: satisfaction._count,
-          change: null,
         },
       },
 
       ordersByStatus: ordersByStatus
-        .map((r) => ({
-          status: r.status,
-          count: r._count._all,
-          percent: totalOrderCount
-            ? Math.round((r._count._all / totalOrderCount) * 100)
-            : 0,
-        }))
+        .map((r) => ({ status: r.status, count: r._count._all }))
         .sort((a, b) => b.count - a.count),
 
       partnersByStatus: partnersByStatus
@@ -222,70 +124,53 @@ export const GET = withAuth({ roles: ROLES.OPERATIONS }, async (req) => {
         }))
         .sort((a, b) => b.count - a.count),
 
-      revenueByService: revenueByService
-        .map((r) => ({
-          serviceType: r.serviceType,
-          revenue: Number(r._sum.totalAmount ?? 0),
-          orders: r._count._all,
-        }))
-        .sort((a, b) => b.revenue - a.revenue),
+      revenueByService: allTime.byService,
 
-      // Per-storefront split — count and money separately, because سند's
-      // discounts make them tell different stories.
+      // Orders placed and money settled are different questions, side by side:
+      // سند's discounts can give it the most orders and the least revenue.
       byChannel: ordersByChannel
         .map((r) => ({
           channel: r.source,
           orders: r._count._all,
-          revenue: Number(r._sum.totalAmount ?? 0),
+          revenue: allTime.byChannel.find((c) => c.key === r.source)?.revenue ?? 0,
           partners: partnersByChannel.find((p) => p.channel === r.source)?._count._all ?? 0,
         }))
-        .sort((a, b) => b.orders - a.orders),
+        .sort((a, b) => b.revenue - a.revenue),
+
+      revenueTrend: Array.from({ length: TREND_DAYS }, (_, i) => {
+        const date = baghdadDayKey(new Date(trendStart.getTime() + i * 86_400_000));
+        return { date, revenue: settledOn.get(date)?.revenue ?? 0 };
+      }),
+
+      topPartners,
+
+      // «حالة جميع الخدمات» — every service, so one nobody offers is visible as
+      // exactly that. Live means switched on AND offered by an active partner.
+      services: SERVICE_TYPE_KEYS.map((type) => {
+        const rows = services.filter((s) => s.serviceType === type);
+        return {
+          serviceType: type,
+          live: rows.filter((s) => live.includes(s.status) && s.partner.status === "ACTIVE").length,
+          total: rows.length,
+        };
+      }),
 
       patientWallets: {
         count: patientWallets._count,
         totalBalance: Number(patientWallets._sum.balance ?? 0),
       },
-
-      featureFlags: featureFlags.map((f) => ({
-        key: f.key,
-        label: f.label,
-        isEnabled: f.isEnabled,
-      })),
-
-      revenueTrend: Array.from(byDay.entries()).map(([date, v]) => ({
-        date,
-        revenue: Number(v.revenue),
-        orders: v.orders,
-      })),
-
-      topPartners: topPartnerRows.map((r) => ({
-        partnerId: r.partnerId,
-        name: partnerNames.get(r.partnerId!)?.name ?? r.partnerId,
-        type: partnerNames.get(r.partnerId!)?.type ?? null,
-        revenue: Number(r._sum.amount ?? 0),
-      })),
-
-      recentActivity: recentActivity.map((a) => ({
+      featureFlags,
+      recentActivity: (await presentActivity(recentActivity)).map((a) => ({
         id: a.id,
         action: a.action,
-        at: a.createdAt,
+        subject: a.subject,
+        at: a.at,
         user: a.user?.name ?? null,
-        role: a.user?.role ?? null,
       })),
-
-      // Only what can be measured from real rows. Response time, uptime and
-      // error counts need instrumentation that does not exist yet, so they are
-      // absent rather than fabricated.
-      health: {
-        totalOrders: totalOrderCount,
-        completedOrders: completedCount,
-        successRate: totalOrderCount
-          ? Math.round((completedCount / totalOrderCount) * 1000) / 10
-          : null,
-        activeServices: activeServices
-          .filter((s) => s.status === "ACTIVE")
-          .reduce((a, s) => a + s._count._all, 0),
-        totalServices: activeServices.reduce((a, s) => a + s._count._all, 0),
+      completion: {
+        total: totalOrders,
+        completed,
+        rate: totalOrders ? Math.round((completed / totalOrders) * 1000) / 10 : null,
       },
     },
     { requestId }

@@ -241,6 +241,12 @@ export async function rotateRefreshToken(
       );
     }, TX_OPTIONS);
 
+    // «المستخدمون النشطون» — the app's half; the dashboard's cookie does the
+    // same in `auth.ts`. Never in the way of the refresh that carried it.
+    void prisma.user
+      .updateMany({ where: { id: user.id }, data: { lastSeenAt: new Date() } })
+      .catch(() => {});
+
     return { ok: true, tokens };
   } catch (error) {
     if (error instanceof RotationLost) {

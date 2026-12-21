@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma, TX_OPTIONS } from "@/lib/prisma";
 import { formatCurrency } from "@/lib/format";
+import { logAction } from "./audit";
 import { notifyPatient } from "./patient-notices";
 
 /**
@@ -38,20 +39,19 @@ export type WalletReason = "TOPUP" | "PAYMENT" | "REFUND" | "REWARD";
  * what the patient app produced, because React's dev double-invoke fires the
  * wallet fetch twice at once.
  *
- * Catching P2002 and re-reading is the fix: whichever request lost the race
- * still ends up with the row the winner created.
+ * So the insert ignores a row that is already there, and the wallet is read
+ * after it: whichever request lost the race gets the one the winner made.
  */
 export async function ensureWallet(userId: string, tx: Prisma.TransactionClient = prisma) {
   const existing = await tx.patientWallet.findUnique({ where: { userId } });
   if (existing) return existing;
 
-  try {
-    return await tx.patientWallet.create({ data: { userId } });
-  } catch (error) {
-    // P2002 = someone else created it between the read and the write.
-    if ((error as { code?: string })?.code !== "P2002") throw error;
-    return tx.patientWallet.findUniqueOrThrow({ where: { userId } });
-  }
+  // ON CONFLICT DO NOTHING, then read. Catching the unique clash and reading
+  // again only worked outside a transaction: inside one, Postgres refuses every
+  // statement after the failed insert, so two first top-ups at the same moment
+  // answered 500.
+  await tx.patientWallet.createMany({ data: [{ userId }], skipDuplicates: true });
+  return tx.patientWallet.findUniqueOrThrow({ where: { userId } });
 }
 
 export type CreditParams = {
@@ -60,6 +60,8 @@ export type CreditParams = {
   reason: Extract<WalletReason, "TOPUP" | "REFUND" | "REWARD">;
   description?: string;
   orderId?: string | null;
+  /** Made by the form, once; becomes the movement's id. See `adjustByAdmin`. */
+  key?: string;
 };
 
 /**
@@ -90,6 +92,7 @@ async function creditIn(
 
     await tx.patientTransaction.create({
       data: {
+        ...(params.key ? { id: params.key } : {}),
         walletId: wallet.id,
         orderId: params.orderId ?? null,
         amount,
@@ -135,6 +138,7 @@ export type DebitParams = {
   amount: number | Prisma.Decimal;
   description?: string;
   orderId?: string | null;
+  key?: string;
 };
 
 export async function debitWallet(params: DebitParams, tx?: Prisma.TransactionClient) {
@@ -172,6 +176,7 @@ async function debitIn(
 
   const transaction = await tx.patientTransaction.create({
     data: {
+      ...(params.key ? { id: params.key } : {}),
       walletId: wallet.id,
       orderId: params.orderId ?? null,
       amount,
@@ -185,6 +190,102 @@ async function debitIn(
   // The transaction id comes back so a caller can record WHICH debit paid for
   // what it just created — the audit trail from a membership back to the money.
   return Object.assign(updated, { transactionId: transaction.id });
+}
+
+/** The key was used for a different movement — a form reopened with a stale key. */
+export class AdjustmentKeyReused extends Error {}
+
+/**
+ * The owner adding or taking money by hand.
+ *
+ * The movement, its log line and the patient's notice are ONE transaction. The
+ * log was written after the money moved, so a failure there answered «فشل» over
+ * a credit that had happened — and the retry credited twice. `key` closes the
+ * same hole for an answer lost on the way back: it is the movement's primary
+ * key, so a repeat finds the first and moves nothing.
+ */
+export async function adjustByAdmin(params: {
+  patient: { id: string; name: string | null };
+  direction: "CREDIT" | "DEBIT";
+  amount: number;
+  reason: Extract<WalletReason, "TOPUP" | "REFUND" | "REWARD">;
+  description?: string;
+  adminId: string;
+  key?: string;
+}): Promise<{ balance: Prisma.Decimal; repeated: boolean }> {
+  const { patient, direction, key } = params;
+  const amount = new D(params.amount);
+
+  const earlier = async () => {
+    if (!key) return null;
+    const row = await prisma.patientTransaction.findUnique({ where: { id: key }, include: { wallet: true } });
+    if (!row) return null;
+    if (row.wallet.userId !== patient.id || row.type !== direction || !row.amount.equals(amount)) {
+      throw new AdjustmentKeyReused("سُجّلت عملية مختلفة بهذا النموذج — أغلقه وافتحه من جديد");
+    }
+    return { balance: row.wallet.balance, repeated: true };
+  };
+
+  const done = await earlier();
+  if (done) return done;
+
+  try {
+    return await prisma.$transaction(async (tx) => {
+      const wallet =
+        direction === "CREDIT"
+          ? await creditWallet(
+              {
+                userId: patient.id,
+                amount,
+                reason: params.reason,
+                description: params.description ?? "إيداع من الإدارة",
+                key,
+              },
+              tx
+            )
+          : await debitWallet(
+              { userId: patient.id, amount, description: params.description ?? "خصم من الإدارة", key },
+              tx
+            );
+
+      // `creditWallet` tells the patient itself; money taken away was silent.
+      if (direction === "DEBIT") {
+        await notifyPatient(
+          patient.id,
+          {
+            title: "خُصم مبلغ من محفظتك",
+            body: [formatCurrency(params.amount), params.description].filter(Boolean).join(" — "),
+            type: "wallet",
+          },
+          tx
+        );
+      }
+
+      // Money moved by hand is the first thing anyone asks about later.
+      const subject = patient.name ?? patient.id;
+      await logAction(
+        {
+          userId: params.adminId,
+          action: `${direction === "CREDIT" ? "إيداع" : "خصم"} ${formatCurrency(params.amount)} ${
+            direction === "CREDIT" ? "إلى" : "من"
+          } محفظة ${subject}`,
+          entityType: "patient_wallet",
+          entityId: patient.id,
+          subject,
+          details: { direction, amount: params.amount, ...(direction === "CREDIT" ? { reason: params.reason } : {}) },
+        },
+        tx
+      );
+      return { balance: wallet.balance, repeated: false };
+    }, TX_OPTIONS);
+  } catch (error) {
+    // Two at the same moment: however the second failed, the first stands.
+    if (key && ((error as { code?: string } | null)?.code === "P2002" || error instanceof InsufficientBalance)) {
+      const first = await earlier();
+      if (first) return first;
+    }
+    throw error;
+  }
 }
 
 /**

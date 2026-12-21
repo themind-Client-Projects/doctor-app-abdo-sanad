@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import type { Identity } from "@/lib/api-auth";
 import { isPlatformRole } from "@/lib/roles";
 import { canAccessPatientRecord } from "@/server/services/patient-access";
+import { logAction } from "@/server/services/audit";
 import { StorageError, driver, newKey, readUpload, type Accept } from "@/server/services/file-storage";
 
 /**
@@ -20,15 +21,24 @@ import { StorageError, driver, newKey, readUpload, type Accept } from "@/server/
  *  PRICE_LIST     #54 — «قائمة الأسعار», after approval.
  *  LETTERHEAD     #19/#29 — a doctor's or a complex's letterhead, uploaded and
  *                 managed by operations and the admin; printed on the sheet.
+ *  BANNER         #47 — a banner's picture, uploaded by the admin from الإعلانات.
  */
 
-export const PURPOSES = ["PATIENT_FILE", "PROFILE_PHOTO", "LOCATION_PHOTO", "PRICE_LIST", "LETTERHEAD"] as const;
+export const PURPOSES = ["PATIENT_FILE", "PROFILE_PHOTO", "LOCATION_PHOTO", "PRICE_LIST", "LETTERHEAD", "BANNER"] as const;
 export type Purpose = (typeof PURPOSES)[number];
 
 /** Shown to anyone once approved — they are what the app displays. */
-const PUBLIC_WHEN_APPROVED: readonly Purpose[] = ["PROFILE_PHOTO", "LOCATION_PHOTO", "PRICE_LIST", "LETTERHEAD"];
-const PROVIDER_MEDIA: readonly Purpose[] = ["PROFILE_PHOTO", "LOCATION_PHOTO", "PRICE_LIST"];
+const PUBLIC_WHEN_APPROVED: readonly Purpose[] = ["PROFILE_PHOTO", "LOCATION_PHOTO", "PRICE_LIST", "LETTERHEAD", "BANNER"];
+export const PROVIDER_MEDIA: readonly Purpose[] = ["PROFILE_PHOTO", "LOCATION_PHOTO", "PRICE_LIST"];
 export const MAX_LOCATION_PHOTOS = 5;
+
+/** How a log line names what was uploaded, approved or removed. */
+export const MEDIA_LABELS: Partial<Record<Purpose, string>> = {
+  PROFILE_PHOTO: "صورة البروفايل",
+  LOCATION_PHOTO: "صورة الموقع",
+  PRICE_LIST: "قائمة الأسعار",
+  LETTERHEAD: "ترويسة",
+};
 
 const ACCEPT: Record<Purpose, Accept> = {
   PATIENT_FILE: "pdf+image",
@@ -36,6 +46,7 @@ const ACCEPT: Record<Purpose, Accept> = {
   LOCATION_PHOTO: "image",
   PRICE_LIST: "pdf+image",
   LETTERHEAD: "image",
+  BANNER: "image",
 };
 
 /** The URL a page uses for a file. Our own route — never the bucket's. */
@@ -84,9 +95,9 @@ export async function uploadPatientFile(identity: Identity, patientId: string, f
 async function complexOfUser(userId: string): Promise<string | null> {
   const p = await prisma.partner.findUnique({
     where: { userId },
-    select: { complexId: true, ownedComplex: { select: { id: true } } },
+    select: { complexId: true, ownedComplex: { select: { id: true, deletedAt: true } } },
   });
-  return p?.complexId ?? p?.ownedComplex?.id ?? null;
+  return p?.complexId ?? (p?.ownedComplex && !p.ownedComplex.deletedAt ? p.ownedComplex.id : null);
 }
 
 /* ------------------------------- #41 / #54 ------------------------------- */
@@ -136,6 +147,17 @@ export async function reviewFile(identity: Identity, id: string, approve: boolea
   if (n.count === 0) throw new StorageError(409, "الملف ليس بانتظار الاعتماد");
   const row = await prisma.storedFile.findUniqueOrThrow({ where: { id } });
   if (approve) await afterApproval(row);
+  const partner = row.partnerId
+    ? await prisma.partner.findUnique({ where: { id: row.partnerId }, select: { name: true } })
+    : null;
+  await logAction({
+    userId: identity.userId,
+    action: `${approve ? "اعتماد" : "رفض"} ${MEDIA_LABELS[row.purpose as Purpose] ?? "ملف"}`,
+    entityType: "file",
+    entityId: id,
+    subject: partner?.name,
+    details: row.reviewNote ? { reason: row.reviewNote } : undefined,
+  });
   return row;
 }
 
@@ -168,8 +190,8 @@ export async function uploadLetterhead(identity: Identity, target: { partnerId?:
   if (!isPlatformRole(identity.role)) throw new StorageError(403, "الترويسات تُدار من العمليات والإدارة");
   if (Boolean(target.partnerId) === Boolean(target.complexId)) throw new StorageError(400, "اختر طبيباً أو مجمعاً");
   const exists = target.partnerId
-    ? await prisma.partner.findFirst({ where: { id: target.partnerId, deletedAt: null }, select: { id: true } })
-    : await prisma.medicalComplex.findFirst({ where: { id: target.complexId, deletedAt: null }, select: { id: true } });
+    ? await prisma.partner.findFirst({ where: { id: target.partnerId, deletedAt: null }, select: { name: true } })
+    : await prisma.medicalComplex.findFirst({ where: { id: target.complexId, deletedAt: null }, select: { name: true } });
   if (!exists) throw new StorageError(404, "الجهة غير موجودة");
   const row = await store(identity, file, "LETTERHEAD", target, "APPROVED");
   // One letterhead per doctor or complex: the new one replaces the old.
@@ -181,6 +203,13 @@ export async function uploadLetterhead(identity: Identity, target: { partnerId?:
       ...(target.partnerId ? { partnerId: target.partnerId } : { complexId: target.complexId }),
     },
     data: { deletedAt: new Date() },
+  });
+  await logAction({
+    userId: identity.userId,
+    action: "رفع ترويسة",
+    entityType: "letterhead",
+    entityId: row.id,
+    subject: exists.name,
   });
   return row;
 }
@@ -203,6 +232,14 @@ export async function letterheadFor(doctorPartnerId: string | null | undefined, 
       })
     : null;
   return shared ? fileUrl(shared.id) : null;
+}
+
+/* ---------------------------------- #47 ---------------------------------- */
+
+/** A banner's picture. It belongs to no one but the platform. */
+export async function uploadBannerImage(identity: Identity, file: unknown) {
+  if (identity.role !== "SUPER_ADMIN") throw new StorageError(403, "الإعلانات من صلاحية الإدارة");
+  return store(identity, file, "BANNER", {}, "APPROVED");
 }
 
 /* --------------------------------- reads ---------------------------------- */
@@ -237,12 +274,31 @@ export async function deleteFile(identity: Identity, id: string) {
   const allowed =
     file.purpose === "PATIENT_FILE"
       ? identity.userId === file.uploadedById
-      : file.purpose === "LETTERHEAD"
+      : file.purpose === "LETTERHEAD" || file.purpose === "BANNER"
         ? isPlatformRole(identity.role)
         : isPlatformRole(identity.role) || identity.partnerId === file.partnerId;
   if (!allowed) throw new StorageError(403, "لا يمكنك حذف هذا الملف");
   const n = await prisma.storedFile.updateMany({ where: { id, ...live }, data: { deletedAt: new Date() } });
   if (n.count === 0) throw new StorageError(404, "الملف غير موجود");
+  // The provider's picture everywhere pointed at this file; left there, every
+  // card in the app showed a broken image.
+  if (file.purpose === "PROFILE_PHOTO") {
+    await prisma.user.updateMany({ where: { image: fileUrl(id) }, data: { image: null } });
+  }
+  if (isPlatformRole(identity.role)) {
+    const target = file.partnerId
+      ? await prisma.partner.findUnique({ where: { id: file.partnerId }, select: { name: true } })
+      : file.complexId
+        ? await prisma.medicalComplex.findUnique({ where: { id: file.complexId }, select: { name: true } })
+        : null;
+    await logAction({
+      userId: identity.userId,
+      action: `حذف ${MEDIA_LABELS[file.purpose as Purpose] ?? "ملف"}`,
+      entityType: file.purpose === "LETTERHEAD" ? "letterhead" : "file",
+      entityId: id,
+      subject: target?.name,
+    });
+  }
   // The bytes go too; the row stays as the record that the file existed.
   await driver().remove(file.storageKey).catch(() => undefined);
 }

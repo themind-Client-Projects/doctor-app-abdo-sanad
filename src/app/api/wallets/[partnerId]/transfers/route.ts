@@ -2,7 +2,8 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, keysetArgs, ok, okList, toPage } from "@/lib/api-response";
-import { amount, parseBody, parseQuery } from "@/lib/validation";
+import { movementText } from "@/lib/ledger";
+import { parseBody, parseQuery } from "@/lib/validation";
 import { PartnerWalletError, recordPartnerTransfer } from "@/server/services/partner-wallet";
 
 type Ctx = { params: Promise<{ partnerId: string }> };
@@ -20,10 +21,12 @@ const listQuerySchema = z.object({
 // it reach Prisma.
 const createTransferSchema = z
   .object({
-    amount,
+    amount: z.number().finite().positive({ message: "المبلغ أكبر من صفر" }),
     type: z.enum(["CREDIT", "DEBIT"], { message: "نوع العملية غير صالح" }),
     description: z.string().trim().max(200).optional(),
     orderId: z.string().optional(),
+    /** Made once per opened form; a repeat returns the first transfer. */
+    key: z.string().uuid().optional(),
   })
   .strict();
 
@@ -32,21 +35,18 @@ export const GET = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params })
   const { partnerId } = await params;
   const { cursor, limit } = parseQuery(req.nextUrl.searchParams, listQuerySchema);
 
-  const wallet = await prisma.wallet.findUnique({ where: { partnerId } });
-  if (!wallet) return fail(ErrorCode.NOT_FOUND, 404, "غير موجود", { requestId });
-
   const keyset = keysetArgs(cursor, limit);
 
   const rows = await prisma.transaction.findMany({
     // The wallet filter is ANDed with the cursor predicate, never replaced by
     // it — overwriting `where` here would return every wallet's transactions.
-    where: { AND: [{ walletId: wallet.id }, keyset.where ?? {}] },
+    where: { AND: [{ wallet: { partnerId } }, keyset.where ?? {}] },
     orderBy: keyset.orderBy,
     take: keyset.take,
   });
 
   const { items, page } = toPage(rows, limit);
-  return okList(items, page, { requestId });
+  return okList(items.map((t) => ({ ...t, description: movementText(t.description) })), page, { requestId });
 });
 
 // POST — pay the partner out (DEBIT) or adjust their balance up (CREDIT).
@@ -71,30 +71,19 @@ export const POST = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params }
       description: input.description,
       orderId: input.orderId,
       adminId: identity.userId,
+      key: input.key,
     });
     return ok(
-      { transaction: result.transaction, balance: result.wallet.balance },
-      { status: 201, requestId }
+      { transaction: result.transaction, balance: result.wallet.balance, repeated: result.repeated },
+      { status: result.repeated ? 200 : 201, requestId }
     );
   } catch (error) {
     if (error instanceof PartnerWalletError) {
-      if (error.code === "NO_WALLET") {
-        return fail(ErrorCode.NOT_FOUND, 404, error.message, { requestId });
-      }
-      return fail(ErrorCode.BUSINESS_RULE_VIOLATION, 422, error.message, {
-        requestId,
-        ...(error.detail
-          ? {
-              details: [
-                { field: "balance", code: "insufficient", message: error.detail.balance },
-                ...(error.detail.required
-                  ? [{ field: "required", code: "insufficient", message: error.detail.required }]
-                  : []),
-                ...(error.detail.owed ? [{ field: "owed", code: "debts_open", message: error.detail.owed }] : []),
-              ],
-            }
-          : {}),
-      });
+      if (error.code === "NOT_FOUND") return fail(ErrorCode.NOT_FOUND, 404, error.message, { requestId });
+      if (error.code === "KEY_REUSED") return fail(ErrorCode.DUPLICATE_RESOURCE, 409, error.message, { requestId });
+      // The sentence carries the figures. As `details` they replaced it on
+      // screen: a refused payout answered «35000».
+      return fail(ErrorCode.BUSINESS_RULE_VIOLATION, 422, error.message, { requestId });
     }
     throw error;
   }

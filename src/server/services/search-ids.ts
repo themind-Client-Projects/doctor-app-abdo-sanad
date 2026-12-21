@@ -75,8 +75,8 @@ export async function searchPartnerIds(q: string | undefined): Promise<string[] 
     SELECT p.id
     FROM "Partner" p
     LEFT JOIN "Governorate" g ON g.id = p."governorateId"
-    LEFT JOIN "MedicalComplex" oc ON oc."partnerId" = p.id
-    LEFT JOIN "MedicalComplex" mc ON mc.id = p."complexId"
+    LEFT JOIN "MedicalComplex" oc ON oc."partnerId" = p.id AND oc."deletedAt" IS NULL
+    LEFT JOIN "MedicalComplex" mc ON mc.id = p."complexId" AND mc."deletedAt" IS NULL
     WHERE ${hasEveryWord(haystack, words)}`;
   return rows.map((r) => r.id);
 }

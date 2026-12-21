@@ -1,9 +1,11 @@
+import { completedOrdersOf } from "@/server/services/platform-figures";
 import { z } from "zod";
 import type { Prisma, ServiceType } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { withPublic } from "@/lib/api-auth";
 import { keysetArgs, okList, toPage } from "@/lib/api-response";
 import { parseQuery, serviceTypeSchema } from "@/lib/validation";
+import { liveComplex } from "@/server/services/complex-membership";
 import { sellsIn } from "@/server/services/channel-pool";
 import { searchPartnerIds } from "@/server/services/search-ids";
 
@@ -79,6 +81,8 @@ export const GET = withPublic(async (req) => {
   const where: Prisma.PartnerWhereInput = {
     status: "ACTIVE",
     deletedAt: null,
+    // A partner whose login is off cannot answer a booking.
+    user: { isActive: true, deletedAt: null },
     // The whole point of the channel model: /labs and /sanad/labs are the same
     // page against different pools.
     AND: [sellsIn(channel), ...(governorate ? [covers(governorate, service)] : [])],
@@ -91,7 +95,7 @@ export const GET = withPublic(async (req) => {
           },
         }
       : {}),
-    ...(complexesOnly === "true" ? { ownedComplex: { isNot: null } } : {}),
+    ...(complexesOnly === "true" ? { ownedComplex: { is: { deletedAt: null } } } : {}),
     ...(matching ? { id: { in: matching } } : {}),
   };
 
@@ -112,10 +116,9 @@ export const GET = withPublic(async (req) => {
       latitude: true,
       longitude: true,
       rating: true,
-      totalTasks: true,
       governorate: { select: { name: true } },
       // The card picture (#48), set from the owner's or an employee's dashboard.
-      ownedComplex: { select: { id: true, name: true, imageUrl: true } },
+      ownedComplex: { select: { id: true, name: true, imageUrl: true, deletedAt: true } },
       // A doctor's public page is keyed by `DoctorProfile.id`, not this id.
       user: { select: { doctorProfile: { select: { id: true } } } },
       // Which services this partner actually offers, so the browse page can
@@ -129,6 +132,7 @@ export const GET = withPublic(async (req) => {
 
   const { items, page } = toPage(rows, limit);
 
+  const done = await completedOrdersOf(items.map((p) => p.id));
   const data = items.map((p) => ({
     id: p.id,
     name: p.name,
@@ -139,7 +143,7 @@ export const GET = withPublic(async (req) => {
     latitude: p.latitude,
     longitude: p.longitude,
     rating: p.rating,
-    complex: p.ownedComplex,
+    complex: liveComplex(p.ownedComplex),
     doctorProfileId: p.type === "DOCTOR" ? (p.user.doctorProfile?.id ?? null) : null,
     services: p.serviceConfigs.map((s) => s.serviceType),
     // Scoped to the service this screen SELLS. `.some()` over every config
@@ -149,11 +153,8 @@ export const GET = withPublic(async (req) => {
     // filter the old any-service meaning is kept.
     hasHomeService: p.serviceConfigs.some((s) => (service ? s.serviceType === service : true) && s.isHomeService),
     hasBloodDraw: p.serviceConfigs.some((s) => (service ? s.serviceType === service : true) && s.isBloodDraw),
-    /** What `reviewCount` used to be called. It is `Partner.totalTasks` — a
-     *  lifetime COMPLETED-TASK counter — and nothing in the schema counts
-     *  reviews, so printing it as «(156)» beside a star rating invented a
-     *  review history. Renamed so no screen can mistake it again. */
-    completedTasks: p.totalTasks,
+    /** Orders really completed. */
+    completedTasks: done.get(p.id) ?? 0,
   }));
 
   return okList(data, page, { requestId });

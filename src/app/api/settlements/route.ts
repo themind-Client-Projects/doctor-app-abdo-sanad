@@ -6,6 +6,7 @@ import { keysetArgs, okList, toPage } from "@/lib/api-response";
 import { parseQuery } from "@/lib/validation";
 import { PROVIDER_SLOTS_IN_PRECEDENCE } from "@/lib/order-slots";
 import { unsettledOrderWhere } from "@/server/services/commission";
+import { searchPartnerIds } from "@/server/services/search-ids";
 
 /**
  * GET /api/settlements — the money the commission engine has and has not moved.
@@ -31,10 +32,19 @@ import { unsettledOrderWhere } from "@/server/services/commission";
  * discretionary act and stays ADMIN, on its own endpoint.
  */
 
+const emptyToUndefined = (value: unknown) => (value === "" ? undefined : value);
+
 const querySchema = z.object({
   view: z.enum(["pending", "history"]).default("pending"),
+  /** Patient, order number or partner. */
+  q: z.preprocess(emptyToUndefined, z.string().trim().min(1).max(80).optional()),
+  /** `pending` only — ready to settle, waiting for its cash, or clawed back. */
+  state: z.preprocess(emptyToUndefined, z.enum(["ready", "uncollected", "reversed"]).optional()),
   /** `history` only — narrow to live or reversed settlements. */
-  status: z.enum(["SETTLED", "REVERSED"]).optional(),
+  status: z.preprocess(emptyToUndefined, z.enum(["SETTLED", "REVERSED"]).optional()),
+  /** `history` only — inclusive bounds on when it was settled. */
+  from: z.preprocess(emptyToUndefined, z.coerce.date().optional()),
+  to: z.preprocess(emptyToUndefined, z.coerce.date().optional()),
   cursor: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(100).default(20),
 });
@@ -60,13 +70,34 @@ function providerOf(order: Record<string, unknown>): AssignedPartner {
 
 export const GET = withAuth({ roles: ROLES.OPERATIONS }, async (req) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
-  const { view, status, cursor, limit } = parseQuery(req.nextUrl.searchParams, querySchema);
+  const { view, q, state, status, from, to, cursor, limit } = parseQuery(req.nextUrl.searchParams, querySchema);
 
   const keyset = keysetArgs(cursor, limit);
+  const partnerIds = (await searchPartnerIds(q)) ?? [];
+  /** The order's own patient or number. */
+  const orderText: Prisma.OrderWhereInput[] = q
+    ? [
+        { patientName: { contains: q, mode: "insensitive" } },
+        { orderNumber: { contains: q, mode: "insensitive" } },
+      ]
+    : [];
 
   if (view === "pending") {
-    const where = unsettledOrderWhere();
-    const [orders, totals] = await Promise.all([
+    const UNCOLLECTED: Prisma.OrderWhereInput = { paymentStatus: { not: "PAID" } };
+    const REVERSED: Prisma.OrderWhereInput = { orderSettlement: { status: "REVERSED" } };
+    const all = unsettledOrderWhere();
+    const where = unsettledOrderWhere({
+      AND: [
+        ...(q
+          ? [{ OR: [...orderText, ...PROVIDER_SLOTS_IN_PRECEDENCE.map((slot) => ({ [slot]: { in: partnerIds } }))] }]
+          : []),
+        ...(state === "ready" ? [{ paymentStatus: "PAID" as const }] : []),
+        ...(state === "uncollected" ? [UNCOLLECTED] : []),
+        ...(state === "reversed" ? [REVERSED] : []),
+      ],
+    });
+    // The tiles describe everything unsettled, whatever the table is filtered to.
+    const [orders, totals, uncollected, reversedCount] = await Promise.all([
       prisma.order.findMany({
         where: keyset.where ? { AND: [where, keyset.where] } : where,
         orderBy: keyset.orderBy,
@@ -92,7 +123,9 @@ export const GET = withAuth({ roles: ROLES.OPERATIONS }, async (req) => {
           orderSettlement: { select: { status: true, reversedAt: true } },
         },
       }),
-      prisma.order.aggregate({ where, _sum: { totalAmount: true }, _count: true }),
+      prisma.order.aggregate({ where: all, _sum: { totalAmount: true }, _count: true }),
+      prisma.order.aggregate({ where: { AND: [all, UNCOLLECTED] }, _sum: { totalAmount: true }, _count: true }),
+      prisma.order.count({ where: { AND: [all, REVERSED] } }),
     ]);
 
     const { items, page } = toPage(orders, limit);
@@ -116,12 +149,19 @@ export const GET = withAuth({ roles: ROLES.OPERATIONS }, async (req) => {
         summary: {
           orders: totals._count,
           amount: totals._sum.totalAmount ?? new Prisma.Decimal(0),
+          uncollected: uncollected._count,
+          uncollectedAmount: uncollected._sum.totalAmount ?? new Prisma.Decimal(0),
+          reversed: reversedCount,
         },
       }
     );
   }
 
-  const where: Prisma.OrderSettlementWhereInput = status ? { status } : {};
+  const where: Prisma.OrderSettlementWhereInput = {
+    ...(status ? { status } : {}),
+    ...(from || to ? { settledAt: { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) } } : {}),
+    ...(q ? { OR: [{ order: { OR: orderText } }, { shares: { some: { partnerId: { in: partnerIds } } } }] } : {}),
+  };
   const [settlements, settled, reversed] = await Promise.all([
     prisma.orderSettlement.findMany({
       where: keyset.where ? { AND: [where, keyset.where] } : where,
@@ -148,7 +188,19 @@ export const GET = withAuth({ roles: ROLES.OPERATIONS }, async (req) => {
 
   const { items, page } = toPage(settlements, limit);
 
-  return okList(items, page, {
+  // A share names its partner by id only, and «الشريك 12,000» does not say who.
+  const payees = await prisma.partner.findMany({
+    where: { id: { in: items.flatMap((s) => s.shares.flatMap((x) => x.partnerId ?? [])) } },
+    select: { id: true, name: true },
+  });
+  const nameOf = new Map(payees.map((p) => [p.id, p.name]));
+
+  const rows = items.map((s) => ({
+    ...s,
+    shares: s.shares.map((x) => ({ ...x, partnerName: x.partnerId ? (nameOf.get(x.partnerId) ?? null) : null })),
+  }));
+
+  return okList(rows, page, {
     requestId,
     summary: {
       settledCount: settled._count,
