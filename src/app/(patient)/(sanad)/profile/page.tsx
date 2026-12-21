@@ -1,5 +1,6 @@
 'use client';
 
+import { localPhone } from '@/lib/phone';
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
@@ -110,7 +111,7 @@ export default function ProfilePage() {
               {isLoading ? '—' : error ? '—' : (user?.name ?? 'زائر')}
             </h2>
             <p className="text-sm text-gray-500 mb-4 font-medium" dir="ltr">
-              {user?.phone ?? user?.email ?? (isLoading ? '' : 'لم تسجّل الدخول')}
+              {localPhone(user?.phone) || user?.email || (isLoading ? '' : 'لم تسجّل الدخول')}
             </p>
             {isSignedIn ? (
               <button

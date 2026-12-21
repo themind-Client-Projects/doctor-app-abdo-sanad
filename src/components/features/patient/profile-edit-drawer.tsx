@@ -1,5 +1,6 @@
 'use client';
 
+import { localPhone } from '@/lib/phone';
 import { useEffect, useMemo, useState } from 'react';
 import { AlertCircle, Loader2, MapPin, UserCog } from 'lucide-react';
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from '@/components/ui/drawer';
@@ -155,7 +156,7 @@ export function ProfileEditDrawer({ open, onOpenChange, user, onSaved }: Props) 
               </label>
               <input
                 id="pe-phone"
-                value={user.phone ?? 'غير مسجّل'}
+                value={localPhone(user.phone) || 'غير مسجّل'}
                 readOnly
                 dir="ltr"
                 className={`${inputClass} bg-gray-50 text-gray-500`}

@@ -39,3 +39,11 @@ export function publicPhone(stored: string | null | undefined): string {
   const mobile = normalizePhone(stored);
   return mobile ? `+${mobile}` : stored;
 }
+
+/** One's OWN number as an Iraqi writes it: `0770…`. The stored `964770…` reads
+ *  as somebody else's. An unrecognised number is left as written. */
+export function localPhone(stored: string | null | undefined): string {
+  if (!stored) return "";
+  const mobile = normalizePhone(stored);
+  return mobile ? `0${mobile.slice(3)}` : stored;
+}

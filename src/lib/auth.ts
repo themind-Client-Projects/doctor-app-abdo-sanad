@@ -42,8 +42,11 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
   // lifetime is the blast radius of a stolen token.
   session: { strategy: "jwt", maxAge: 60 * 60 * 8 },
   trustHost: true,
+  // Google is offered on the patient page only, so a sign-in it refuses comes
+  // back there — it used to land on the STAFF password form, unexplained.
   pages: {
-    signIn: "/login",
+    signIn: "/signin",
+    error: "/signin",
   },
   providers: [
     // Google OAuth
@@ -180,6 +183,16 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
     }),
   ],
   callbacks: {
+    // A deactivated account is refused here, with a reason. It used to be let
+    // in, stripped of its identity a moment later, and bounced back in silence.
+    async signIn({ user, account }) {
+      if (account?.provider !== "google" || !user.id) return true;
+      const known = await prisma.user.findUnique({
+        where: { id: user.id },
+        select: { isActive: true, deletedAt: true },
+      });
+      return !known || (known.isActive && !known.deletedAt);
+    },
     // Attach role + partnerId to the JWT, and keep them fresh.
     //
     // Previously this only ran at initial sign-in, so a demoted or deactivated

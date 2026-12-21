@@ -2,7 +2,7 @@
 
 import { Suspense, useState } from "react";
 import { getSession, signIn } from "next-auth/react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { AlertCircle, Eye, EyeOff, Loader2, Lock, Mail, ShieldCheck } from "lucide-react";
 import { resolveHomePath } from "@/lib/roles";
 
@@ -21,7 +21,6 @@ export default function LoginPage() {
 }
 
 function LoginForm() {
-  const router = useRouter();
   const callbackUrl = useSearchParams().get("callbackUrl");
 
   const [email, setEmail] = useState("");
@@ -50,17 +49,18 @@ function LoginForm() {
       // a rejected credential resolves with ok:false and url:null.
       if (!result?.ok || result.error) {
         setError("البريد الإلكتروني أو كلمة المرور غير صحيحة");
+        setIsLoading(false);
         return;
       }
 
       // Send the user to their own portal rather than a hardcoded /dashboard,
       // which 404'd for SUPER_ADMIN and OPERATIONS.
       const session = await getSession();
-      router.push(resolveHomePath(session?.user?.role, callbackUrl));
-      router.refresh();
+      // A full load: nothing cached before the sign-in survives it, and the
+      // spinner stays up until the page is gone.
+      window.location.replace(resolveHomePath(session?.user?.role, callbackUrl));
     } catch {
       setError("تعذّر تسجيل الدخول، حاول مرة أخرى");
-    } finally {
       setIsLoading(false);
     }
   };

@@ -4,6 +4,7 @@ import {
   canAccess,
   isPatientPrivate,
   matchesRoute,
+  resolveHomePath,
   roleHomePath,
   roleRoutes,
 } from "@/lib/roles";
@@ -28,7 +29,9 @@ export default auth((req) => {
   // showing a form for a session they already hold.
   if (pathname === "/signin" || pathname === "/login") {
     if (!signedIn) return NextResponse.next();
-    return NextResponse.redirect(new URL(roleHomePath[user!.role!] ?? "/", req.url));
+    // To the page they were on their way to, when the link carried one.
+    const wanted = req.nextUrl.searchParams.get("callbackUrl");
+    return NextResponse.redirect(new URL(resolveHomePath(user!.role!, wanted), req.url));
   }
 
   // Personal patient screens: any signed-in user, redirected to the PATIENT
@@ -37,7 +40,7 @@ export default auth((req) => {
   if (isPatientPrivate(pathname)) {
     if (signedIn) return NextResponse.next();
     const signinUrl = new URL("/signin", req.url);
-    signinUrl.searchParams.set("callbackUrl", pathname);
+    signinUrl.searchParams.set("callbackUrl", pathname + req.nextUrl.search);
     return NextResponse.redirect(signinUrl);
   }
 
@@ -48,7 +51,7 @@ export default auth((req) => {
 
   if (!signedIn) {
     const loginUrl = new URL("/login", req.url);
-    loginUrl.searchParams.set("callbackUrl", pathname);
+    loginUrl.searchParams.set("callbackUrl", pathname + req.nextUrl.search);
     return NextResponse.redirect(loginUrl);
   }
 
