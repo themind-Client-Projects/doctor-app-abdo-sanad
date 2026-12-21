@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { unwrapEnvelope } from "@/lib/api-envelope";
+import { fieldLabel } from "@/lib/field-labels";
 
 /** Shape of an error returned by the API contract (src/lib/api-response.ts). */
 type ApiErrorBody = {
@@ -127,7 +128,10 @@ export function useMutation<T = unknown, TArgs extends unknown[] = unknown[]>(
 
         // Field-level detail is far more useful than a generic failure toast.
         const detail = apiError.details?.[0];
-        toast.error(detail ? `${detail.field}: ${detail.message}` : apiError.message, {
+        // The field by its Arabic name when we have one. It was printed as the API
+        // spells it — «basePrice: …» in the middle of an Arabic screen.
+        const label = detail ? fieldLabel(detail.field) : null;
+        toast.error(detail ? [label, detail.message].filter(Boolean).join(": ") : apiError.message, {
           description: apiError.requestId ? `#${apiError.requestId.slice(0, 8)}` : undefined,
         });
 

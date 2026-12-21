@@ -9,7 +9,8 @@ import {
   Search,
   X,
 } from "lucide-react";
-import { memo, useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useId, useMemo, useState } from "react";
+import { arabicWords, matchesArabic } from "@/lib/arabic-search";
 
 /**
  * The one table shell every admin CRUD screen uses.
@@ -72,6 +73,7 @@ export function DataTable<T extends { id: string }>({
   toolbar,
   pageSize = PAGE_SIZE,
   initialQuery = "",
+  isPartial = false,
 }: {
   rows: T[] | null | undefined;
   columns: Column<T>[];
@@ -93,7 +95,11 @@ export function DataTable<T extends { id: string }>({
    * editable afterwards; this is an initial value, not a controlled one.
    */
   initialQuery?: string;
+  /** More rows exist than are loaded: the count and the search say so. */
+  isPartial?: boolean;
 }) {
+  // Two tables share a page on several screens; one fixed id labelled both.
+  const uid = useId();
   const [query, setQuery] = useState(initialQuery);
   const [active, setActive] = useState<Record<string, string>>({});
   const [sort, setSort] = useState<{ key: string; dir: "asc" | "desc" } | null>(null);
@@ -113,9 +119,10 @@ export function DataTable<T extends { id: string }>({
       }
     }
 
-    const q = deferredQuery.trim().toLowerCase();
-    if (searchable && q) {
-      list = list.filter((r) => searchable(r).toLowerCase().includes(q));
+    // Word by word and folded for أ/ا, ة/ه, ى/ي: «احمد» missed «أحمد», and a
+    // first name with a phone number matched nobody.
+    if (searchable && arabicWords(deferredQuery).length > 0) {
+      list = list.filter((r) => matchesArabic(searchable(r), deferredQuery));
     }
     return list;
   }, [rows, filters, active, deferredQuery, searchable]);
@@ -165,7 +172,7 @@ export function DataTable<T extends { id: string }>({
         <div className="flex flex-col gap-3 border-b border-border p-3 lg:flex-row lg:items-center">
           {searchable ? (
             <div className="relative min-w-0 flex-1">
-              <label htmlFor="table-search" className="sr-only">
+              <label htmlFor={`${uid}-search`} className="sr-only">
                 {searchPlaceholder}
               </label>
               <Search
@@ -174,7 +181,7 @@ export function DataTable<T extends { id: string }>({
                 aria-hidden="true"
               />
               <input
-                id="table-search"
+                id={`${uid}-search`}
                 type="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
@@ -188,11 +195,11 @@ export function DataTable<T extends { id: string }>({
             <div className="flex flex-wrap items-center gap-2">
               {filters.map((f) => (
                 <div key={f.key}>
-                  <label htmlFor={`filter-${f.key}`} className="sr-only">
+                  <label htmlFor={`${uid}-${f.key}`} className="sr-only">
                     {f.label}
                   </label>
                   <select
-                    id={`filter-${f.key}`}
+                    id={`${uid}-${f.key}`}
                     value={active[f.key] ?? ""}
                     onChange={(e) =>
                       setActive((a) => ({ ...a, [f.key]: e.target.value }))
@@ -313,6 +320,7 @@ export function DataTable<T extends { id: string }>({
             {sorted.length === (rows ?? []).length
               ? `${sorted.length} سجل`
               : `${sorted.length} من ${(rows ?? []).length}`}
+            {isPartial ? " — يوجد المزيد غير محمّل، ضيّق البحث" : ""}
           </span>
           {pageCount > 1 ? (
             <div className="flex items-center gap-1">

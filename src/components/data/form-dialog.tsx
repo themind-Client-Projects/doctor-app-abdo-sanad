@@ -63,21 +63,32 @@ export function FormDialog({
   children?: React.ReactNode;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const restoreRef = useRef<HTMLElement | null>(null);
+  // Read through a ref: most callers pass `onClose` inline, a new function on
+  // every render. As a dependency it re-ran the effect below on each keystroke,
+  // which moved the cursor out of the field being typed in.
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  });
 
   useEffect(() => {
     if (!open) return;
 
     restoreRef.current = document.activeElement as HTMLElement | null;
-    // Focus the first control so a keyboard user lands inside the dialog.
-    const first = panelRef.current?.querySelector<HTMLElement>(
-      "input, select, textarea, button"
-    );
+    // Focus the first FIELD, so a keyboard user lands where they type. Searched
+    // from the panel, the first match was the «إغلاق» button in the header.
+    const first =
+      bodyRef.current?.querySelector<HTMLElement>(
+        "input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled])"
+      ) ?? panelRef.current?.querySelector<HTMLElement>("button");
     first?.focus();
 
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        onClose();
+        // A list open inside the form takes the key for itself.
+        if (!e.defaultPrevented) onCloseRef.current();
         return;
       }
       if (e.key !== "Tab" || !panelRef.current) return;
@@ -108,7 +119,7 @@ export function FormDialog({
       document.body.style.overflow = prevOverflow;
       restoreRef.current?.focus();
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 
@@ -149,7 +160,7 @@ export function FormDialog({
 
         {readOnly ? (
           <>
-            <div className="space-y-4">{children}</div>
+            <div ref={bodyRef} className="space-y-4">{children}</div>
             <div className="mt-6">
               <button
                 type="button"
@@ -167,7 +178,7 @@ export function FormDialog({
             onSubmit();
           }}
         >
-          <div className="space-y-4">{children}</div>
+          <div ref={bodyRef} className="space-y-4">{children}</div>
 
           <div className="mt-6 flex gap-2">
             <button

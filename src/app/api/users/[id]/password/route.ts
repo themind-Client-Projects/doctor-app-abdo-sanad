@@ -1,7 +1,7 @@
 import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { ROLES, isPlatformRole, withAuth } from "@/lib/api-auth";
+import { ROLES, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { parseBody } from "@/lib/validation";
 import {
@@ -56,7 +56,11 @@ export const POST = withAuth<Ctx>({ roles: ROLES.STAFF }, async (req, { params }
   const { password, currentPassword } = await parseBody(req, setPasswordSchema);
 
   const isSelf = id === identity.userId;
-  if (!isSelf && !isPlatformRole(identity.role)) {
+  // The OWNER alone resets other people's. This asked `isPlatformRole`, which is
+  // true for the call centre too: any operations employee could set the owner's
+  // password and sign in as them.
+  const isOwner = identity.role === "SUPER_ADMIN";
+  if (!isSelf && !isOwner) {
     return fail(ErrorCode.FORBIDDEN, 403, "يمكنك تغيير كلمة مرورك أنت فقط", { requestId });
   }
 
@@ -81,7 +85,7 @@ export const POST = withAuth<Ctx>({ roles: ROLES.STAFF }, async (req, { params }
   //
   // An account with no hash yet has nothing to prove, so a first password is
   // set without one; that account cannot have been signed into by password.
-  if (isSelf && !isPlatformRole(identity.role) && target.passwordHash) {
+  if (isSelf && !isOwner && target.passwordHash) {
     if (!currentPassword) {
       return fail(ErrorCode.VALIDATION_FAILED, 400, "أدخل كلمة المرور الحالية", {
         requestId,

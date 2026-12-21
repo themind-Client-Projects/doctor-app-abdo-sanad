@@ -35,6 +35,8 @@ declare module "@auth/core/jwt" {
     doctorProfileId?: string | null;
     /** Epoch ms of the last DB sync, used to bound role staleness. */
     syncedAt?: number;
+    /** Epoch ms of the sign-in itself — see `User.sessionsValidFrom`. */
+    authAt?: number;
   }
 }
 

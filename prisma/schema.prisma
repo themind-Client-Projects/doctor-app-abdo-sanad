@@ -450,6 +450,11 @@ model User {
   /// chosen governorate actually defines areas, so it generalises past Baghdad
   /// instead of hardcoding one city's geography.
   area          String?
+  /// Cookies issued before this are refused — set when a password is reset or an
+  /// account's sessions are ended.
+  sessionsValidFrom DateTime?
+  /// Written at most once a minute while signed in: «المستخدمون النشطون».
+  lastSeenAt        DateTime?
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
   deletedAt     DateTime?
@@ -2015,4 +2020,18 @@ model AppSetting {
   key       String   @id
   value     String
   updatedAt DateTime @default(now()) @updatedAt
+}
+
+/// An unexpected failure (a 500) the server answered with — «الأخطاء» on the
+/// owner's monitoring screen. No request body and no headers: a path and a
+/// message, enough to find it by `requestId`.
+model ErrorEvent {
+  id        String   @id @default(cuid())
+  requestId String?
+  method    String
+  path      String
+  message   String   @db.Text
+  createdAt DateTime @default(now())
+
+  @@index([createdAt(sort: Desc)])
 }

@@ -23,6 +23,18 @@ const created: string[] = [];
 
 afterAll(async () => {
   if (created.length) {
+    // Settling credited real wallets. Deleting only the order and settlement
+    // left that money behind: every run paid one lab another 15,000 for an order
+    // that no longer existed.
+    const moved = await prisma.transaction.findMany({ where: { orderId: { in: created } } });
+    for (const t of moved) {
+      const back = t.type === "CREDIT" ? t.amount.negated() : t.amount;
+      await prisma.wallet.update({
+        where: { id: t.walletId },
+        data: { balance: { increment: back }, ...(t.type === "CREDIT" ? { totalEarnings: { increment: back } } : {}) },
+      });
+    }
+    await prisma.transaction.deleteMany({ where: { orderId: { in: created } } });
     await prisma.orderSettlement.deleteMany({ where: { orderId: { in: created } } });
     await prisma.order.deleteMany({ where: { id: { in: created } } });
   }

@@ -12,7 +12,7 @@ import {
 } from "@/server/services/login-throttle";
 
 /** Re-read role/partner/isActive from the DB if the token is older than this. */
-const TOKEN_REFRESH_SECONDS = 5 * 60;
+const TOKEN_REFRESH_SECONDS = 60;
 
 /**
  * A valid bcrypt hash of a value nobody can supply. Compared against when no
@@ -189,6 +189,10 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
       const userId = user?.id ?? token.userId;
       if (!userId) return token;
 
+      // When this person actually signed in. `iat` cannot say: it is reissued
+      // every time the cookie is renewed.
+      if (user) token.authAt = Date.now();
+
       const lastSynced = typeof token.syncedAt === "number" ? token.syncedAt : 0;
       const isStale = Date.now() - lastSynced > TOKEN_REFRESH_SECONDS * 1000;
       if (!isStale && token.role) return token;
@@ -203,7 +207,12 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
 
       // User deleted or deactivated since the token was issued — strip the
       // identity so requireAuth() rejects it.
-      if (!dbUser || !dbUser.isActive) {
+      //
+      // Or signed in before their sessions were ended — a password reset, or the
+      // owner closing the account's sessions.
+      const authAt = typeof token.authAt === "number" ? token.authAt : 0;
+      const ended = dbUser?.sessionsValidFrom ? authAt < dbUser.sessionsValidFrom.getTime() : false;
+      if (!dbUser || !dbUser.isActive || ended) {
         delete token.userId;
         delete token.role;
         delete token.partnerId;
@@ -216,6 +225,11 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
       token.partnerId = dbUser.partner?.id ?? null;
       token.doctorProfileId = dbUser.doctorProfile?.id ?? null;
       token.syncedAt = Date.now();
+      // «المستخدمون النشطون» — at most once a minute per person, and never in
+      // the way of the request that carried it.
+      void prisma.user
+        .updateMany({ where: { id: dbUser.id }, data: { lastSeenAt: new Date() } })
+        .catch(() => {});
       return token;
     },
     // Expose role + partnerId on the session (typed via src/types/next-auth.d.ts)

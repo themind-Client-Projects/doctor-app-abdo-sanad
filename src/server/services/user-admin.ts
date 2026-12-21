@@ -99,6 +99,10 @@ export async function assertMayDisable(
  * the refresh side immediately; the access token already in hand still runs to
  * its own short expiry, which is the stated cost of a stateless token.
  */
-export function endSessions(userId: string) {
+export async function endSessions(userId: string) {
+  // The dashboard signs in with a cookie, which revoking mobile tokens does not
+  // touch: a session opened with the old password outlived the reset. A cookie
+  // issued before this instant is refused at its next check (`auth.ts`).
+  await prisma.user.updateMany({ where: { id: userId }, data: { sessionsValidFrom: new Date() } });
   return revokeAllForUser(userId);
 }

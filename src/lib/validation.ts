@@ -11,6 +11,42 @@ export class ValidationError extends Error {
   }
 }
 
+/**
+ * What a refused field says when its schema gives no message of its own.
+ *
+ * Zod's own are in English — «Too small: expected string to have >=1
+ * characters» reached the owner's screen as it is. Its Arabic locale still
+ * names JavaScript types, so the few cases that happen are worded here.
+ */
+z.config({
+  customError: (issue) => {
+    switch (issue.code) {
+      case "invalid_type":
+        return issue.input === undefined || issue.input === null ? "هذا الحقل مطلوب" : "قيمة غير صالحة";
+      case "invalid_value":
+        return issue.input === undefined || issue.input === "" ? "اختر قيمة" : "قيمة غير صالحة";
+      case "too_small":
+        if (issue.origin === "string") {
+          return Number(issue.minimum) <= 1 ? "هذا الحقل مطلوب" : `${issue.minimum} أحرف على الأقل`;
+        }
+        if (issue.origin === "array") return "اختر واحداً على الأقل";
+        return issue.inclusive === false
+          ? `يجب أن يكون أكبر من ${issue.minimum}`
+          : `يجب ألا يقل عن ${issue.minimum}`;
+      case "too_big":
+        if (issue.origin === "string") return `${issue.maximum} حرفاً على الأكثر`;
+        if (issue.origin === "array") return `${issue.maximum} على الأكثر`;
+        return `يجب ألا يزيد على ${issue.maximum}`;
+      case "invalid_format":
+        return "الصيغة غير صحيحة";
+      case "unrecognized_keys":
+        return "الطلب يحتوي حقلاً غير معروف";
+      default:
+        return "قيمة غير صالحة";
+    }
+  },
+});
+
 function toIssues(error: z.ZodError): { field: string; code: string; message: string }[] {
   return error.issues.map((issue) => ({
     field: issue.path.join(".") || "(root)",

@@ -293,6 +293,39 @@ describe("self-service password change", () => {
     expect(res.status).toBe(403);
   });
 
+  it("an operations employee may not set the owner's password, nor their own unproven", async (t) => {
+    // `isPlatformRole` is true for both, and the route asked that: the call
+    // centre could take the owner's account over with one request.
+    const ops = await firstUser("OPERATIONS");
+    const owner = await firstUser("SUPER_ADMIN");
+    if (!ops || !owner) return t.skip("need an operations and an owner account");
+    const before = await prisma.user.findUniqueOrThrow({ where: { id: owner.id }, select: { passwordHash: true } });
+    const { POST } = await import("@/app/api/users/[id]/password/route");
+    const res = await POST(
+      req(`/api/users/${owner.id}/password`, {
+        method: "POST",
+        bearer: await token(ops.id),
+        body: { password: "a-very-long-password" },
+      }),
+      ctx(owner.id)
+    );
+    expect(res.status).toBe(403);
+    const after = await prisma.user.findUniqueOrThrow({ where: { id: owner.id }, select: { passwordHash: true } });
+    expect(after.passwordHash).toBe(before.passwordHash);
+  });
+
+  it("a reset ends the account's open dashboard sessions", async () => {
+    const { endSessions } = await import("@/server/services/user-admin");
+    const probe = await prisma.user.create({ data: { role: "LAB", name: "probe — sessions", phone: `probe-s-${Date.now()}` } });
+    try {
+      await endSessions(probe.id);
+      const row = await prisma.user.findUniqueOrThrow({ where: { id: probe.id }, select: { sessionsValidFrom: true } });
+      expect(row.sessionsValidFrom?.getTime()).toBeGreaterThan(Date.now() - 60_000);
+    } finally {
+      await prisma.user.delete({ where: { id: probe.id } });
+    }
+  });
+
   it("changing your own requires the current one", async (t) => {
     // Only the SUPER_ADMIN account in this database has a hash, and platform
     // roles are exempt from the current-password check — so proving the rule
