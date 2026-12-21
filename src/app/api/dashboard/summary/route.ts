@@ -3,6 +3,7 @@ import { ROLES, withAuth } from "@/lib/api-auth";
 import { ok } from "@/lib/api-response";
 import { decimalToNumber } from "@/lib/validation";
 import { startOfBaghdadDay } from "@/lib/time";
+import { ONLINE_CALL, dayWhere } from "@/server/services/online-calls";
 
 // ─────────────────────────────────────────────────────────────
 // GET /api/dashboard/summary — Role-specific KPIs
@@ -342,50 +343,59 @@ export const GET = withAuth({ roles: ROLES.STAFF }, async (req, _ctx, identity) 
         bloodDraws,
         labInProgress,
         radiologyPending,
-        newYesterday,
       ] = await Promise.all([
         // Not date-scoped: an unaccepted order from yesterday is still sitting
         // in today's queue, and hiding it at midnight would lose it.
-        prisma.order.count({ where: { status: "NEW" } }),
-        prisma.order.count({ where: { status: { in: [...IN_FLIGHT] } } }),
-        prisma.order.count({ where: { status: "COMPLETED", updatedAt: { gte: today } } }),
-        prisma.order.count({ where: { status: "CANCELLED", updatedAt: { gte: today } } }),
+        prisma.order.count({ where: { status: "NEW", deletedAt: null } }),
+        prisma.order.count({ where: { status: { in: [...IN_FLIGHT] }, deletedAt: null } }),
+        // By the completion itself: `updatedAt` counted an old order as «today»
+        // whenever anything on it was touched.
         prisma.order.count({
-          where: { priority: "CRITICAL", status: { in: [...OPEN] } },
+          where: {
+            status: "COMPLETED",
+            deletedAt: null,
+            timeline: { some: { step: 11, completedAt: { gte: today } } },
+          },
+        }),
+        prisma.order.count({ where: { status: "CANCELLED", updatedAt: { gte: today }, deletedAt: null } }),
+        prisma.order.count({
+          where: { priority: "CRITICAL", status: { in: [...OPEN] }, deletedAt: null },
         }),
         // Someone is physically out on these — a nurse or a driver is assigned.
         prisma.order.count({
           where: {
-            status: { in: [...IN_FLIGHT] },
+            deletedAt: null,
+            // Sent out, not merely accepted.
+            status: { in: ["ASSIGNED", "IN_TRANSIT", "ARRIVED", "IN_PROGRESS"] },
             OR: [{ assignedNurseId: { not: null } }, { assignedDriverId: { not: null } }],
           },
         }),
-        prisma.sanadSession.count({
-          where: { status: { in: ["waiting", "calling", "in_session"] } },
+        // Today's, and not over: what «سند» opens on.
+        prisma.appointment.count({
+          where: { ...ONLINE_CALL, ...dayWhere("today"), status: "scheduled" },
         }),
         prisma.order.count({
-          where: { serviceType: "HOME_BLOOD_DRAW", status: { in: [...OPEN] } },
+          where: { serviceType: "HOME_BLOOD_DRAW", status: { in: [...OPEN] }, deletedAt: null },
         }),
         prisma.labSample.count({
-          where: { status: { in: ["received", "in_lab", "testing"] } },
+          where: { status: { in: ["received", "in_lab", "testing"] }, deletedAt: null },
         }),
         prisma.radiologyRequest.count({
-          where: { status: { in: ["scheduled", "imaged"] } },
-        }),
-        prisma.order.count({
-          where: { status: "NEW", createdAt: { gte: yesterday, lt: today } },
+          // «بانتظار التقرير» is an image taken and not read; one still to be
+          // taken waits for its appointment.
+          where: { status: "imaged", deletedAt: null },
         }),
       ]);
 
       kpis = [
-        { key: "newOrders", label: "الطلبات الجديدة", value: newOrders, change: calcChange(newOrders, newYesterday), color: "blue", icon: "clipboard", href: "/operations/orders?status=NEW" },
+        { key: "newOrders", label: "الطلبات الجديدة", value: newOrders, change: null, color: "blue", icon: "clipboard", href: "/operations/orders?status=NEW" },
         { key: "processing", label: "قيد المعالجة", value: processing, change: null, color: "yellow", icon: "loader", href: "/operations/tracking" },
         { key: "completed", label: "المنجزة اليوم", value: completedToday, change: null, color: "green", icon: "check-circle", href: "/operations/orders?status=COMPLETED" },
         { key: "cancelled", label: "الملغاة اليوم", value: cancelledToday, change: null, color: "red", icon: "x-circle", href: "/operations/orders?status=CANCELLED" },
         { key: "critical", label: "الحرجة", value: critical, change: null, color: "red", icon: "alert-triangle", href: "/operations/orders?priority=CRITICAL" },
         { key: "fieldTasks", label: "المهام الميدانية", value: fieldTasks, change: null, color: "purple", icon: "map-pin", href: "/operations/dispatch" },
         { key: "onlineConsults", label: "الاستشارات الأونلاين", value: onlineConsults, change: null, color: "purple", icon: "video", href: "/operations/sanad" },
-        { key: "bloodDraws", label: "سحب الدم المنزلي", value: bloodDraws, change: null, color: "red", icon: "droplets", href: "/operations/blood-bank" },
+        { key: "bloodDraws", label: "سحب الدم المنزلي", value: bloodDraws, change: null, color: "red", icon: "droplets", href: "/operations/orders?serviceType=HOME_BLOOD_DRAW" },
         { key: "labInProgress", label: "التحاليل قيد الإنجاز", value: labInProgress, change: null, color: "blue", icon: "flask", href: "/operations/lab" },
         { key: "radiologyPending", label: "الأشعة بانتظار التقرير", value: radiologyPending, change: null, color: "yellow", icon: "scan", href: "/operations/radiology" },
       ];

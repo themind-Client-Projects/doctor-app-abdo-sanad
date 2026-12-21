@@ -1,9 +1,9 @@
 import { z } from "zod";
 import { ROLES, withAuth } from "@/lib/api-auth";
-import { ErrorCode, fail, ok } from "@/lib/api-response";
+import { ok } from "@/lib/api-response";
 import { parseBody } from "@/lib/validation";
-import { PricingError } from "@/server/services/pricing";
-import { OrderError, priceOrder } from "@/server/services/orders";
+import { priceOrder } from "@/server/services/orders";
+import { orderFailure } from "../../order-failure";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -41,13 +41,6 @@ export const POST = withAuth<Ctx>({ roles: ROLES.OPERATIONS }, async (req, { par
       { requestId }
     );
   } catch (error) {
-    if (error instanceof PricingError) {
-      const status = error.code === "NO_PRICE" ? 422 : 409;
-      return fail(ErrorCode.BUSINESS_RULE_VIOLATION, status, error.message, { requestId });
-    }
-    if (error instanceof OrderError) {
-      return fail(ErrorCode.NOT_FOUND, 404, error.message, { requestId });
-    }
-    throw error;
+    return orderFailure(error, requestId);
   }
 });

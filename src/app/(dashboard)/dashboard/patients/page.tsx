@@ -1,5 +1,6 @@
 "use client";
 
+import { publicPhone } from "@/lib/phone";
 import { Suspense, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { FolderOpen, HeartPulse, Users } from "lucide-react";
@@ -95,7 +96,7 @@ function PatientsTable() {
             <p className="truncate font-medium text-foreground">{r.name ?? "بلا اسم"}</p>
             {r.phone ? (
               <a
-                href={`tel:${r.phone}`}
+                href={`tel:${publicPhone(r.phone)}`}
                 className="truncate text-xs text-primary hover:underline"
                 dir="ltr"
               >

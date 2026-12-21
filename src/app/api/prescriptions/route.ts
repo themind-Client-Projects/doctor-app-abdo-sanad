@@ -1,10 +1,12 @@
 import { z } from "zod";
 import type { Prisma, UserRole } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { withPatients } from "@/server/services/patient-contacts";
+import { patientHomeAddresses, withPatients } from "@/server/services/patient-contacts";
+import { searchPrescriptionIds } from "@/server/services/worklist-search";
+import { prescriptionNext } from "@/lib/clinical-stages";
 import { AuthError, isPlatformRole, partnerScope, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, keysetArgs, ok, okList, toPage } from "@/lib/api-response";
-import { nonEmpty, paginationSchema, parseBody, parseQuery } from "@/lib/validation";
+import { nonEmpty, parseBody, parseQuery } from "@/lib/validation";
 import { PRESCRIPTION_KINDS } from "@/server/services/prescription-docs";
 import {
   PrescriptionFlowError,
@@ -33,18 +35,20 @@ const prescriptionStatus = z.enum(
 /** `?status=` with no value means "no filter", as it did before. */
 const emptyToUndefined = (value: unknown) => (value === "" ? undefined : value);
 
-// `cursor`/`limit` select keyset paging; `page`/`pageSize` stay for the existing
-// dashboard screens. Not `.strict()` — an unknown query key is still ignored.
-const listQuerySchema = paginationSchema.extend({
+// Not `.strict()` — an unknown query key is still ignored.
+const listQuerySchema = z.object({
   patientId: z.preprocess(emptyToUndefined, nonEmpty.optional()),
   doctorId: z.preprocess(emptyToUndefined, nonEmpty.optional()),
   pharmacyId: z.preprocess(emptyToUndefined, nonEmpty.optional()),
   status: z.preprocess(emptyToUndefined, prescriptionStatus.optional()),
   kind: z.preprocess(emptyToUndefined, z.enum(PRESCRIPTION_KINDS).optional()),
-  /** `awaiting=routing` — the call centre's queue (#23, #24). Platform only. */
-  awaiting: z.preprocess(emptyToUndefined, z.literal("routing").optional()),
+  /** The call centre's two tabs (#23, #24): waiting for it, and dealt with. */
+  awaiting: z.preprocess(emptyToUndefined, z.enum(["routing", "routed"]).optional()),
+  /** `none` — a prescription no pharmacy holds. */
+  held: z.preprocess(emptyToUndefined, z.enum(["yes", "none"]).optional()),
+  q: z.preprocess(emptyToUndefined, z.string().trim().max(120).optional()),
   cursor: z.string().optional(),
-  limit: z.coerce.number().int().min(1).max(100).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
 });
 
 /**
@@ -59,7 +63,7 @@ const createPrescriptionSchema = documentInputSchema;
 // prescription in the system to find its own.
 export const GET = withAuth({ roles: PRESCRIPTION_ROLES }, async (req, _ctx, identity) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
-  const { page, pageSize, patientId, doctorId, pharmacyId, status, kind, awaiting, cursor, limit } = parseQuery(
+  const { patientId, doctorId, pharmacyId, status, kind, awaiting, held, q, cursor, limit } = parseQuery(
     req.nextUrl.searchParams,
     listQuerySchema
   );
@@ -70,11 +74,22 @@ export const GET = withAuth({ roles: PRESCRIPTION_ROLES }, async (req, _ctx, ide
   if (awaiting === "routing") {
     // «توجيه عام عبر التطبيق», or a patient asking for delivery: sent, held by
     // nobody, and not yet dealt with.
-    Object.assign(where, { routeVia: "CALL_CENTRE", status: "new", routedAt: null });
+    Object.assign(where, {
+      routeVia: "CALL_CENTRE",
+      status: "new",
+      routedAt: null,
+      pharmacyId: null,
+      recipientId: null,
+    });
+  }
+  if (awaiting === "routed") {
+    Object.assign(where, { routeVia: "CALL_CENTRE", routedAt: { not: null }, status: { not: "draft" } });
   }
   if (doctorId) where.doctorId = doctorId;
+  if (held) where.pharmacyId = held === "yes" ? { not: null } : null;
   if (pharmacyId) where.pharmacyId = pharmacyId;
-  if (status) where.status = status;
+  const ids = await searchPrescriptionIds(q);
+  if (ids) where.id = { in: ids };
 
   // Tenant scope, applied LAST so it overrides the client-supplied filters —
   // those may only narrow within the caller's own slice, never widen past it.
@@ -84,13 +99,13 @@ export const GET = withAuth({ roles: PRESCRIPTION_ROLES }, async (req, _ctx, ide
     // this already excludes drafts and other kinds — stated anyway, because
     // the pharmacy's queue must not depend on how another screen writes.
     Object.assign(where, partnerScope(identity, "pharmacyId"), { kind: "PHARMACY" });
-    where.status = status && status !== "draft" ? status : { not: "draft" };
+    where.status = { not: "draft" };
   } else if (identity.role === "DOCTOR") {
     Object.assign(where, { doctorId: identity.doctorProfileId ?? "" });
   } else if (isPlatformRole(identity.role)) {
     // A doctor's unsent draft is not the platform's work queue — only asked
     // for by name.
-    if (!status) where.status = { not: "draft" };
+    if (status !== "draft" && !where.status) where.status = { not: "draft" };
   } else if (!isPlatformRole(identity.role)) {
     // Unreachable while PRESCRIPTION_ROLES holds, but keeps the default at
     // "match nothing" if a role is ever added to the list without a scope.
@@ -104,44 +119,29 @@ export const GET = withAuth({ roles: PRESCRIPTION_ROLES }, async (req, _ctx, ide
   // name in from the account for exactly those.
   const include = {
     order: {
-      select: { id: true, orderNumber: true, patientName: true, patientPhone: true },
+      select: { id: true, orderNumber: true, status: true, patientName: true, patientPhone: true },
     },
     doctor: { select: { user: { select: { name: true } } } },
   } as const;
 
-  // Keyset paging — preferred. Offset paging over `createdAt desc` duplicates
-  // and skips rows as new prescriptions are written between requests.
-  if (cursor !== undefined || limit !== undefined) {
-    const take = limit ?? 20;
-    const keyset = keysetArgs(cursor, take);
-    const cursorWhere = "where" in keyset ? keyset.where : undefined;
-
-    const rows = await prisma.prescription.findMany({
-      ...keyset,
-      include,
-      where: cursorWhere ? { AND: [where, cursorWhere] } : where,
-    });
-
-    const { items, page: pageMeta } = toPage(rows, take);
-    return okList(await decorate(items), pageMeta, { requestId });
-  }
-
-  // Legacy offset mode — response shape unchanged for existing callers.
-  const [data, total] = await Promise.all([
-    prisma.prescription.findMany({
-      where,
-      include,
-      orderBy: { createdAt: "desc" },
-      skip: (page - 1) * pageSize,
-      take: pageSize,
-    }),
-    prisma.prescription.count({ where }),
+  // Applied to the rows and not to the counts: the strip still says how many
+  // wait at the other stages.
+  const narrowed: Prisma.PrescriptionWhereInput = status ? { status } : {};
+  const keyset = keysetArgs(cursor, limit);
+  const [rows, counts] = await Promise.all([
+    prisma.prescription.findMany({ ...keyset, include, where: { AND: [where, narrowed, keyset.where ?? {}] } }),
+    prisma.prescription.groupBy({ by: ["status"], where, _count: { _all: true } }),
   ]);
 
+  const { items, page } = toPage(rows, limit);
+  const shown = await decorate(items);
+  // "Nearest" is the employee's judgement, so the row has to say where the
+  // patient is.
+  const homes = awaiting && isPlatformRole(identity.role) ? await patientHomeAddresses(items.map((r) => r.patientId)) : null;
   return okList(
-    await decorate(data),
-    { nextCursor: null, hasMore: page * pageSize < total, limit: pageSize },
-    { requestId, legacy: { total, page, pageSize } }
+    homes ? shown.map((r) => ({ ...r, address: homes.get(r.patientId) ?? null })) : shown,
+    page,
+    { requestId, summary: { counts: Object.fromEntries(counts.map((c) => [c.status, c._count._all])) } }
   );
 });
 
@@ -157,6 +157,10 @@ async function decorate<
     pharmacyId: string | null;
     recipientId: string | null;
     plannedRecipientId: string | null;
+    routeVia: string | null;
+    routedAt: Date | null;
+    orderId: string | null;
+    expiresAt: Date | null;
   },
 >(rows: T[]) {
   const partnerIds = [
@@ -174,6 +178,11 @@ async function decorate<
       ...r,
       recipient: holder ? { id: holder, name: names.get(holder) ?? null } : null,
       progress: progress.get(r.id) ?? null,
+      /** The next rung of dispensing, or why it must wait. */
+      next: prescriptionNext(r.status, {
+        pharmacy: r.pharmacyId !== null,
+        expired: r.expiresAt !== null && r.expiresAt.getTime() < Date.now(),
+      }),
     };
   });
 }

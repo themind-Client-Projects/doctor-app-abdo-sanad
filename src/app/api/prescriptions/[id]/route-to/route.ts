@@ -13,9 +13,11 @@ const schema = z
     handled: z.literal(true).optional(),
     /** #31 — turn a doctor's field-service request into an order. */
     createOrder: z.literal(true).optional(),
+    /** Take back «تمت المعالجة» or a routing nobody has received yet. */
+    reopen: z.literal(true).optional(),
   })
   .strict()
-  .refine((v) => [v.recipientId, v.handled, v.createOrder].filter(Boolean).length === 1, {
+  .refine((v) => [v.recipientId, v.handled, v.createOrder, v.reopen].filter(Boolean).length === 1, {
     message: "اختر الجهة، أو حوّله إلى طلب خدمة، أو علّمه كمُعالَج — واحداً فقط",
   });
 

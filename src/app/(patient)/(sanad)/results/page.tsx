@@ -5,11 +5,12 @@ import { FlexibleHeader } from '@/components/shared/flexible-header';
 import { LoadError } from '@/components/shared/load-error';
 import { useDashboardData } from '@/hooks/use-dashboard-data';
 import { readResults } from '@/components/features/clinical/result-rows';
+import { ImageLinks } from '@/components/features/clinical/result-views';
 import { formatDate } from '@/lib/format';
 
 /**
- * نتائجي — the tests and scans done for this patient, and the lab's figures
- * once the lab has sent them. The profile counted «تقارير مختبر» and nothing in
+ * نتائجي — the tests and scans done for this patient: the lab's figures and
+ * the centre's report and images, once each has sent them. The profile counted «تقارير مختبر» and nothing in
  * the app could open one.
  */
 type Result = {
@@ -18,9 +19,14 @@ type Result = {
   title: string;
   provider: string | null;
   orderNumber: string | null;
+  /** The doctor whose request this answers, when there is no order. */
+  requestedBy: string | null;
   stage: string;
   ready: boolean;
   results: unknown;
+  /** An imaging study's, once the centre has sent them. */
+  report: string | null;
+  images: string[];
   updatedAt: string;
 };
 
@@ -54,7 +60,7 @@ export default function ResultsPage() {
                   <div className="min-w-0 flex-1">
                     <h2 className="font-bold text-gray-900">{r.title}</h2>
                     <p className="mt-0.5 text-xs text-gray-500">
-                      {[r.provider, r.orderNumber ? `طلب #${r.orderNumber}` : null, formatDate(r.updatedAt)]
+                      {[r.provider, r.orderNumber ? `طلب #${r.orderNumber}` : null, r.requestedBy ? `بطلب من ${r.requestedBy}` : null, formatDate(r.updatedAt)]
                         .filter(Boolean)
                         .join(' · ')}
                     </p>
@@ -81,6 +87,17 @@ export default function ResultsPage() {
                       </div>
                     ))}
                   </dl>
+                ) : null}
+                {r.report ? (
+                  <div className="mt-3 border-t border-gray-100 pt-3">
+                    <p className="mb-1 text-xs font-bold text-gray-500">التقرير الطبي</p>
+                    <p className="whitespace-pre-line text-sm leading-7 text-gray-900">{r.report}</p>
+                  </div>
+                ) : null}
+                {r.images.length > 0 ? (
+                  <div className="mt-3">
+                    <ImageLinks images={r.images} />
+                  </div>
                 ) : null}
               </article>
             );

@@ -153,11 +153,11 @@ export function KPICards({ kpis, isLoading, currency = "د.ع", columns = 4 }: K
             className={`group relative rounded-xl border p-5 transition-all duration-300 hover:shadow-lg hover:-translate-y-0.5 ${style.card}`}
           >
             {/* Header: label + icon */}
-            <div className="flex items-center justify-between mb-4">
-              <span className="text-sm font-medium text-muted-foreground">
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <span className="min-w-0 text-sm font-medium text-muted-foreground">
                 {kpi.label}
               </span>
-              <div className={`flex h-10 w-10 items-center justify-center rounded-lg transition-transform group-hover:scale-110 ${style.icon}`}>
+              <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg transition-transform group-hover:scale-110 ${style.icon}`}>
                 {iconMap[kpi.icon] || <Users size={22} />}
               </div>
             </div>

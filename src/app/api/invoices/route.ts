@@ -40,7 +40,7 @@ const createSchema = z
 
 const OPEN = { notIn: ["paid", "cancelled"] };
 
-export const GET = withAuth({ roles: ROLES.OPERATIONS }, async (req) => {
+export const GET = withAuth({ roles: ROLES.ADMIN }, async (req) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
   const { cursor, limit, partnerId, status, q } = parseQuery(req.nextUrl.searchParams, listQuerySchema);
   const now = new Date();

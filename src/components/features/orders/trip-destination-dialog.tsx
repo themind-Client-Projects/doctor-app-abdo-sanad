@@ -24,7 +24,7 @@ export type TripOrder = {
   companionServices: string | null;
 };
 
-const TRIP_LABELS: Record<TripType, string> = {
+export const TRIP_LABELS: Record<TripType, string> = {
   ONE_WAY: "ذهاب فقط",
   RETURN: "عودة فقط",
   ROUND_TRIP: "ذهاب وإياب",

@@ -5,6 +5,8 @@ import { ROLES, withAuth } from "@/lib/api-auth";
 import { keysetArgs, ok, okList, toPage } from "@/lib/api-response";
 import { nonEmpty, parseBody, parseQuery } from "@/lib/validation";
 import { logAction } from "@/server/services/audit";
+import { searchBloodIds } from "@/server/services/worklist-search";
+import { donorCode } from "@/lib/blood-donor";
 import {
   bloodType,
   createBloodBankRequestSchema,
@@ -27,6 +29,8 @@ const listQuerySchema = z.object({
   governorateId: z.preprocess(emptyToUndefined, nonEmpty.optional()),
   /** #53 — donors already on the public list, or still waiting for approval. */
   approved: z.preprocess(emptyToUndefined, z.enum(["yes", "no"]).optional()),
+  /** «المتبرع يملك زر (متاح / غير متاح)» (#53): only those who can come now. */
+  available: z.preprocess(emptyToUndefined, z.literal("yes").optional()),
   /** Name, phone, or operation — the three things staff have on a phone call. */
   q: z.preprocess(emptyToUndefined, z.string().trim().max(120).optional()),
 });
@@ -48,20 +52,21 @@ export const GET = withAuth({ roles: ROLES.OPERATIONS }, async (req) => {
     where.requestType = "DONOR";
     where.approvedAt = filters.approved === "yes" ? { not: null } : null;
   }
-  if (filters.q) {
-    where.OR = [
-      { fullName: { contains: filters.q, mode: "insensitive" } },
-      { phone: { contains: filters.q } },
-      { operationType: { contains: filters.q, mode: "insensitive" } },
-    ];
+  if (filters.available) {
+    where.available = true;
+    where.status = { not: "cancelled" };
   }
+  // Folded for the hamza and the leading zero, and by the donor's code — the
+  // name a «طلب تنسيق» carries.
+  const ids = await searchBloodIds(filters.q);
+  if (ids) where.id = { in: ids };
 
   const keyset = keysetArgs(cursor, limit);
   const cursorWhere = "where" in keyset ? keyset.where : undefined;
 
   // The tiles above the table describe the blood bank, not the filter: they were
   // summed from the filtered page, so choosing «مكتمل» made every one read 0.
-  const [rows, open, broadcast, bags, donors, donorsPending] = await Promise.all([
+  const [rows, open, broadcast, bags, donors, donorsPending, counts] = await Promise.all([
     prisma.bloodBankRequest.findMany({
       ...keyset,
       where: cursorWhere ? { AND: [where, cursorWhere] } : where,
@@ -79,12 +84,21 @@ export const GET = withAuth({ roles: ROLES.OPERATIONS }, async (req) => {
     prisma.bloodBankRequest.count({
       where: { requestType: "DONOR", approvedAt: null, status: { not: "cancelled" } },
     }),
+    // The stage strip is the requests' alone: a donor's form is not «طلب جديد».
+    prisma.bloodBankRequest.groupBy({ by: ["status"], where: { requestType: "REQUESTER" }, _count: { _all: true } }),
   ]);
 
   const { items, page } = toPage(rows, limit);
-  return okList(items, page, {
+  // «لتتولى الإدارة التواصل مع المتبرع والمحتاج» (#53): the employee has to phone
+  // the donor a request names, and the row carried a code and no number.
+  const named = await prisma.bloodBankRequest.findMany({
+    where: { id: { in: items.map((r) => r.donorId).filter((x): x is string => Boolean(x)) } },
+    select: { id: true, fullName: true, phone: true },
+  });
+  const donorOf = new Map(named.map((d) => [d.id, { ...d, code: donorCode(d.id) }]));
+  return okList(items.map((r) => ({ ...r, donor: r.donorId ? (donorOf.get(r.donorId) ?? null) : null })), page, {
     requestId,
-    summary: { open, broadcast, bags: bags._sum.bagsNeeded ?? 0, donors, donorsPending },
+    summary: { open, broadcast, bags: bags._sum.bagsNeeded ?? 0, donors, donorsPending, counts: Object.fromEntries(counts.map((c) => [c.status, c._count._all])) },
   });
 });
 

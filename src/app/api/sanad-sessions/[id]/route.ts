@@ -1,63 +1,29 @@
 import { z } from "zod";
-import { prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { parseBody } from "@/lib/validation";
+import { CALL_STAGE_KEYS, CallError, moveCall } from "@/server/services/online-calls";
 
 type Ctx = { params: Promise<{ id: string }> };
 
-/** req L445-453 — waiting → calling → in_session → ended. */
-const sessionStatus = z.enum(["waiting", "calling", "in_session", "ended"], {
-  message: "حالة الجلسة غير صالحة",
-});
+const schema = z.object({ status: z.enum(CALL_STAGE_KEYS, { message: "حالة الجلسة غير صالحة" }) }).strict();
 
-/** An ISO string or epoch number — a bare coercion would also accept booleans. */
-const dateValue = z
-  .union([z.string(), z.number()])
-  .pipe(z.coerce.date({ message: "تاريخ غير صالح" }));
+const CODE = {
+  404: ErrorCode.NOT_FOUND,
+  409: ErrorCode.INVALID_STATE_TRANSITION,
+  422: ErrorCode.BUSINESS_RULE_VIOLATION,
+} as const;
 
-/** `""` and `null` clear the timestamp, as they did before. */
-const nullableTimestamp = z
-  .union([z.literal(""), z.null(), dateValue], { message: "تاريخ غير صالح" })
-  .transform((value) => (value instanceof Date ? value : null));
-
-// The body used to be spread into prisma.sanadSession.update, so a caller could
-// rewrite doctorId / patientId and hand somebody else's consultation over — both
-// are deliberately absent here. `.strict()` makes an unknown key a 400.
-const updateSanadSessionSchema = z
-  .object({
-    status: sessionStatus.optional(),
-    startedAt: nullableTimestamp.optional(),
-    endedAt: nullableTimestamp.optional(),
-  })
-  .strict();
-
-// PATCH /api/sanad-sessions/[id] — Advance a session (req L445-453).
-export const PATCH = withAuth<Ctx>(
-  { roles: ROLES.OPERATIONS },
-  async (req, { params }) => {
-    const requestId = req.headers.get("x-request-id") ?? undefined;
-    const { id } = await params;
-    const input = await parseBody(req, updateSanadSessionSchema);
-
-    const existing = await prisma.sanadSession.findUnique({
-      where: { id },
-      select: { id: true },
-    });
-    if (!existing) {
-      return fail(ErrorCode.NOT_FOUND, 404, "غير موجود", { requestId });
-    }
-
-    // `undefined` leaves a column untouched in Prisma.
-    const data = await prisma.sanadSession.update({
-      where: { id },
-      data: {
-        status: input.status,
-        startedAt: input.startedAt,
-        endedAt: input.endedAt,
-      },
-    });
-
-    return ok(data, { requestId });
+// PATCH /api/sanad-sessions/[id] — one stage forward (req L445-453). The id is
+// the online appointment's.
+export const PATCH = withAuth<Ctx>({ roles: ROLES.OPERATIONS }, async (req, { params }, identity) => {
+  const requestId = req.headers.get("x-request-id") ?? undefined;
+  const { id } = await params;
+  const { status } = await parseBody(req, schema);
+  try {
+    return ok(await moveCall(identity, id, status), { requestId });
+  } catch (error) {
+    if (error instanceof CallError) return fail(CODE[error.status], error.status, error.message, { requestId });
+    throw error;
   }
-);
+});

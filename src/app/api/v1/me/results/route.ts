@@ -1,6 +1,8 @@
 import { prisma } from "@/lib/prisma";
 import { withAuth } from "@/lib/api-auth";
 import { ok } from "@/lib/api-response";
+import { RADIOLOGY_SENT, imageLinks } from "@/lib/clinical-stages";
+import { resultsOfPatient } from "@/server/services/clinical-results";
 
 /**
  * GET /api/v1/me/results — نتائجي.
@@ -11,9 +13,8 @@ import { ok } from "@/lib/api-response";
  *
  * What is shown follows the lab's own stages. The figures open only once the
  * lab says «أُرسلت للمريض»; before that the patient sees that the result is
- * ready and who has it. An imaging study's last stage is «إرسال للطبيب» — there
- * is no stage that gives the report to the patient — so its report stays with
- * the doctor and only its progress is listed.
+ * ready and who has it. An imaging study is the same (the user's ruling,
+ * 2026-12-21): report and images open at its last stage and not before.
  */
 
 const LAB_STAGE: Record<string, string> = {
@@ -30,14 +31,19 @@ const RADIOLOGY_STAGE: Record<string, string> = {
   imaged: "تم التصوير",
   report_ready: "التقرير جاهز لدى المركز",
   images_attached: "أُرفقت الصور بالتقرير",
-  sent_to_doctor: "أُرسل التقرير إلى طبيبك",
+  sent_to_doctor: "وصلك التقرير",
 };
 
 const LIMIT = 50;
 
 export const GET = withAuth({}, async (req, _ctx, identity) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
-  const mine = { deletedAt: null, order: { patientId: identity.userId, deletedAt: null } };
+  // Booked by the patient, or asked for by their doctor.
+  const mine = resultsOfPatient(identity.userId);
+  const from = {
+    order: { select: { orderNumber: true } },
+    prescription: { select: { doctor: { select: { user: { select: { name: true } } } } } },
+  } as const;
 
   const [samples, studies] = await Promise.all([
     prisma.labSample.findMany({
@@ -45,8 +51,7 @@ export const GET = withAuth({}, async (req, _ctx, identity) => {
       orderBy: { updatedAt: "desc" },
       take: LIMIT,
       select: {
-        id: true, sampleType: true, status: true, results: true, updatedAt: true,
-        order: { select: { orderNumber: true, assignedLab: { select: { name: true } } } },
+        id: true, sampleType: true, status: true, results: true, updatedAt: true, labId: true, ...from,
       },
     }),
     prisma.radiologyRequest.findMany({
@@ -54,33 +59,46 @@ export const GET = withAuth({}, async (req, _ctx, identity) => {
       orderBy: { updatedAt: "desc" },
       take: LIMIT,
       select: {
-        id: true, requestType: true, status: true, updatedAt: true,
-        order: { select: { orderNumber: true, assignedRadiology: { select: { name: true } } } },
+        id: true, requestType: true, status: true, report: true, images: true, updatedAt: true, centerId: true, ...from,
       },
     }),
   ]);
+
+  // The section that did the work, from the row itself. Printed from the order,
+  // it put the assigned lab's name on whatever anyone had attached to it.
+  const partners = await prisma.partner.findMany({
+    where: { id: { in: [...new Set([...samples.map((s) => s.labId), ...studies.map((r) => r.centerId)])] } },
+    select: { id: true, name: true },
+  });
+  const nameOf = new Map(partners.map((p) => [p.id, p.name]));
 
   const data = [
     ...samples.map((s) => ({
       id: s.id,
       kind: "lab" as const,
       title: s.sampleType,
-      provider: s.order?.assignedLab?.name ?? null,
+      provider: nameOf.get(s.labId) ?? null,
       orderNumber: s.order?.orderNumber.slice(-8) ?? null,
+      requestedBy: s.prescription?.doctor.user.name ?? null,
       stage: LAB_STAGE[s.status] ?? s.status,
       ready: ["ready", "sent_to_doctor", "sent_to_patient"].includes(s.status),
       results: s.status === "sent_to_patient" ? s.results : null,
+      report: null,
+      images: [],
       updatedAt: s.updatedAt,
     })),
     ...studies.map((r) => ({
       id: r.id,
       kind: "radiology" as const,
       title: r.requestType,
-      provider: r.order?.assignedRadiology?.name ?? null,
+      provider: nameOf.get(r.centerId) ?? null,
       orderNumber: r.order?.orderNumber.slice(-8) ?? null,
+      requestedBy: r.prescription?.doctor.user.name ?? null,
       stage: RADIOLOGY_STAGE[r.status] ?? r.status,
       ready: ["report_ready", "images_attached", "sent_to_doctor"].includes(r.status),
       results: null,
+      report: RADIOLOGY_SENT.includes(r.status) ? r.report : null,
+      images: RADIOLOGY_SENT.includes(r.status) ? imageLinks(r.images) : [],
       updatedAt: r.updatedAt,
     })),
   ].sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());

@@ -9,7 +9,7 @@ import { apiFetch, useMutation } from '@/hooks/use-mutation';
 import { useAuthGuard } from '@/hooks/use-auth-guard';
 import { STALE_TIME, invalidate } from '@/lib/request-cache';
 import { BLOOD_REQUEST_STATUS, OPEN_BLOOD_STATUSES } from '@/lib/blood-donor';
-import { formatDate, formatNumber } from '@/lib/format';
+import { formatDate, formatNumber, formatDateTime } from '@/lib/format';
 import { LoadError } from '@/components/shared/load-error';
 
 // ─────────────────────────────────────────────────────────────
@@ -43,7 +43,7 @@ type Role = 'none' | 'need' | 'donate';
 type Governorate = { id: string; name: string };
 type Donor = { id: string; code: string; name: string; bloodType: string; governorate: string | null; area: string | null };
 type Mine = {
-  donor: { id: string; bloodType: string; governorate: string | null; area: string | null; approved: boolean; available: boolean } | null;
+  donor: { id: string; bloodType: string; governorate: string | null; area: string | null; approved: boolean; available: boolean; nextDraw: string | null } | null;
   requests: BloodRequest[];
 };
 type BloodRequest = {
@@ -55,6 +55,7 @@ type BloodRequest = {
   bagsNeeded: number | null;
   donorId: string | null;
   donorCode: string | null;
+  drawAppointment: string | null;
   createdAt: string;
 };
 const isOpen = (r: BloodRequest) => (OPEN_BLOOD_STATUSES as readonly string[]).includes(r.status);
@@ -215,6 +216,9 @@ function NeedBlood({ governorates, onBack }: { governorates: Governorate[]; onBa
                   <p className="text-xs text-gray-500">
                     {[r.operationType, r.operationPlace].filter(Boolean).join(' · ') || 'طلب تنسيق مع متبرع'}
                   </p>
+                  {r.drawAppointment ? (
+                    <p className="text-xs font-bold text-emerald-700">موعد السحب: {formatDateTime(r.drawAppointment)}</p>
+                  ) : null}
                   <p className="text-[11px] text-gray-400">{formatDate(r.createdAt)}</p>
                 </div>
                 <span
@@ -277,6 +281,11 @@ function Donate({ governorates, onBack }: { governorates: Governorate[]; onBack:
           <p className="text-sm text-gray-500">
             {LABEL[donor.bloodType] ?? donor.bloodType} · {[donor.governorate, donor.area].filter(Boolean).join(' · ')}
           </p>
+          {donor.nextDraw ? (
+            <p className="rounded-2xl bg-emerald-50 px-3 py-2 text-sm font-bold text-emerald-800">
+              موعد تبرعك: {formatDateTime(donor.nextDraw)}
+            </p>
+          ) : null}
           {/* «المتبرع يملك زر (متاح / غير متاح) في حسابه» — #53. */}
           <div className="flex gap-2">
             {[true, false].map((v) => (

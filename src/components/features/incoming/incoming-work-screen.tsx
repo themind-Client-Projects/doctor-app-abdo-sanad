@@ -1,5 +1,6 @@
 "use client";
 
+import { publicPhone } from "@/lib/phone";
 import { useCallback, useMemo, useState } from "react";
 import { Inbox } from "lucide-react";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
@@ -171,7 +172,7 @@ export function IncomingWorkScreen({ mode }: { mode: "section" | "admin" }) {
               {r.linkedPrescriptions > 0 ? ` · مع وصفة` : ""}
             </p>
             {r.patient.phone ? (
-              <a href={`tel:${r.patient.phone}`} className="text-xs text-primary hover:underline" dir="ltr">
+              <a href={`tel:${publicPhone(r.patient.phone)}`} className="text-xs text-primary hover:underline" dir="ltr">
                 {r.patient.phone}
               </a>
             ) : null}

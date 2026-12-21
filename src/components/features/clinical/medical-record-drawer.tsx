@@ -7,6 +7,7 @@ import { apiFetch, useMutation } from "@/hooks/use-mutation";
 import { FormDialog, Field, fieldClass } from "@/components/data/form-dialog";
 import { LineListField } from "@/components/data/line-list-field";
 import { SearchableSelect, type SelectOption } from "@/components/data/searchable-select";
+import { LoadError } from "@/components/shared/load-error";
 import { invalidate } from "@/lib/request-cache";
 import { formatDate } from "@/lib/format";
 
@@ -64,9 +65,10 @@ export function MedicalRecordDrawer({
 }) {
   const open = patientId !== null;
 
-  // A 404 is a patient with no file YET — a normal state, and the reason this
-  // drawer exists. It must not read as a failure.
-  const { data, isLoading, error } = useDashboardData<MedicalRecord>({
+  // A patient with no file yet comes back empty, not as an error. So an error
+  // is a failure, and the form stays shut on it: opened blank over a file that
+  // did not load, «حفظ» would have erased the patient's allergies.
+  const { data, error, refetch } = useDashboardData<MedicalRecord>({
     url: patientId ? `/api/medical-records/${patientId}` : "",
     enabled: open,
   });
@@ -88,13 +90,13 @@ export function MedicalRecordDrawer({
   // the same guard the referral dialogs carry.
   if (!open && loadedFor !== null) setLoadedFor(null);
 
-  if (open && patientId && loadedFor !== patientId && (data || error)) {
+  if (open && patientId && loadedFor !== patientId && data) {
     setLoadedFor(patientId);
-    setHistory(data?.medicalHistory ?? "");
-    setChronic(asLines(data?.chronicDiseases));
-    setAllergies(asLines(data?.allergies));
-    setMedications(asLines(data?.currentMedications));
-    setDoctorId(data?.treatingDoctorId ?? "");
+    setHistory(data.medicalHistory ?? "");
+    setChronic(asLines(data.chronicDiseases));
+    setAllergies(asLines(data.allergies));
+    setMedications(asLines(data.currentMedications));
+    setDoctorId(data.treatingDoctorId ?? "");
   }
 
   const { mutate: save, isPending } = useMutation(
@@ -119,13 +121,25 @@ export function MedicalRecordDrawer({
   );
 
   const submit = useCallback(() => {
-    if (patientId) void save(patientId);
-  }, [patientId, save]);
+    if (patientId && loadedFor === patientId) void save(patientId);
+  }, [patientId, loadedFor, save]);
 
   const derivedCount =
     (data?.previousPrescriptions?.length ?? 0) +
     (data?.latestLabResults?.length ?? 0) +
     (data?.latestRadiology?.length ?? 0);
+
+  if (open && loadedFor !== patientId) {
+    return (
+      <FormDialog open readOnly title="الملف الطبي المختصر" description={patientName} onClose={onClose} onSubmit={onClose}>
+        {error ? (
+          <LoadError message="تعذّر تحميل الملف — لا يُفتح للتعديل حتى يُحمَّل" onRetry={() => void refetch()} />
+        ) : (
+          <p className="text-sm text-muted-foreground">جاري تحميل الملف...</p>
+        )}
+      </FormDialog>
+    );
+  }
 
   return (
     <FormDialog
@@ -137,10 +151,6 @@ export function MedicalRecordDrawer({
       isPending={isPending}
       submitLabel="حفظ"
     >
-      {isLoading && !data ? (
-        <p className="text-sm text-muted-foreground">جاري تحميل الملف...</p>
-      ) : null}
-
       <Field label="التاريخ المرضي" htmlFor="mr-history" hint="اختياري">
         <textarea
           id="mr-history"

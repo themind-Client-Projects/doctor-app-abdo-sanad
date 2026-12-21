@@ -1,88 +1,86 @@
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ok } from "@/lib/api-response";
+import { PARTNER_TYPE_LABELS, SERVICE_TYPE_LABELS, USER_ROLE_LABELS, labelOf } from "@/lib/labels";
+import { publicPhone } from "@/lib/phone";
+import { searchOrderIds, searchUserIds } from "@/server/services/order-board";
+import { searchPartnerIds } from "@/server/services/search-ids";
 
-// GET /api/search?q=... — Global search (req L11 "البحث الشامل")
+const HITS = 5;
+
+/** The dispatch tab each kind of provider is on. */
+const TAB: Record<string, string> = {
+  DOCTOR: "doctor",
+  NURSE: "nurse",
+  DRIVER: "driver",
+  LAB: "lab",
+  RADIOLOGY: "radiology",
+  PHARMACY: "pharmacy",
+};
+
+// GET /api/search?q=... — البحث الشامل (req L282)
 //
-// A two-character query sweeps orders (patient names + phone numbers), users
-// (name / email / phone / role) and partners, so this is staff-only — a patient
-// must never be able to enumerate the platform's directory.
-// Platform roles only. This is a directory of every patient's name and phone
-// number, every order and every partner — under ROLES.STAFF a delivery driver
-// could look up any patient on the platform by name. Nothing narrower would do:
-// the whole point of the operations header search is that it crosses tenants.
-export const GET = withAuth({ roles: ROLES.OPERATIONS }, async (req) => {
+// Platform roles only: this is a directory of every patient's name and phone,
+// every order and every partner. Under ROLES.STAFF a delivery driver could look
+// up any patient by name.
+//
+// Every result opens a screen its reader may open. Partners and people led to
+// /admin, which turned the employee away; the employee gets the dispatch list
+// and the patient's orders, the owner the admin screens.
+export const GET = withAuth({ roles: ROLES.OPERATIONS }, async (req, _ctx, identity) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
-  const q = req.nextUrl.searchParams.get("q");
+  const q = req.nextUrl.searchParams.get("q")?.trim().slice(0, 80);
   // Too short to search — an empty result set, not an error. Status unchanged.
-  if (!q || q.length < 2) {
-    return ok([], { requestId });
-  }
+  if (!q || q.length < 2) return ok([], { requestId });
+  const owner = identity.role === "SUPER_ADMIN";
 
+  const [orderIds, partnerIds, userIds] = await Promise.all([searchOrderIds(q), searchPartnerIds(q), searchUserIds(q)]);
+  const people: Prisma.UserWhereInput = { id: { in: userIds ?? [] }, deletedAt: null, ...(owner ? {} : { role: "PATIENT" }) };
   const [orders, partners, users] = await Promise.all([
-    // Search orders by number or patient name
     prisma.order.findMany({
-      where: {
-        OR: [
-          { orderNumber: { contains: q, mode: "insensitive" } },
-          { patientName: { contains: q, mode: "insensitive" } },
-          { patientPhone: { contains: q } },
-        ],
-      },
+      where: { id: { in: orderIds ?? [] }, deletedAt: null },
       select: { id: true, orderNumber: true, patientName: true, serviceType: true },
-      take: 5,
+      orderBy: { createdAt: "desc" },
+      take: HITS,
     }),
-    // Search partners by name or phone
     prisma.partner.findMany({
-      where: {
-        OR: [
-          { name: { contains: q, mode: "insensitive" } },
-          { phone: { contains: q } },
-        ],
-      },
-      select: { id: true, name: true, type: true, phone: true },
-      take: 5,
+      where: { OR: [{ id: { in: partnerIds ?? [] } }, { phone: { contains: q } }], deletedAt: null },
+      select: { id: true, name: true, type: true, governorate: { select: { name: true } } },
+      take: HITS,
     }),
-    // Search users by name, email, or phone
     prisma.user.findMany({
-      where: {
-        OR: [
-          { name: { contains: q, mode: "insensitive" } },
-          { email: { contains: q, mode: "insensitive" } },
-          { phone: { contains: q } },
-        ],
-      },
+      where: people,
       select: { id: true, name: true, role: true, phone: true },
-      take: 5,
+      take: HITS,
     }),
   ]);
 
-  // `href` has to name a route that EXISTS. Two of these three pointed at
-  // detail pages that were never built — `/operations/orders/[id]` and
-  // `/admin/users/[id]` — so following a search result 404'd. Both resources
-  // live on a list screen that takes `?q=`, which is where they now go.
   const results = [
     ...orders.map((o) => ({
       type: "order" as const,
       id: o.id,
       title: `طلب #${o.orderNumber}`,
-      subtitle: `${o.patientName} — ${o.serviceType}`,
-      href: `/operations/orders?q=${encodeURIComponent(o.orderNumber)}`,
+      subtitle: `${o.patientName} — ${labelOf(SERVICE_TYPE_LABELS, o.serviceType)}`,
+      href: `/operations/tracking?order=${o.id}`,
     })),
     ...partners.map((p) => ({
       type: "partner" as const,
       id: p.id,
       title: p.name,
-      subtitle: p.type,
-      // The one detail page that does exist.
-      href: `/admin/partners/${p.id}`,
+      subtitle: [labelOf(PARTNER_TYPE_LABELS, p.type), p.governorate?.name].filter(Boolean).join(" — "),
+      href: owner
+        ? `/admin/partners/${p.id}`
+        : `/operations/dispatch?tab=${TAB[p.type] ?? "nurse"}&q=${encodeURIComponent(p.name)}`,
     })),
     ...users.map((u) => ({
       type: "patient" as const,
       id: u.id,
-      title: u.name || u.phone || "مستخدم",
-      subtitle: u.role,
-      href: `/admin/users?q=${encodeURIComponent(u.name || u.phone || "")}`,
+      title: u.name || publicPhone(u.phone) || "مستخدم",
+      subtitle: [labelOf(USER_ROLE_LABELS, u.role), publicPhone(u.phone)].filter(Boolean).join(" — "),
+      href: owner
+        ? `/admin/users?q=${encodeURIComponent(u.name || u.phone || "")}`
+        : `/operations/orders?q=${encodeURIComponent(u.phone || u.name || "")}`,
     })),
   ];
 

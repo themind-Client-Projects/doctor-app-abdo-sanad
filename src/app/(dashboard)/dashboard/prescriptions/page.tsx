@@ -21,13 +21,13 @@ import {
   readMedications,
   type Medication,
 } from "@/components/features/clinical/medication-rows";
-import {
-  PipelineStrip,
-  StageAdvance,
-  StagePill,
-  useStageCounts,
-  type Stage,
-} from "@/components/data/status-pipeline";
+import { PipelineStrip, StagePill } from "@/components/data/status-pipeline";
+import { ServerFilterBar } from "@/components/data/server-filter-bar";
+import { NextStageButton } from "@/components/features/clinical/next-stage-button";
+import { PhoneLink } from "@/components/features/clinical/patient-cell";
+import { useServerFilters } from "@/hooks/use-server-filters";
+import { useWorklist } from "@/hooks/use-worklist";
+import { PRESCRIPTION_CANCELLED, PRESCRIPTION_STAGES, type NextRung } from "@/lib/clinical-stages";
 import { formatDateTime, formatNumber } from "@/lib/format";
 
 // ─────────────────────────────────────────────────────────────
@@ -44,13 +44,8 @@ import { formatDateTime, formatNumber } from "@/lib/format";
 //     shares nothing with the dispensing queue but the URL.
 // ─────────────────────────────────────────────────────────────
 
-const STAGES: readonly Stage[] = [
-  { key: "new", label: "الوصفة استلمت", tone: "info" },
-  { key: "preparing", label: "قيد التجهيز", tone: "warning" },
-  { key: "ready", label: "جاهزة للتوصيل", tone: "positive" },
-  { key: "delivered", label: "تم التوصيل", tone: "positive" },
-  { key: "returned", label: "المرتجعات", tone: "danger" },
-];
+const ALL_STAGES = [...PRESCRIPTION_STAGES, PRESCRIPTION_CANCELLED];
+const EMPTY = { status: "", q: "" };
 
 type Prescription = {
   id: string;
@@ -64,11 +59,9 @@ type Prescription = {
   patientId: string;
   patient: { id: string; name: string | null; phone: string | null } | null;
   order: { orderNumber: string; patientName: string; patientPhone: string } | null;
+  wantsDelivery: boolean;
+  next: NextRung;
 };
-
-type MyPatient = { id: string; name: string | null; phone: string | null };
-
-const statusOf = (p: Prescription) => p.status;
 
 /** The order's details beat the account's — they are what was given at booking. */
 function patientOf(p: Prescription): { name: string; phone: string | null } {
@@ -100,25 +93,18 @@ function ByRole() {
 /** The pharmacy's dispensing queue. */
 function PrescriptionsScreen() {
 
-  const { data, isLoading, error, refetch } = useDashboardData<Prescription[]>({
+  const filters = useServerFilters(EMPTY);
+  const { data, isLoading, error, refetch, counts, summary, isPartial } = useWorklist<Prescription>({
     url: "/api/prescriptions",
-    params: { limit: "100" },
+    params: filters.params,
     refreshInterval: 30_000,
   });
 
-  const [stage, setStage] = useState<string | null>(null);
   const [viewing, setViewing] = useState<Prescription | null>(null);
   const [dispensing, setDispensing] = useState<Prescription | null>(null);
 
-  const counts = useStageCounts(data, STAGES, statusOf);
-
   const refresh = useCallback(() => void refetch(), [refetch]);
   const { setStage: advance, isPending } = useStageMutation("/api/prescriptions", refresh);
-
-  const rows = useMemo(
-    () => (stage ? (data ?? []).filter((p) => p.status === stage) : (data ?? [])),
-    [data, stage]
-  );
 
   const columns: Column<Prescription>[] = useMemo(
     () => [
@@ -145,15 +131,8 @@ function PrescriptionsScreen() {
           return (
             <div className="min-w-0">
               <p className="truncate font-medium text-foreground">{p.name}</p>
-              {p.phone ? (
-                <a
-                  href={`tel:${p.phone}`}
-                  className="truncate text-xs text-primary hover:underline"
-                  dir="ltr"
-                >
-                  {p.phone}
-                </a>
-              ) : null}
+              <PhoneLink phone={p.phone} />
+              {r.wantsDelivery ? <p className="text-xs font-medium text-primary">طلب المريض التوصيل</p> : null}
             </div>
           );
         },
@@ -169,7 +148,7 @@ function PrescriptionsScreen() {
       {
         key: "status",
         header: "المرحلة",
-        render: (r) => <StagePill stages={STAGES} value={r.status} />,
+        render: (r) => <StagePill stages={ALL_STAGES} value={r.status} />,
       },
       {
         key: "createdAt",
@@ -194,17 +173,32 @@ function PrescriptionsScreen() {
         icon={PillIcon}
       />
 
-      <PipelineStrip stages={STAGES} counts={counts} active={stage} onSelect={setStage} />
+      <PipelineStrip
+        stages={PRESCRIPTION_STAGES}
+        counts={counts}
+        active={filters.values.status || null}
+        onSelect={(key) => filters.set("status", key ?? "")}
+        isLoading={!summary && !error}
+        error={summary ? null : error}
+      />
+
+      <ServerFilterBar
+        idPrefix="rx"
+        search={{ placeholder: "بحث بالمريض أو الهاتف أو الطبيب..." }}
+        values={filters.values}
+        onChange={(key, value) => filters.set(key as keyof typeof EMPTY, value)}
+        isActive={filters.isActive}
+        onReset={filters.reset}
+      />
 
       <DataTable
-        rows={rows}
+        rows={data}
         columns={columns}
         isLoading={isLoading}
         error={error}
         onRetry={refetch}
-        searchable={(r) => `${r.id} ${patientOf(r).name} ${r.notes ?? ""}`}
-        searchPlaceholder="بحث برقم الوصفة أو المريض..."
-        emptyMessage={stage ? "لا وصفات في هذه المرحلة" : "لا وصفات بعد"}
+        isPartial={isPartial}
+        emptyMessage={filters.isActive ? "لا نتائج مطابقة" : "لا وصفات بعد"}
         actions={(r) => (
           <div className="flex items-center justify-end gap-1.5">
             <button
@@ -225,13 +219,20 @@ function PrescriptionsScreen() {
               >
                 تم الصرف
               </button>
+            ) : r.status === "cancelled" ? (
+              <span className="whitespace-nowrap text-xs text-muted-foreground">ألغاها الطبيب</span>
             ) : (
-              <StageAdvance
-                stages={STAGES}
-                current={r.status}
-                onAdvance={(next) => void advance(r.id, next)}
+              <NextStageButton
+                next={r.next}
+                onAdvance={(key) => void advance(r.id, key)}
                 disabled={isPending}
-                label={`وصفة ${r.id.slice(-8)}`}
+                label={`وصفة ${patientOf(r).name}`}
+                danger={r.next?.key === "returned"}
+                confirm={
+                  r.next?.key === "returned"
+                    ? "يُسجَّل أن الأدوية أُعيدت إليك ويصل المريض إشعار. لا يمكن التراجع."
+                    : undefined
+                }
               />
             )}
           </div>

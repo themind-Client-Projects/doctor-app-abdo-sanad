@@ -70,6 +70,13 @@ const LABELS: Record<string, string> = {
   imageUrl: "الصورة",
   href: "الرابط",
   whatsapp: "رقم واتساب",
+  results: "النتيجة",
+  report: "التقرير",
+  pharmacistName: "اسم الصيدلي",
+  medicalHistory: "التاريخ المرضي",
+  chronicDiseases: "الأمراض المزمنة",
+  allergies: "الحساسية",
+  currentMedications: "الأدوية الحالية",
 };
 
 /** `benefits.2.label` → «اسم الميزة»; null when there is no Arabic name. */

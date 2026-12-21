@@ -14,6 +14,7 @@ import {
 } from "@/server/services/orders";
 import { settleOrder } from "@/server/services/commission";
 import { orderSender, type IncomingSender } from "@/server/services/incoming-work";
+import { notifyProviders } from "./order-dispatch";
 import { orderChanged } from "./patient-notices";
 
 /**
@@ -154,6 +155,8 @@ export type FieldRow = {
   cashCollectedAt: Date | null;
   sender: IncomingSender | null;
   status: string;
+  /** «معلّق» by the call centre — shown, and nothing on it can be pressed. */
+  held: boolean;
   /** The rung this provider presses next, or `complete`, or nothing. */
   next: { code: string; label: string } | null;
 };
@@ -167,7 +170,7 @@ const NEXT_LABEL: Record<string, string> = {
 
 /** The next of the five rungs, from the steps the timeline holds. */
 export function nextFieldStep(steps: readonly number[], status: string): { code: string; label: string } | null {
-  if (status === "COMPLETED" || status === "CANCELLED") return null;
+  if (status === "COMPLETED" || status === "CANCELLED" || status === "DELAYED") return null;
   const done = new Set(steps);
   for (const code of FIELD_STEPS) {
     const step = TIMELINE_STEPS.find((s) => s.code === code)!.step;
@@ -210,8 +213,13 @@ export async function listFieldWork(identity: Identity, tab: FieldTab): Promise<
     ).map((w) => [w.sourceId, w.receivedAt])
   );
 
-  const isAccepted = (r: Row) => accepted.has(r.id) || isMoving(r.status) || r.status === "COMPLETED";
-  const picked = rows.filter((r) => (tab === "incoming" ? !isAccepted(r) : tab === "current" ? isAccepted(r) : true));
+  const isAccepted = (r: Row) =>
+    accepted.has(r.id) || isMoving(r.status) || r.status === "COMPLETED" || r.timeline.some((t) => t.step >= 5);
+  // Held before it was dispatched, an order is not theirs yet: holding it used
+  // to be what first showed it to the nurse.
+  const picked = rows.filter((r) =>
+    tab === "incoming" ? !isAccepted(r) && r.status !== "DELAYED" : tab === "current" ? isAccepted(r) : true
+  );
 
   const [names, users] = await Promise.all([governorateNames(picked), senders(picked)]);
 
@@ -244,9 +252,39 @@ export async function listFieldWork(identity: Identity, tab: FieldTab): Promise<
       cashCollectedAt: r.cashCollectedAt,
       sender: notice ? null : orderSender({ ...r, timeline: r.timeline.filter((t) => t.step === 1) }, users),
       status: r.status,
+      held: r.status === "DELAYED",
       next: notice ? null : nextFieldStep(r.timeline.map((t) => t.step), r.status),
     };
   });
+}
+
+/**
+ * #33 hides the patient's phone and words from a nurse or driver until
+ * «موافق». `/api/orders` serves the same orders and printed both.
+ */
+export async function hideUntilAccepted<
+  T extends { id: string; status: OrderStatus; timeline: { step: number }[]; patientPhone: string; notes: string | null; intake: Prisma.JsonValue },
+>(identity: Identity, rows: T[]) {
+  if (!isFieldRole(identity.role) || rows.length === 0) return rows;
+  const accepted = new Set(
+    (
+      await prisma.incomingWork.findMany({
+        where: {
+          partnerId: identity.partnerId ?? "",
+          sourceType: "order",
+          sourceId: { in: rows.map((r) => r.id) },
+          rejectedAt: null,
+          receivedAt: { not: null },
+        },
+        select: { sourceId: true },
+      })
+    ).map((w) => w.sourceId)
+  );
+  return rows.map((r) =>
+    accepted.has(r.id) || r.status === "COMPLETED" || r.timeline.some((t) => t.step >= 5)
+      ? r
+      : { ...r, patientPhone: null, notes: null, intake: null }
+  );
 }
 
 async function governorateNames(rows: Row[]) {
@@ -281,12 +319,16 @@ async function mine(identity: Identity, orderId: string) {
       status: true,
       totalAmount: true,
       paymentStatus: true,
+      patientName: true,
+      operationsEmployeeId: true,
       timeline: { select: { step: true } },
     },
   });
   // Someone else's order is the same 404 as no order — ids cannot be probed.
   if (!order) fail(404, "الطلب غير موجود");
   if (order!.status === "CANCELLED" || order!.status === "COMPLETED") fail(409, "هذا الطلب لم يعد قائماً");
+  // «تعليق» stops the work, not only the screen: the next press used to lift it.
+  if (order!.status === "DELAYED") fail(409, "الطلب معلّق من مركز الاتصال — انتظر استئنافه");
   return { order: order!, partnerId, slot, role };
 }
 
@@ -357,7 +399,20 @@ export async function declineFieldOrder(
       data: { [slot]: null, ...(order.status === "ASSIGNED" && !othersHeld ? { status: "ACCEPTED" } : {}) },
     });
     if (n.count === 0) fail(409, "تغيّر الطلب للتو — حدّث الصفحة");
+    // Nobody is assigned any more, so the timeline must not say somebody is.
+    if (!othersHeld) await tx.orderTimeline.deleteMany({ where: { orderId, step: { gte: 3 } } });
   });
+
+  // The order went back to «مقبول» and no one was told: it waited until an
+  // employee happened to notice.
+  if (order.operationsEmployeeId) {
+    const me = await prisma.partner.findUnique({ where: { id: partnerId }, select: { name: true } });
+    await notifyProviders(
+      [order.operationsEmployeeId],
+      "رفض المنفّذ الطلب — عيّن غيره",
+      `${me?.name ?? "المنفّذ"}: ${FIELD_DECLINE_REASONS[reason]} — ${order.patientName} — #${order.orderNumber.slice(-8)}`
+    );
+  }
 }
 
 /** في الطريق / وصلت / قيد التنفيذ — #37, after «موافق» only. #34: «وصلت» stamps the arrival time. */

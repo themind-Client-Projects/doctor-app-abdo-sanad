@@ -10,7 +10,7 @@ import { PageHeader, Pill, type PillTone } from "@/components/data/crud-kit";
 import { SearchableSelect } from "@/components/data/searchable-select";
 import { ShareWhatsAppButton } from "@/components/features/prescriptions/share-buttons";
 import { LineListField } from "@/components/data/line-list-field";
-import { INCOMING_STAGE_LABELS } from "@/lib/labels";
+import { INCOMING_STAGE_LABELS, labelOf } from "@/lib/labels";
 import { formatDateTime } from "@/lib/format";
 import { MEDICATION_FORM_LABELS, RADIOLOGY_EXAM_LABELS } from "@/server/services/referral-forms";
 import {
@@ -57,6 +57,7 @@ type Doc = {
   patient: { id: string; name: string | null; phone: string | null } | null;
   order: { patientName: string } | null;
   recipient: { id: string; name: string | null } | null;
+  wantsDelivery: boolean;
   progress: { state: string; rejectReason: string | null; cancellable: boolean } | null;
 };
 
@@ -72,6 +73,16 @@ const STATE_TONE: Record<string, PillTone> = {
   received: "warning",
   prepared: "positive",
   sent: "positive",
+  handled: "positive",
+  ordered: "positive",
+  returned: "danger",
+};
+
+/** What the call centre or the pharmacy made of it, beyond the five stages. */
+const OUTCOME: Record<string, string> = {
+  handled: "رتّبه مركز الاتصال",
+  ordered: "أصبح طلب خدمة",
+  returned: "مُرتجعة",
 };
 
 function stateLabel(d: Doc): string {
@@ -85,7 +96,7 @@ function stateLabel(d: Doc): string {
         ? "بانتظار اختيار المريض"
         : "مُرسلة للمريض";
   }
-  return INCOMING_STAGE_LABELS[state as keyof typeof INCOMING_STAGE_LABELS] ?? state;
+  return OUTCOME[state] ?? labelOf(INCOMING_STAGE_LABELS, state);
 }
 
 /** «الجهة المُرسَل إليها» — the section, or how the document travels instead. */
@@ -115,8 +126,15 @@ export function DoctorDocuments({ openNew }: { openNew: boolean }) {
 
   const { mutate: cancel, isPending: cancelling } = useMutation(
     async (id: string) => apiFetch(`/api/prescriptions/${id}/cancel`, { method: "POST", body: "{}" }),
-    { successMessage: "أُلغي الطلب", onSuccess: refresh }
+    {
+      successMessage: "أُلغي الطلب",
+      onSuccess: () => {
+        setWithdrawing(null);
+        refresh();
+      },
+    }
   );
+  const [withdrawing, setWithdrawing] = useState<Doc | null>(null);
   const { mutate: discard, isPending: discarding } = useMutation(
     async (id: string) => apiFetch(`/api/prescriptions/${id}`, { method: "DELETE" }),
     { successMessage: "حُذفت المسودة", onSuccess: refresh }
@@ -237,7 +255,7 @@ export function DoctorDocuments({ openNew }: { openNew: boolean }) {
             {d.progress?.cancellable ? (
               <button
                 type="button"
-                onClick={() => void cancel(d.id)}
+                onClick={() => setWithdrawing(d)}
                 disabled={cancelling}
                 className="whitespace-nowrap rounded-lg border border-red-500/40 px-2.5 py-1.5 text-xs font-medium text-red-600 hover:bg-red-500/10 disabled:opacity-50 dark:text-red-400"
               >
@@ -248,6 +266,22 @@ export function DoctorDocuments({ openNew }: { openNew: boolean }) {
         )}
       />
 
+      <FormDialog
+        open={withdrawing !== null}
+        title="إلغاء الطلب"
+        description={
+          withdrawing
+            ? `${patientName(withdrawing)} — يصل المريضَ إشعار بالإلغاء${
+                withdrawing.progress?.state === "ordered" || withdrawing.wantsDelivery ? "، ويُلغى طلب الخدمة المرتبط به إن وُجد" : ""
+              }. لا يمكن التراجع.`
+            : undefined
+        }
+        submitLabel="إلغاء الطلب"
+        submitTone="danger"
+        isPending={cancelling}
+        onClose={() => setWithdrawing(null)}
+        onSubmit={() => void (withdrawing && cancel(withdrawing.id))}
+      />
       {editing ? (
         <DocumentDialog
           key={editing === "new" ? "new" : editing.id}

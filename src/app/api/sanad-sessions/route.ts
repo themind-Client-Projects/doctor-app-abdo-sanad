@@ -1,94 +1,56 @@
 import { z } from "zod";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
-import { keysetArgs, ok, okList, toPage } from "@/lib/api-response";
-import { parseBody, parseQuery } from "@/lib/validation";
+import { okList } from "@/lib/api-response";
+import { parseQuery } from "@/lib/validation";
+import {
+  CALL_DAYS,
+  CALL_SELECT,
+  CALL_STAGE_KEYS,
+  ONLINE_CALL,
+  dayWhere,
+  presentCalls,
+  stageWhere,
+} from "@/server/services/online-calls";
+import { searchOnlineCallIds } from "@/server/services/worklist-search";
 
-/** req L445-453 — waiting → calling → in_session → ended. */
-const sessionStatus = z.enum(["waiting", "calling", "in_session", "ended"], {
-  message: "حالة الجلسة غير صالحة",
-});
+const emptyToUndefined = (value: unknown) => (value === "" ? undefined : value);
 
-// `.strict()` so an unexpected key is a 400 rather than being silently written —
-// the body used to be spread straight into Prisma, so every column was writable
-// and a missing appointmentTime surfaced as a 500 rather than a 400.
-const createSanadSessionSchema = z
-  .object({
-    doctorId: z.string({ message: "الطبيب مطلوب" }).trim().min(1, { message: "الطبيب مطلوب" }),
-    patientId: z.string({ message: "المريض مطلوب" }).trim().min(1, { message: "المريض مطلوب" }),
-    appointmentTime: z
-      .union([z.string(), z.number()], { message: "موعد الجلسة مطلوب" })
-      .pipe(z.coerce.date({ message: "موعد الجلسة غير صالح" })),
-    status: sessionStatus.default("waiting"),
-  })
-  .strict();
-
-// `limit` alone could only ever return the newest N rows — there was no way to
-// reach row N+1. `cursor` walks the whole list.
 const listQuerySchema = z.object({
-  cursor: z.string().optional(),
+  /** An offset, not a keyset: the room is read in the order of its hours. */
+  cursor: z.coerce.number().int().min(0).default(0),
   limit: z.coerce.number().int().min(1).max(100).default(50),
+  day: z.preprocess(emptyToUndefined, z.enum(CALL_DAYS).optional()),
+  stage: z.preprocess(emptyToUndefined, z.enum(CALL_STAGE_KEYS).optional()),
+  q: z.preprocess(emptyToUndefined, z.string().trim().max(120).optional()),
 });
 
-// GET /api/sanad-sessions — Online consultation sessions (req L445-453)
+// GET /api/sanad-sessions — إدارة سند (req L445-453): the online consultations
+// patients booked. See `online-calls.ts`.
 export const GET = withAuth({ roles: ROLES.OPERATIONS }, async (req) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
-  const { cursor, limit } = parseQuery(req.nextUrl.searchParams, listQuerySchema);
+  const { cursor, limit, day, stage, q } = parseQuery(req.nextUrl.searchParams, listQuerySchema);
 
-  const keyset = keysetArgs(cursor, limit);
+  const base: Prisma.AppointmentWhereInput = { ...ONLINE_CALL, ...(day ? dayWhere(day) : {}) };
+  const ids = await searchOnlineCallIds(q);
+  if (ids) base.id = { in: ids };
 
-  // No pre-existing filter on this list, so the cursor predicate — which
-  // `keysetArgs` puts in `where` — is the whole clause.
-  const rows = await prisma.sanadSession.findMany({
-    ...keyset,
-    // The screen is a waiting room: it has to name the doctor and the patient.
-    // It previously received `doctor.userId` and nothing else, so it displayed
-    // `doctorName` / `patientName` fields that were never in the response.
-    include: {
-      doctor: {
-        select: {
-          id: true,
-          userId: true,
-          user: { select: { name: true, phone: true } },
-          specialty: { select: { name: true } },
-        },
-      },
-    },
-  });
-
-  const { items, page } = toPage(rows, limit);
-
-  // `SanadSession.patientId` is a plain column with no relation, so the patient
-  // cannot be joined — one lookup for the page's ids rather than one per row.
-  const patientIds = [...new Set(items.map((s) => s.patientId))];
-  const patients = patientIds.length
-    ? await prisma.user.findMany({
-        where: { id: { in: patientIds } },
-        select: { id: true, name: true, phone: true },
-      })
-    : [];
-  const byId = new Map(patients.map((p) => [p.id, p]));
-
+  const [rows, ...counts] = await Promise.all([
+    prisma.appointment.findMany({
+      where: { AND: [base, stage ? stageWhere(stage) : {}] },
+      // The next call first; the past, most recent first.
+      orderBy: [{ date: day === "past" || !day ? "desc" : "asc" }, { id: "asc" }],
+      skip: cursor,
+      take: limit + 1,
+      select: CALL_SELECT,
+    }),
+    ...CALL_STAGE_KEYS.map((s) => prisma.appointment.count({ where: { AND: [base, stageWhere(s)] } })),
+  ]);
+  const hasMore = rows.length > limit;
   return okList(
-    items.map((s) => ({ ...s, patient: byId.get(s.patientId) ?? null })),
-    page,
-    { requestId }
+    await presentCalls(rows.slice(0, limit)),
+    { nextCursor: hasMore ? String(cursor + limit) : null, hasMore, limit },
+    { requestId, summary: { counts: Object.fromEntries(CALL_STAGE_KEYS.map((s, i) => [s, counts[i]])) } }
   );
-});
-
-// POST /api/sanad-sessions — Book a session.
-export const POST = withAuth({ roles: ROLES.OPERATIONS }, async (req) => {
-  const requestId = req.headers.get("x-request-id") ?? undefined;
-  const input = await parseBody(req, createSanadSessionSchema);
-
-  const data = await prisma.sanadSession.create({
-    data: {
-      doctorId: input.doctorId,
-      patientId: input.patientId,
-      appointmentTime: input.appointmentTime,
-      status: input.status,
-    },
-  });
-
-  return ok(data, { status: 201, requestId });
 });

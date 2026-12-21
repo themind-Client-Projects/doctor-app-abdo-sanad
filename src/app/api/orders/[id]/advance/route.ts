@@ -4,13 +4,15 @@ import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { parseBody } from "@/lib/validation";
 import { prisma } from "@/lib/prisma";
 import { orderScopeFor } from "@/lib/order-slots";
+import { acceptOrder } from "@/server/services/order-dispatch";
 import {
-  OrderError,
   PROVIDER_STEPS,
   TIMELINE_STEPS,
   advanceOrder,
   getTimeline,
+  resultMissing,
 } from "@/server/services/orders";
+import { orderFailure } from "../../order-failure";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -22,20 +24,6 @@ const advanceSchema = z
     description: z.string().trim().max(500).optional(),
   })
   .strict();
-
-function lifecycleFailure(error: OrderError, requestId?: string) {
-  switch (error.code) {
-    case "NOT_FOUND":
-      return fail(ErrorCode.NOT_FOUND, 404, error.message, { requestId });
-    case "STEP_ALREADY_DONE":
-      return fail(ErrorCode.DUPLICATE_RESOURCE, 409, error.message, { requestId });
-    case "INVALID_TRANSITION":
-    case "OUT_OF_ORDER":
-      return fail(ErrorCode.INVALID_STATE_TRANSITION, 409, error.message, { requestId });
-    default:
-      return fail(ErrorCode.BUSINESS_RULE_VIOLATION, 422, error.message, { requestId });
-  }
-}
 
 /**
  * Is this order one the caller may move? Platform roles: any. A provider: only
@@ -123,6 +111,22 @@ export const POST = withAuth<Ctx>({ roles: ROLES.STAFF }, async (req, { params }
   }
 
   try {
+    if (isPlatformRole(identity.role)) {
+      // The two decisions have their own doors, which also send the order on,
+      // price it and tell everyone; a bare rung here would do none of that.
+      if (input.step === "ACCEPTED") {
+        return ok(await acceptOrder({ orderId: id, actorId: identity.userId }), { requestId });
+      }
+      if (input.step === "ASSIGNED") {
+        return fail(ErrorCode.BUSINESS_RULE_VIOLATION, 422, "عيّن المنفّذ من مركز توزيع المهام", { requestId });
+      }
+      // «تم رفع النتائج» is only true once there is a result.
+      if (input.step === "RESULTS_UPLOADED" && (await resultMissing(id))) {
+        return fail(ErrorCode.BUSINESS_RULE_VIOLATION, 422, "لا نتيجة مرفوعة على هذا الطلب — يرفعها المختبر أو مركز الأشعة", {
+          requestId,
+        });
+      }
+    }
     const order = await advanceOrder({
       orderId: id,
       stepCode: input.step as never,
@@ -131,7 +135,6 @@ export const POST = withAuth<Ctx>({ roles: ROLES.STAFF }, async (req, { params }
     });
     return ok(order, { requestId });
   } catch (error) {
-    if (error instanceof OrderError) return lifecycleFailure(error, requestId);
-    throw error;
+    return orderFailure(error, requestId);
   }
 });

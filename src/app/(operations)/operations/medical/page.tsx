@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   FileHeart,
@@ -11,239 +11,256 @@ import {
   ScanLine,
   Search,
   Stethoscope,
+  type LucideIcon,
 } from "lucide-react";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
-import { PageHeader } from "@/components/data/crud-kit";
-import { SERVICE_TYPE_LABELS, labelOf } from "@/lib/labels";
+import { PageHeader, Pill } from "@/components/data/crud-kit";
+import { PhoneLink } from "@/components/features/clinical/patient-cell";
+import { MedicationList, readMedications } from "@/components/features/clinical/medication-rows";
+import { ResultList, readResults } from "@/components/features/clinical/result-rows";
+import { ImageLinks } from "@/components/features/clinical/result-views";
+import { LoadError } from "@/components/shared/load-error";
+import { LAB_SAMPLE_STATUS_LABELS, PRESCRIPTION_STATUS_LABELS, RADIOLOGY_STATUS_LABELS, labelOf } from "@/lib/labels";
+import { publicPhone } from "@/lib/phone";
+import { formatDate } from "@/lib/format";
 
 // ─────────────────────────────────────────────────────────────
 // الملف الطبي المختصر (req L409-419) — 8 عناصر
 //
-// The screen could never show a file. It had a search box whose value was never
-// read and a `selectedPatient` that nothing ever set, so the fetch was always
-// against `url: ""` and the page sat on "ابحث عن مريض" permanently.
+// Opened mid-call, so three things must hold: any patient is found, by the
+// name or the number the caller gives; what is on file reads as words; and a
+// file that failed to load never says there is nothing in it — «لا حساسية» and
+// «تعذّر التحميل» are not the same answer.
 //
-// Three of the eight fields were also misnamed — `lastLabResults`,
-// `lastRadiology` and `treatingDoctor` against the record's `latestLabResults`,
-// `latestRadiology` and `treatingDoctorId` — so they would have read blank even
-// with a patient loaded.
-//
-// Patients are reached through their orders, which is the only patient
-// directory operations has, and it is also how this file gets opened in
-// practice: mid-call, about a specific order.
-//
-// Read-only by design: writing a patient's allergies is restricted to
-// SUPER_ADMIN, DOCTOR and NURSE, so an edit control here would only ever 403.
-// Those roles write it from «مرضاي» (/dashboard/patients → الملف الطبي), which
-// is where the file finally got a writer — until then nothing in the product
-// called PUT, so this screen sat on its empty state for every patient.
+// Read-only by design: the treating doctor and the nurse write it from «مرضاي».
+// `?patient=<id>` opens one directly.
 // ─────────────────────────────────────────────────────────────
 
-type PatientRef = {
-  patientId: string;
-  patientName: string;
-  patientPhone: string;
-  serviceType: string;
-  orderNumber: string;
-};
+type Patient = { id: string; name: string | null; phone: string | null };
 
 type MedicalRecord = {
-  patientId: string;
+  patient: Patient;
+  hasRecord: boolean;
   medicalHistory: string | null;
   chronicDiseases: unknown;
   allergies: unknown;
   currentMedications: unknown;
-  latestLabResults: unknown;
-  latestRadiology: unknown;
-  previousPrescriptions: unknown;
-  treatingDoctorId: string | null;
+  latestLabResults: { id: string; sampleType: string; results: unknown; status: string; createdAt: string }[];
+  latestRadiology: { id: string; requestType: string; report: string | null; images: unknown; status: string; createdAt: string }[];
+  previousPrescriptions: {
+    id: string;
+    medications: unknown;
+    notes: string | null;
+    status: string;
+    createdAt: string;
+    doctorName: string | null;
+  }[];
   treatingDoctorName: string | null;
+  updatedAt: string | null;
 };
 
-/**
- * These are Json columns, so a value may be a string, an array of strings, or
- * an array of objects. Rendering it raw is how "[object Object]" reaches a
- * clinician's screen.
- */
-function renderJson(value: unknown): string {
-  if (value === null || value === undefined) return "";
-  if (typeof value === "string") return value;
-  if (typeof value === "number" || typeof value === "boolean") return String(value);
-  if (Array.isArray(value)) {
-    return value
-      .map((item) =>
-        typeof item === "string" || typeof item === "number"
-          ? String(item)
-          : // An object entry: prefer a name-ish key over dumping JSON.
-            (((item as Record<string, unknown>)?.name ??
-              (item as Record<string, unknown>)?.title ??
-              (item as Record<string, unknown>)?.value) as string | undefined) ??
-            JSON.stringify(item)
-      )
-      .filter(Boolean)
-      .join("، ");
-  }
-  const obj = value as Record<string, unknown>;
-  return Object.entries(obj)
-    .map(([k, v]) => `${k}: ${typeof v === "object" ? JSON.stringify(v) : String(v)}`)
-    .join("، ");
-}
+/** A Json column written as lines of text; anything else is left out. */
+const linesOf = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((v): v is string => typeof v === "string" && v.trim() !== "") : typeof value === "string" && value.trim() ? [value] : [];
 
 export default function MedicalPage() {
   const [search, setSearch] = useState("");
+  const [query, setQuery] = useState("");
   const [patientId, setPatientId] = useState<string | null>(null);
 
-  const { data: orders } = useDashboardData<PatientRef[]>({
-    url: "/api/orders",
-    params: { limit: "100" },
+  // After the first render: the server knows no URL here.
+  useEffect(() => {
+    setPatientId(new URLSearchParams(window.location.search).get("patient"));
+  }, []);
+  useEffect(() => {
+    const timer = setTimeout(() => setQuery(search.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  const asking = query.length >= 2;
+  const found = useDashboardData<Patient[]>({ url: "/api/patients", params: { q: query, limit: "10" }, enabled: asking });
+  const { data: record, isLoading, error, refetch } = useDashboardData<MedicalRecord>({
+    url: patientId ? `/api/medical-records/${patientId}` : "",
+    // Allergies written a minute ago must be on the next caller's file.
+    staleTime: 0,
   });
 
-  // One entry per patient — a patient with six orders is still one person.
-  const patients = useMemo(() => {
-    const byId = new Map<string, PatientRef>();
-    for (const o of orders ?? []) {
-      if (!byId.has(o.patientId)) byId.set(o.patientId, o);
-    }
-    return [...byId.values()];
-  }, [orders]);
-
-  const matches = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return [];
-    return patients
-      .filter(
-        (p) => p.patientName.toLowerCase().includes(q) || p.patientPhone.includes(q)
-      )
-      .slice(0, 8);
-  }, [patients, search]);
-
-  const selected = useMemo(
-    () => patients.find((p) => p.patientId === patientId) ?? null,
-    [patients, patientId]
-  );
-
-  const { data: record, isLoading, error } = useDashboardData<MedicalRecord>(
-    patientId ? { url: `/api/medical-records/${patientId}` } : { url: "" }
-  );
-
-  const fields = useMemo(
-    () => [
-      { label: "التاريخ المرضي", value: record?.medicalHistory ?? "", Icon: History },
-      { label: "الأمراض المزمنة", value: renderJson(record?.chronicDiseases), Icon: Heart },
-      { label: "الحساسية", value: renderJson(record?.allergies), Icon: AlertTriangle },
-      {
-        label: "الأدوية الحالية",
-        value: renderJson(record?.currentMedications),
-        Icon: PillIcon,
-      },
-      { label: "آخر التحاليل", value: renderJson(record?.latestLabResults), Icon: FlaskConical },
-      { label: "آخر الأشعة", value: renderJson(record?.latestRadiology), Icon: ScanLine },
-      {
-        label: "الوصفات السابقة",
-        value: renderJson(record?.previousPrescriptions),
-        Icon: PillIcon,
-      },
-      {
-        label: "الطبيب المعالج",
-        // The NAME. This printed `treatingDoctorId` — a raw cuid under an
-        // Arabic label — because the column holds a DoctorProfile id and
-        // nothing resolved it. The endpoint now returns the name beside it.
-        value: record?.treatingDoctorName ?? "",
-        Icon: Stethoscope,
-      },
-    ],
-    [record]
-  );
+  const open = (id: string) => {
+    setPatientId(id);
+    setSearch("");
+    setQuery("");
+    window.history.replaceState(null, "", `?patient=${id}`);
+  };
 
   return (
     <div className="space-y-5">
-      <PageHeader
-        title="الملف الطبي المختصر"
-        subtitle="٨ عناصر لكل مريض — للاطلاع أثناء معالجة الطلب"
-        icon={FileHeart}
-      />
+      <PageHeader title="الملف الطبي المختصر" subtitle="للاطلاع أثناء المكالمة — يكتبه الطبيب المعالج" icon={FileHeart} />
 
       <div className="relative max-w-md">
-        <Search
-          size={16}
-          aria-hidden
-          className="pointer-events-none absolute top-1/2 -translate-y-1/2 text-muted-foreground start-3"
-        />
+        <Search size={16} aria-hidden className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
         <input
           type="search"
           aria-label="بحث عن مريض"
           placeholder="بحث بالاسم أو رقم الهاتف..."
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          className="h-10 w-full rounded-lg border border-input bg-background text-sm text-foreground outline-none transition-colors ps-9 pe-4 focus:border-[hsl(var(--primary))]"
+          className="h-10 w-full rounded-lg border border-input bg-background pe-4 ps-9 text-sm text-foreground outline-none transition-colors focus:border-[hsl(var(--primary))]"
         />
-
-        {matches.length > 0 ? (
-          <ul className="absolute z-20 mt-1 w-full overflow-hidden rounded-lg border border-border bg-card shadow-lg">
-            {matches.map((p) => (
-              <li key={p.patientId}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPatientId(p.patientId);
-                    setSearch("");
-                  }}
-                  className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-start text-sm transition-colors hover:bg-accent"
-                >
-                  <span className="truncate text-foreground">{p.patientName}</span>
-                  <span className="shrink-0 text-xs text-muted-foreground" dir="ltr">
-                    {p.patientPhone}
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        ) : search.trim() ? (
-          <p className="absolute z-20 mt-1 w-full rounded-lg border border-border bg-card px-3 py-2.5 text-xs text-muted-foreground shadow-lg">
-            لا مريض مطابق ضمن الطلبات الأخيرة
-          </p>
+        {asking && search.trim() !== "" ? (
+          <div className="absolute z-20 mt-1 w-full overflow-hidden rounded-lg border border-border bg-card shadow-lg">
+            {found.error ? (
+              <p className="px-3 py-2.5 text-xs text-destructive">تعذّر البحث — حاول مرة أخرى</p>
+            ) : found.data === null ? (
+              <p className="px-3 py-2.5 text-xs text-muted-foreground">جاري البحث...</p>
+            ) : found.data.length === 0 ? (
+              <p className="px-3 py-2.5 text-xs text-muted-foreground">لا مريض بهذا الاسم أو الرقم</p>
+            ) : (
+              <ul className="max-h-80 overflow-y-auto">
+                {found.data.map((p) => (
+                  <li key={p.id}>
+                    <button
+                      type="button"
+                      onClick={() => open(p.id)}
+                      className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-start text-sm transition-colors hover:bg-accent"
+                    >
+                      <span className="truncate text-foreground">{p.name ?? "بلا اسم"}</span>
+                      <span className="shrink-0 text-xs text-muted-foreground" dir="ltr">{publicPhone(p.phone)}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         ) : null}
       </div>
 
-      {selected ? (
-        <div className="rounded-xl border border-border bg-card p-4">
-          <p className="font-medium text-foreground">{selected.patientName}</p>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            <span dir="ltr">{selected.patientPhone}</span> ·{" "}
-            {labelOf(SERVICE_TYPE_LABELS, selected.serviceType)}
-          </p>
-        </div>
-      ) : null}
-
       {!patientId ? (
-        <p className="rounded-xl border border-border bg-card py-16 text-center text-sm text-muted-foreground">
-          ابحث عن مريض لعرض ملفه الطبي
-        </p>
-      ) : isLoading ? (
+        <Note>ابحث عن مريض لعرض ملفه الطبي</Note>
+      ) : error && !record ? (
+        <LoadError message="تعذّر تحميل الملف الطبي — لا يعني ذلك أنه فارغ" onRetry={() => void refetch()} />
+      ) : isLoading || !record ? (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => (
+          {[0, 1, 2, 3, 4, 5].map((i) => (
             <div key={i} className="h-24 animate-pulse rounded-xl bg-muted" />
           ))}
         </div>
-      ) : error || !record ? (
-        // A patient with no file is the normal case, not a failure — the record
-        // is created the first time a clinician writes one.
-        <p className="rounded-xl border border-border bg-card py-16 text-center text-sm text-muted-foreground">
-          لا يوجد ملف طبي مسجّل لهذا المريض بعد
-        </p>
       ) : (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          {fields.map((f) => (
-            <div key={f.label} className="rounded-xl border border-border bg-card p-4">
-              <div className="mb-2 flex items-center gap-2 text-muted-foreground">
-                <f.Icon size={16} aria-hidden />
-                <span className="text-xs font-semibold">{f.label}</span>
-              </div>
-              <p className="text-sm text-foreground">{f.value || "—"}</p>
-            </div>
-          ))}
-        </div>
+        <>
+          <div className="rounded-xl border border-border bg-card p-4">
+            <p className="font-medium text-foreground">{record.patient.name ?? "بلا اسم"}</p>
+            <PhoneLink phone={record.patient.phone} />
+            {record.updatedAt ? (
+              <p className="mt-1 text-xs text-muted-foreground">آخر تحديث للملف: {formatDate(record.updatedAt)}</p>
+            ) : null}
+          </div>
+          {record.hasRecord ? <FileCards record={record} /> : <Note>لا يوجد ملف طبي مسجّل لهذا المريض بعد</Note>}
+        </>
       )}
+    </div>
+  );
+}
+
+const Note = ({ children }: { children: React.ReactNode }) => (
+  <p className="rounded-xl border border-border bg-card py-16 text-center text-sm text-muted-foreground">{children}</p>
+);
+
+function Card({ label, Icon, children }: { label: string; Icon: LucideIcon; children: React.ReactNode }) {
+  return (
+    <section className="min-w-0 rounded-xl border border-border bg-card p-4">
+      <h2 className="mb-2 flex items-center gap-2 text-xs font-semibold text-muted-foreground">
+        <Icon size={16} aria-hidden />
+        {label}
+      </h2>
+      {children}
+    </section>
+  );
+}
+
+/** «لم يُسجَّل» rather than a dash: not written is not the same as none. */
+function Lines({ items }: { items: string[] }) {
+  if (items.length === 0) return <p className="text-sm text-muted-foreground">لم يُسجَّل</p>;
+  return (
+    <ul className="space-y-1 text-sm text-foreground">
+      {items.map((t) => (
+        <li key={t} className="whitespace-pre-line">{t}</li>
+      ))}
+    </ul>
+  );
+}
+
+const Head = ({ title, status, date }: { title: string; status: string; date: string }) => (
+  <p className="mb-1.5 flex flex-wrap items-center gap-2 text-sm font-medium text-foreground">
+    {title}
+    <Pill>{status}</Pill>
+    <span className="text-xs font-normal text-muted-foreground">{formatDate(date)}</span>
+  </p>
+);
+
+function FileCards({ record }: { record: MedicalRecord }) {
+  const written = useMemo(
+    () =>
+      [
+        { label: "الحساسية", items: linesOf(record.allergies), Icon: AlertTriangle },
+        { label: "الأمراض المزمنة", items: linesOf(record.chronicDiseases), Icon: Heart },
+        { label: "الأدوية الحالية", items: linesOf(record.currentMedications), Icon: PillIcon },
+        { label: "التاريخ المرضي", items: linesOf(record.medicalHistory), Icon: History },
+      ] as const,
+    [record]
+  );
+  return (
+    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+      {written.map((f) => (
+        <Card key={f.label} label={f.label} Icon={f.Icon}>
+          <Lines items={f.items} />
+        </Card>
+      ))}
+      <Card label="الطبيب المعالج" Icon={Stethoscope}>
+        <Lines items={record.treatingDoctorName ? [record.treatingDoctorName] : []} />
+      </Card>
+      <Card label="آخر التحاليل" Icon={FlaskConical}>
+        {record.latestLabResults.length === 0 ? (
+          <Lines items={[]} />
+        ) : (
+          <ul className="space-y-4">
+            {record.latestLabResults.map((l) => (
+              <li key={l.id}>
+                <Head title={l.sampleType} status={labelOf(LAB_SAMPLE_STATUS_LABELS, l.status)} date={l.createdAt} />
+                <ResultList value={readResults(l.results)} />
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+      <Card label="آخر الأشعة" Icon={ScanLine}>
+        {record.latestRadiology.length === 0 ? (
+          <Lines items={[]} />
+        ) : (
+          <ul className="space-y-4">
+            {record.latestRadiology.map((r) => (
+              <li key={r.id} className="space-y-1.5">
+                <Head title={r.requestType} status={labelOf(RADIOLOGY_STATUS_LABELS, r.status)} date={r.createdAt} />
+                {r.report?.trim() ? <p className="whitespace-pre-line text-sm text-foreground">{r.report}</p> : null}
+                <ImageLinks images={r.images} />
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+      <Card label="الوصفات السابقة" Icon={PillIcon}>
+        {record.previousPrescriptions.length === 0 ? (
+          <Lines items={[]} />
+        ) : (
+          <ul className="space-y-4">
+            {record.previousPrescriptions.map((p) => (
+              <li key={p.id}>
+                <Head title={p.doctorName ?? "طبيب غير متاح"} status={labelOf(PRESCRIPTION_STATUS_LABELS, p.status)} date={p.createdAt} />
+                <MedicationList value={readMedications(p.medications)} />
+                {p.notes ? <p className="mt-1.5 whitespace-pre-line text-xs text-muted-foreground">{p.notes}</p> : null}
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
     </div>
   );
 }

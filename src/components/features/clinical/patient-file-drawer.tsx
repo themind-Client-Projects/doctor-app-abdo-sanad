@@ -7,6 +7,8 @@ import { useDashboardData } from "@/hooks/use-dashboard-data";
 import { FormDialog } from "@/components/data/form-dialog";
 import { PatientFilesPanel } from "@/components/features/clinical/patient-files-panel";
 import { Pill, type PillTone } from "@/components/data/crud-kit";
+import { ResultList, readResults } from "@/components/features/clinical/result-rows";
+import { ImageLinks } from "@/components/features/clinical/result-views";
 import {
   LAB_SAMPLE_STATUS_LABELS,
   PARTNER_TYPE_LABELS,
@@ -114,17 +116,6 @@ function medicationNames(value: unknown): string {
   return names.length > 0 ? names.join(" · ") : "—";
 }
 
-/** How many measurements a result carries, without pretending to read them. */
-function resultCount(value: unknown): number | null {
-  if (Array.isArray(value)) return value.length;
-  if (value && typeof value === "object") return Object.keys(value).length;
-  return null;
-}
-
-function imageCount(value: unknown): number {
-  return Array.isArray(value) ? value.length : 0;
-}
-
 /** The tab's name when it holds one kind of request only (#5). */
 const REQUEST_TAB_LABEL: Record<string, string> = {
   LAB: "طلبات التحاليل",
@@ -167,7 +158,7 @@ export function PatientFileDrawer({
                 ? `${PRESCRIPTION_KIND_TITLES[p.kind as PrescriptionKind] ?? "طلب"} — ${summaryOf(readBody(p.kind, p.medications, p.details))}`
                 : medicationNames(p.medications)
             }
-            status={labelOf(PRESCRIPTION_STATUS_LABELS, p.status)}
+            status={p.status === "cancelled" ? "ملغاة" : p.status === "draft" ? "مسودة" : labelOf(PRESCRIPTION_STATUS_LABELS, p.status)}
             tone={TONE[p.status]}
             date={p.createdAt}
             note={
@@ -186,7 +177,7 @@ export function PatientFileDrawer({
         label: "التحاليل",
         icon: FlaskConical,
         rows: data.labs.map((l) => {
-          const n = resultCount(l.results);
+          const results = readResults(l.results);
           return (
             <Row
               key={l.id}
@@ -194,8 +185,11 @@ export function PatientFileDrawer({
               status={labelOf(LAB_SAMPLE_STATUS_LABELS, l.status)}
               tone={TONE[l.status]}
               date={l.createdAt}
-              note={n !== null ? `${formatNumber(n)} نتيجة مسجّلة` : "لا نتيجة بعد"}
-            />
+              note={results.length > 0 ? null : "لا نتيجة بعد"}
+            >
+              {/* The figures themselves: this counted them and showed none. */}
+              {results.length > 0 ? <ResultList value={results} /> : null}
+            </Row>
           );
         }),
       });
@@ -213,13 +207,10 @@ export function PatientFileDrawer({
             status={labelOf(RADIOLOGY_STATUS_LABELS, r.status)}
             tone={TONE[r.status]}
             date={r.createdAt}
-            note={
-              r.report ??
-              (imageCount(r.images) > 0
-                ? `${formatNumber(imageCount(r.images))} صورة مرفقة`
-                : "لا تقرير بعد")
-            }
-          />
+            note={r.report?.trim() || "لا تقرير بعد"}
+          >
+            <ImageLinks images={r.images} />
+          </Row>
         )),
       });
     }
@@ -329,12 +320,14 @@ function Row({
   tone,
   date,
   note,
+  children,
 }: {
   title: string;
   status: string;
   tone?: PillTone;
   date: string;
   note?: string | null;
+  children?: React.ReactNode;
 }) {
   return (
     <li className="rounded-xl border border-border bg-card p-3">
@@ -352,6 +345,7 @@ function Row({
           </span>
         </div>
       </div>
+      {children ? <div className="mt-2">{children}</div> : null}
     </li>
   );
 }

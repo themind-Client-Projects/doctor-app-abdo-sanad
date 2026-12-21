@@ -18,6 +18,18 @@ import {
   type IncomingRejectReason,
 } from "@/lib/labels";
 import { logAction } from "@/server/services/audit";
+import { ClinicalError, sendRequestResult } from "@/server/services/clinical-results";
+import { dispensingNotice } from "@/server/services/prescription-flow";
+import {
+  announceRefusal,
+  announceRequestOrder,
+  backToDispatch,
+  announceWithdrawal,
+  openRequestOrder,
+  releaseOrderOf,
+  withdrawReceipt,
+  type RequestOrder,
+} from "@/server/services/request-orders";
 import { patientHomeAddresses } from "@/server/services/patient-contacts";
 import { PRESCRIPTION_KIND_TITLES, readBody, summaryOf, type PrescriptionKind } from "@/server/services/prescription-docs";
 import {
@@ -141,6 +153,8 @@ export type IncomingRow = {
   undo: { allowed: boolean; until: Date | null; reason: string | null };
   /** Prescriptions folded into this order row — see `listIncoming`. */
   linkedPrescriptions: number;
+  /** The order a doctor's request opened, so no list offers the work twice. */
+  orderId?: string | null;
 };
 
 /** The source half of a row, before the section's presses are laid on it. */
@@ -183,7 +197,8 @@ const ORDER_SELECT = {
   governorate: { select: { name: true } },
   referringPartner: { select: { name: true, type: true } },
   timeline: { where: { step: 1 }, select: { completedBy: true } },
-  prescriptions: { where: { deletedAt: null }, select: { id: true, pharmacyId: true } },
+  prescriptions: { where: { deletedAt: null }, select: { id: true, pharmacyId: true, kind: true, recipientId: true, status: true } },
+  referrals: { select: { toPartnerId: true } },
 } satisfies Prisma.OrderSelect;
 
 type OrderRecord = Prisma.OrderGetPayload<{ select: typeof ORDER_SELECT }>;
@@ -201,6 +216,8 @@ const PRESCRIPTION_SELECT = {
   createdAt: true,
   updatedAt: true,
   doctor: { select: { user: { select: { name: true } } } },
+  // What «استلمت» on a lab or radiology request opened: its amount to collect.
+  order: { select: { totalAmount: true, currency: true, status: true } },
 } satisfies Prisma.PrescriptionSelect;
 
 type PrescriptionRecord = Prisma.PrescriptionGetPayload<{ select: typeof PRESCRIPTION_SELECT }>;
@@ -238,14 +255,23 @@ function orderPairs(orders: OrderRecord[], scope: Scope): Pair<OrderRecord>[] {
 }
 
 function orderPartners(o: OrderRecord, scope: Scope): string[] {
-  if (scope.kind === "section") {
-    const held = o[SECTION_SLOT[scope.role]];
-    return held === scope.partnerId ? [scope.partnerId] : [];
-  }
-  return [o.assignedLabId, o.assignedPharmacyId, o.assignedRadiologyId].filter(
-    (id): id is string => Boolean(id)
-  );
+  const held =
+    scope.kind === "section"
+      ? [o[SECTION_SLOT[scope.role]]].filter((id) => id === scope.partnerId)
+      : [o.assignedLabId, o.assignedPharmacyId, o.assignedRadiologyId];
+  return held.filter((id): id is string => Boolean(id) && !hasOwnRow(o, id!));
 }
+
+/**
+ * An order opened by «استلمت» on a referral or a doctor's request is that same
+ * work, already in the table under its own name and carrying the amount. Listed
+ * again it was a second «جديد» for something already taken up.
+ */
+const hasOwnRow = (o: OrderRecord, partnerId: string) =>
+  o.referrals.some((r) => r.toPartnerId === partnerId) ||
+  o.prescriptions.some((p) => isSectionRequest(p.kind) && p.recipientId === partnerId && p.status !== "cancelled");
+
+const isSectionRequest = (kind: string) => kind === "LAB" || kind === "RADIOLOGY";
 
 /**
  * «المرسل» — answer #12.
@@ -346,11 +372,12 @@ async function prescriptionCandidates(pairs: Pair<PrescriptionRecord>[]): Promis
         address: homes.get(p.patientId) ?? null,
         sender: { kind: "referrer" as const, label: "الطبيب المُحيل", name: p.doctor.user.name },
         arrivedAt: p.createdAt,
-        amount: null,
-        currency: "IQD",
+        amount: p.order?.totalAmount && p.order.status !== "CANCELLED" ? Number(p.order.totalAmount) : null,
+        currency: p.order?.currency ?? "IQD",
         status: p.status,
         touchedAt: p.updatedAt,
         linkedPrescriptions: 0,
+        orderId: p.orderId,
     };
   });
 }
@@ -915,6 +942,16 @@ async function press(
       throw new IncomingError(422, "انتهت صلاحية الوصفة — يلزم إصدار وصفة جديدة");
     }
   }
+  // «أرسلت» on a doctor's lab or radiology request sends the result written for
+  // it. Nothing written, nothing sent.
+  if (action === "send" && source.type === "prescription" && isSectionRequest(source.record.kind)) {
+    try {
+      await sendRequestResult(identity, source.record.id, source.record.kind as "LAB" | "RADIOLOGY");
+    } catch (error) {
+      if (error instanceof ClinicalError) throw new IncomingError(error.status, error.message);
+      throw error;
+    }
+  }
   if (action === "send" && source.type === "referral" && !source.record.resultSummary?.trim()) {
     // A referral is only complete when it says what happened (referrals route).
     // The result is written on the referrals screen, which is where decision
@@ -933,7 +970,7 @@ async function press(
   }
 
   const stamp = STAMP[target];
-  await prisma.$transaction(async (tx) => {
+  const made = await prisma.$transaction(async (tx) => {
     if (work) {
       const n = await tx.incomingWork.updateMany({
         where: { id: work.id, rejectedAt: null, [stamp.at]: null },
@@ -951,16 +988,29 @@ async function press(
         },
       });
     }
-    if (isForward(sourceStage, target)) {
-      await syncForward(tx, source, target, partnerId, identity, now);
-    }
+    const opened = isForward(sourceStage, target) ? await syncForward(tx, source, target, partnerId, identity, now) : null;
     // An order's own status is not moved: its ladder is the nurse's and the
     // call centre's, and «أرسلت» deliberately does not complete it. But the
     // prescription it carries is the pharmacy's to move.
     if (source.type === "order") {
       await syncLinkedPrescriptions(tx, source.record, partnerId, target, identity, now);
     }
+    return opened;
   });
+  // Priced and announced after the commit: neither may hold up the section.
+  await announceRequestOrder(made);
+
+  // The patient hears that the medicine is ready, and that it was handed over,
+  // whichever of the pharmacy's two screens recorded it.
+  if (target !== "received") {
+    const ids =
+      source.type === "prescription"
+        ? [source.record.id]
+        : source.type === "order"
+          ? source.record.prescriptions.filter((p) => p.pharmacyId === partnerId).map((p) => p.id)
+          : [];
+    await dispensingNotice(ids, PRESCRIPTION_STATUS_AT[target]);
+  }
 
   // #28 — after the commit: price the order «استلمت» opened, and on «أرسلت»
   // complete it (cash recorded, shares paid).
@@ -981,7 +1031,7 @@ async function syncForward(
   partnerId: string,
   identity: Identity,
   now: Date
-) {
+): Promise<RequestOrder | null> {
   if (source.type === "prescription") {
     const n = await tx.prescription.updateMany({
       where: { id: source.record.id, status: source.status },
@@ -994,7 +1044,9 @@ async function syncForward(
       },
     });
     if (n.count === 0) raced();
-    return;
+    // A lab or radiology request is billed like a referral: one order, on the
+    // press that takes it up. Null for a pharmacy's prescription.
+    return target === "received" ? openRequestOrder(tx, source.record.id, identity.userId) : null;
   }
   if (source.type === "referral") {
     const next = REFERRAL_STATUS_AT[target];
@@ -1013,6 +1065,7 @@ async function syncForward(
     });
     await notifyReferralSender(tx, source.record, partnerId, labelOf(REFERRAL_STATUS_LABELS, next));
   }
+  return null;
 }
 
 /** Move the prescriptions an order carries along with it — forward only. */
@@ -1078,7 +1131,7 @@ async function reject(ctx: {
   if (input.reason === "other" && !note) throw new IncomingError(400, "اكتب سبب الرفض");
   const reasonText = [INCOMING_REJECT_REASON_LABELS[input.reason], note].filter(Boolean).join(" — ");
 
-  await prisma.$transaction(async (tx) => {
+  const orderId = await prisma.$transaction(async (tx) => {
     const closing = { rejectedAt: now, rejectedById: identity.userId, rejectReason: reasonText };
     if (work) {
       const n = await tx.incomingWork.updateMany({
@@ -1100,33 +1153,40 @@ async function reject(ctx: {
         // lie — it goes back to ACCEPTED, awaiting a provider. An order that
         // still has (say) its nurse keeps its status.
         const slot = SECTION_SLOT[role];
-        const othersHeld = await tx.order.findFirst({
-          where: {
-            id: source.record.id,
-            OR: PROVIDER_SLOTS_IN_PRECEDENCE.filter((s) => s !== slot).map((s) => ({ [s]: { not: null } })),
-          },
-          select: { id: true },
-        });
         const n = await tx.order.updateMany({
           where: { id: source.record.id, [slot]: partnerId },
-          data: {
-            [slot]: null,
-            ...(source.status === "ASSIGNED" && !othersHeld ? { status: "ACCEPTED" } : {}),
-          },
+          data: { [slot]: null },
         });
         if (n.count === 0) raced();
-        return;
+        await backToDispatch(tx, source.record.id);
+        // The prescription folded into this row goes back with it: left behind,
+        // the pharmacy that had just refused found it again as new work.
+        await tx.prescription.updateMany({
+          where: { orderId: source.record.id, pharmacyId: partnerId, status: "new", routeVia: "CALL_CENTRE" },
+          data: { pharmacyId: null, routedAt: null, routedById: null },
+        });
+        return source.record.id;
       }
       case "prescription": {
-        // Back to the doctor. A prescription with no pharmacy on it is, by
+        const isPharmacy = source.record.kind === "PHARMACY";
+        // The call centre placed it, so it goes back there to place elsewhere:
+        // left with `routedAt` set, it was in nobody's queue at all.
+        const ownWhere = isPharmacy
+          ? { id: source.record.id, pharmacyId: partnerId, status: "new" }
+          : { id: source.record.id, recipientId: partnerId, status: "new" };
+        // Its order cannot stay with a section that refused it.
+        const released = await releaseOrderOf(tx, source.record, partnerId);
+        const back = await tx.prescription.updateMany({
+          where: { ...ownWhere, routeVia: "CALL_CENTRE" },
+          data: { ...(isPharmacy ? { pharmacyId: null } : { recipientId: null }), routedAt: null, routedById: null },
+        });
+        if (back.count > 0) return released;
+        // Otherwise back to the doctor. A prescription with no pharmacy on it is, by
         // answer #24, one the patient picks a pharmacy for — so it is handed to
         // the patient too. A lab or radiology request has no such fallback: it
         // waits for the doctor, who can cancel it and send it elsewhere.
-        const isPharmacy = source.record.kind === "PHARMACY";
         const n = await tx.prescription.updateMany({
-          where: isPharmacy
-            ? { id: source.record.id, pharmacyId: partnerId, status: "new" }
-            : { id: source.record.id, recipientId: partnerId, status: "new" },
+          where: ownWhere,
           data: isPharmacy ? { pharmacyId: null, routeVia: "PATIENT" } : { recipientId: null },
         });
         if (n.count === 0) raced();
@@ -1139,7 +1199,18 @@ async function reject(ctx: {
             type: "prescription_update",
           },
         });
-        return;
+        // The choice is the patient's again, and only their screen said so.
+        if (isPharmacy) {
+          await tx.notification.create({
+            data: {
+              userId: source.record.patientId,
+              title: "اعتذرت الصيدلية عن وصفتك",
+              body: "اختر صيدلية أخرى من «وصفاتي» أو اطلب التوصيل",
+              type: "prescription_update",
+            },
+          });
+        }
+        return released;
       }
       case "referral": {
         const n = await tx.complexReferral.updateMany({
@@ -1151,10 +1222,11 @@ async function reject(ctx: {
           data: { referralId: source.record.id, status: "rejected", byUserId: identity.userId, note: reasonText },
         });
         await notifyReferralSender(tx, source.record, partnerId, `رُفضت — ${reasonText}`, "رُفضت إحالة");
-        return;
+        return null;
       }
     }
   });
+  if (orderId) await announceRefusal(orderId, partnerId, reasonText);
 }
 
 async function undo(ctx: {
@@ -1174,7 +1246,8 @@ async function undo(ctx: {
   const stamp = STAMP[step];
   const back = previousStage(step);
 
-  await prisma.$transaction(async (tx) => {
+  const withdrawn = await prisma.$transaction(async (tx) => {
+    let orderId: string | null = null;
     // Back to «جديد» means no press at all — and «جديد» is the absence of a
     // row, so the row goes rather than lingering with every stamp empty.
     const guard = { id: work.id, rejectedAt: null, [stamp.at]: work[stamp.at] };
@@ -1187,6 +1260,12 @@ async function undo(ctx: {
     // Put the source back only if it is still where THIS press put it. If the
     // pharmacy has moved it on from its own screen since, that move stands.
     if (source.type === "prescription" && source.status === PRESCRIPTION_STATUS_AT[step]) {
+      // Back to «جديد»: the order «استلمت» opened goes with it.
+      if (back === "new" && isSectionRequest(source.record.kind)) {
+        const taken = await withdrawReceipt(tx, source.record.id, identity.userId);
+        if (!taken.ok) throw new IncomingError(409, taken.reason);
+        orderId = taken.orderId;
+      }
       await tx.prescription.updateMany({
         where: { id: source.record.id, status: source.status },
         data: {
@@ -1235,5 +1314,7 @@ async function undo(ctx: {
         },
       });
     }
+    return orderId;
   });
+  await announceWithdrawal(withdrawn, "تراجع القسم عن استلامه");
 }

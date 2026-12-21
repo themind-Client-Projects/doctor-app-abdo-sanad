@@ -4,12 +4,15 @@ import { prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ok } from "@/lib/api-response";
 import { parseQuery } from "@/lib/validation";
+import { searchPatientIds } from "@/server/services/worklist-search";
 
 const emptyToUndefined = (value: unknown) => (value === "" ? undefined : value);
 
 const listQuerySchema = z.object({
   /** Name or phone. Two characters is the floor, matching `/api/search`. */
   q: z.preprocess(emptyToUndefined, z.string().trim().min(2).max(80).optional()),
+  /** One patient, for a screen opened on them from an order. */
+  id: z.preprocess(emptyToUndefined, z.string().trim().min(1).optional()),
   limit: z.coerce.number().int().min(1).max(50).default(20),
 });
 
@@ -39,15 +42,14 @@ const listQuerySchema = z.object({
  */
 export const GET = withAuth({ roles: ROLES.OPERATIONS }, async (req) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
-  const { q, limit } = parseQuery(req.nextUrl.searchParams, listQuerySchema);
+  const { q, id, limit } = parseQuery(req.nextUrl.searchParams, listQuerySchema);
 
   const where: Prisma.UserWhereInput = { role: "PATIENT", deletedAt: null };
-  if (q) {
-    where.OR = [
-      { name: { contains: q, mode: "insensitive" } },
-      { phone: { contains: q } },
-    ];
-  }
+  // «0780…» as the caller says it, and «احمد» as an Iraqi keyboard writes it.
+  // A raw `contains` matched neither: numbers are stored `964780…`.
+  const ids = await searchPatientIds(q);
+  if (ids) where.id = { in: ids };
+  if (id) where.AND = { id };
 
   const data = await prisma.user.findMany({
     where,

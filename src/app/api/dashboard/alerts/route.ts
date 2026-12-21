@@ -80,8 +80,9 @@ export const GET = withAuth({ roles: ROLES.STAFF }, async (req, _ctx, identity) 
     ...delayedOrders.map((o) => ({
       id: o.id,
       type: "delay" as const,
-      title: "تأخير",
-      description: `طلب #${o.orderNumber} متأخر`,
+      // `DELAYED` is «معلّق» on every screen: stopped, not late.
+      title: "طلب معلّق",
+      description: `طلب #${o.orderNumber} — ${o.patientName}`,
       timestamp: o.createdAt,
       isRead: false,
     })),

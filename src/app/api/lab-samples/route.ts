@@ -1,148 +1,90 @@
 import { z } from "zod";
-import type { Prisma } from "@prisma/client";
+import type { Prisma, UserRole } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { AuthError, ROLES, isPlatformRole, partnerScope, withAuth } from "@/lib/api-auth";
+import { partnerScope, withAuth } from "@/lib/api-auth";
 import { keysetArgs, ok, okList, toPage } from "@/lib/api-response";
-import {
-  jsonValue,
-  nonEmpty,
-  paginationSchema,
-  parseBody,
-  parseQuery,
-} from "@/lib/validation";
+import { nonEmpty, parseBody, parseQuery } from "@/lib/validation";
+import { CLINICAL_INCLUDE, presentSamples, registerSample } from "@/server/services/clinical-results";
+import { searchLabSampleIds } from "@/server/services/worklist-search";
+import { clinicalResponse } from "./_lib/clinical-response";
 
-// LabSample.status is a free-text `String` column, so without validation a
-// caller could write {"status":"banana"} and drop a sample out of every
-// worklist. Vocabulary from prisma/schema.prisma (LabSample).
+// The lab that holds the sample, and the platform. Doctors, nurses, pharmacies
+// and centres were in the list too: none has a sample of its own to read, and
+// each could register a finished one on any patient's order.
+const LAB_ROLES = ["SUPER_ADMIN", "OPERATIONS", "LAB"] as const satisfies readonly UserRole[];
+
 const sampleStatus = z.enum(
   ["received", "in_lab", "testing", "ready", "sent_to_doctor", "sent_to_patient"],
   { message: "حالة غير صالحة" }
 );
 
-/** `results` is a Json column: an object of test results. */
-const results = z.record(z.string(), jsonValue);
-
-/** `?status=` with no value means "no filter", as it did before. */
+/** `?status=` with no value means "no filter". */
 const emptyToUndefined = (value: unknown) => (value === "" ? undefined : value);
 
-// `cursor`/`limit` select keyset paging; `page`/`pageSize` stay for the existing
-// dashboard screens. Not `.strict()` — an unknown query key is still ignored.
-const listQuerySchema = paginationSchema.extend({
+const listQuerySchema = z.object({
+  cursor: z.string().optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
   status: z.preprocess(emptyToUndefined, sampleStatus.optional()),
   labId: z.preprocess(emptyToUndefined, nonEmpty.optional()),
   orderId: z.preprocess(emptyToUndefined, nonEmpty.optional()),
-  cursor: z.string().optional(),
-  limit: z.coerce.number().int().min(1).max(100).optional(),
+  q: z.preprocess(emptyToUndefined, z.string().trim().max(120).optional()),
 });
 
-// `.strict()` so an unexpected key is a 400 rather than being silently written —
-// the raw body used to be spread into prisma.labSample.create.
+// `status` and `results` are absent: a sample is registered at its first rung,
+// empty, and earns the rest.
 const createLabSampleSchema = z
   .object({
-    labId: z.string({ message: "المختبر مطلوب" }).trim().min(1, { message: "المختبر مطلوب" }),
+    /** Read only from the platform; a lab registers for itself. */
+    labId: z.string().trim().optional(),
     sampleType: z
       .string({ message: "نوع العينة مطلوب" })
       .trim()
-      .min(1, { message: "نوع العينة مطلوب" }),
+      .min(1, { message: "نوع العينة مطلوب" })
+      .max(160),
     nurseId: nonEmpty.optional(),
     orderId: nonEmpty.optional(),
-    status: sampleStatus.default("received"),
-    results: results.nullish(),
+    /** The doctor's request this sample answers. */
+    prescriptionId: nonEmpty.optional(),
   })
   .strict();
 
-// GET /api/lab-samples — List samples, optionally filtered.
-export const GET = withAuth({ roles: ROLES.CLINICAL }, async (req, _ctx, identity) => {
+// GET /api/lab-samples — the worklist, filtered and counted here rather than
+// over whichever hundred rows the screen had loaded.
+export const GET = withAuth({ roles: LAB_ROLES }, async (req, _ctx, identity) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
-  const { page, pageSize, status, labId, orderId, cursor, limit } = parseQuery(
-    req.nextUrl.searchParams,
-    listQuerySchema
-  );
+  const { cursor, limit, status, labId, orderId, q } = parseQuery(req.nextUrl.searchParams, listQuerySchema);
 
-  const where: Prisma.LabSampleWhereInput = {};
-  if (status) where.status = status;
-  if (labId) where.labId = labId;
-  if (orderId) where.orderId = orderId;
+  const base: Prisma.LabSampleWhereInput = { deletedAt: null };
+  if (labId) base.labId = labId;
+  if (orderId) base.orderId = orderId;
+  const ids = await searchLabSampleIds(q);
+  if (ids) base.id = { in: ids };
+  // Applied LAST so it overrides the client's `?labId=`.
+  Object.assign(base, partnerScope(identity, "labId"));
 
-  // Tenant scope, applied LAST so it overrides the client-supplied `?labId=`.
-  // `labId` was only ever an optional filter, so any clinical account could
-  // page through every lab's samples by omitting it. A platform role still gets
-  // `{}` and may filter by any lab; a partner-scoped role is pinned to its own
-  // and can only narrow within it. Fails closed — no Partner row matches
-  // nothing rather than everything.
-  Object.assign(where, partnerScope(identity, "labId"));
-
-  // The worklist has to say WHO the sample belongs to. Without this join the
-  // screen has an order id and nothing else, which is why it displayed invented
-  // `patientName` / `testType` fields that the model does not have.
-  const include = {
-    order: {
-      select: { id: true, orderNumber: true, patientName: true, patientPhone: true },
-    },
-  } as const;
-
-  // Keyset paging — preferred. Offset paging over `createdAt desc` duplicates
-  // and skips rows as new samples are received between requests.
-  if (cursor !== undefined || limit !== undefined) {
-    const take = limit ?? 20;
-    const keyset = keysetArgs(cursor, take);
-    const cursorWhere = "where" in keyset ? keyset.where : undefined;
-
-    const rows = await prisma.labSample.findMany({
-      ...keyset,
-      include,
-      where: cursorWhere ? { AND: [where, cursorWhere] } : where,
-    });
-
-    const { items, page: pageMeta } = toPage(rows, take);
-    return okList(items, pageMeta, { requestId });
-  }
-
-  // Legacy offset mode — response shape unchanged for existing callers.
-  const [data, total] = await Promise.all([
+  const keyset = keysetArgs(cursor, limit);
+  const [rows, counts] = await Promise.all([
     prisma.labSample.findMany({
-      where,
-      include,
-      orderBy: { createdAt: "desc" },
-      skip: (page - 1) * pageSize,
-      take: pageSize,
+      ...keyset,
+      where: { AND: [base, status ? { status } : {}, keyset.where ?? {}] },
+      include: CLINICAL_INCLUDE,
     }),
-    prisma.labSample.count({ where }),
+    // Whatever stage is chosen, the strip still says how many wait at the others.
+    prisma.labSample.groupBy({ by: ["status"], where: base, _count: { _all: true } }),
   ]);
 
-  return okList(
-    data,
-    { nextCursor: null, hasMore: page * pageSize < total, limit: pageSize },
-    { requestId, legacy: { total, page, pageSize } }
-  );
+  const { items, page } = toPage(rows, limit);
+  return okList(await presentSamples(items), page, {
+    requestId,
+    summary: { counts: Object.fromEntries(counts.map((c) => [c.status, c._count._all])) },
+  });
 });
 
-// POST /api/lab-samples — Create a sample.
-export const POST = withAuth({ roles: ROLES.CLINICAL }, async (req, _ctx, identity) => {
+// POST /api/lab-samples — «استلام عينة».
+export const POST = withAuth({ roles: LAB_ROLES }, async (req, _ctx, identity) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
   const input = await parseBody(req, createLabSampleSchema);
-
-  // The owning lab comes from the session, not the body — otherwise any
-  // clinical account could inject a sample into another lab's worklist.
-  // Only a platform role may create on behalf of an arbitrary lab.
-  let labId = input.labId;
-  if (!isPlatformRole(identity.role)) {
-    if (!identity.partnerId) {
-      throw new AuthError(403, "ليس لديك صلاحية للوصول إلى هذا المورد");
-    }
-    labId = identity.partnerId;
-  }
-
-  const data = await prisma.labSample.create({
-    data: {
-      labId,
-      sampleType: input.sampleType,
-      nurseId: input.nurseId ?? null,
-      orderId: input.orderId ?? null,
-      status: input.status,
-      results: (input.results ?? undefined) as Prisma.InputJsonValue | undefined,
-    },
-  });
-
-  return ok(data, { status: 201, requestId });
+  return clinicalResponse(requestId, async () =>
+    ok(await registerSample(identity, input), { status: 201, requestId })
+  );
 });

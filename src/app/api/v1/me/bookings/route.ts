@@ -69,6 +69,36 @@ function appointmentState(raw: string, over: boolean, instant: boolean): CardSta
 }
 
 /**
+ * A visit that carries an order is where the ORDER is, once the call centre has
+ * taken it up. The card read the appointment alone, so a consultation accepted,
+ * assigned, held or under way still said «بانتظار التأكيد».
+ */
+/** An online call on its way: «بانتظار التأكيد» stayed on the card while the
+ *  doctor was speaking. A hold still outranks it. */
+const CALL_LABEL: Record<string, string> = { calling: "جاري الاتصال بك", in_session: "الاستشارة جارية الآن" };
+
+function visitState(
+  a: { status: string; callStage: string | null; order: { status: OrderStatus } | null },
+  over: boolean,
+  instant: boolean
+): CardState & { live: boolean } {
+  const order = a.order?.status;
+  const call = a.callStage ? CALL_LABEL[a.callStage] : undefined;
+  if (call && a.status === "scheduled" && order !== "DELAYED" && order !== "CANCELLED") {
+    return { status: "confirmed", label: call, live: true };
+  }
+  if (a.status === "completed" && a.callStage === "ended" && order !== "COMPLETED") {
+    return { status: "completed", label: "انتهت الاستشارة", live: false };
+  }
+  const running = a.status === "scheduled" && order !== undefined && order !== "NEW";
+  // Its hour passing ends the wait only for one nobody started.
+  if (running && !(over && (order === "ACCEPTED" || order === "ASSIGNED"))) {
+    return { ...ORDER_STATE[order], live: ORDER_STATE[order].status !== "completed" && ORDER_STATE[order].status !== "cancelled" };
+  }
+  return { ...appointmentState(a.status, over, instant), live: a.status === "scheduled" && !over };
+}
+
+/**
  * How many of each source the card feed carries.
  *
  * This endpoint is screen-shaped, not list-shaped: it merges appointments and
@@ -91,6 +121,7 @@ export const GET = withAuth({}, async (req, _ctx, identity) => {
       take: CARD_LIMIT + 1,
       select: {
         id: true, date: true, time: true, status: true, price: true, type: true, doctorId: true, source: true,
+        callStage: true,
         doctor: {
           select: {
             specialty: { select: { name: true } },
@@ -194,6 +225,7 @@ export const GET = withAuth({}, async (req, _ctx, identity) => {
     const at = slotInstant(a.date, a.time) ?? a.date;
     const over = at.getTime() <= now;
     const live = a.status === "scheduled" && !over;
+    const state = visitState(a, over, instant);
     // An old row has no storefront on it: read the doctor where they are sold.
     const sold = a.doctor?.user.partner?.channels.map((c) => c.channel) ?? [];
     const channel = a.source ?? (sold.includes("DIRECT") ? "DIRECT" : (sold[0] ?? "DIRECT"));
@@ -214,15 +246,16 @@ export const GET = withAuth({}, async (req, _ctx, identity) => {
       location: a.doctor?.user.partner?.address ?? a.doctor?.user.governorate?.name ?? "",
       type: "doctor",
       appointmentType: a.type,
-      ...labelled(appointmentState(a.status, over, instant)),
+      ...labelled(state),
       price: price === null ? null : Number(price),
       paid: a.order?.paymentStatus === "PAID",
       reference: (a.order?.orderNumber ?? a.id).slice(-8).toUpperCase(),
       source: a.source,
-      isPast: !live,
+      isPast: !state.live,
       sortAt: at.toISOString(),
-      canCancel: live && (!a.order || isCancellable(a.order.status)),
-      canReschedule: live,
+      // Not once the call has begun.
+      canCancel: live && !a.callStage && (!a.order || isCancellable(a.order.status)),
+      canReschedule: live && !a.callStage,
       rebookHref: doctorProfilePath(channel, a.doctorId),
       canRate: a.order?.status === "COMPLETED",
       rating: a.order?.feedbacks[0]?.rating ?? null,

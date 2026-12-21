@@ -105,8 +105,12 @@ describe("the brief medical file has a writer", () => {
 
   it("derives آخر التحاليل / الوصفات from the real records rather than a typed copy", async () => {
     const admin = await bearerFor({ role: "SUPER_ADMIN", deletedAt: null, isActive: true });
-    // A patient who actually has prescriptions on file.
-    const withRx = await prisma.prescription.findFirst({ select: { patientId: true } });
+    // A patient who actually has medicines on file: a draft, a withdrawn
+    // prescription or a lab request is not one.
+    const withRx = await prisma.prescription.findFirst({
+      where: { kind: "PHARMACY", deletedAt: null, status: { notIn: ["draft", "cancelled"] } },
+      select: { patientId: true },
+    });
     if (!admin || !withRx) {
       console.warn("SKIP: no prescription fixture");
       return;

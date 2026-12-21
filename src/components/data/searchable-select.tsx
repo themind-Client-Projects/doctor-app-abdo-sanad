@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Check, ChevronDown, Search, X } from "lucide-react";
+import { matchesArabic } from "@/lib/arabic-search";
 
 /**
  * A `<select>` you can type into.
@@ -68,13 +69,10 @@ export function SearchableSelect({
   );
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return options;
     // Matches the hint too: "مختبر" should find a partner whose label is a name
-    // and whose type is the thing being searched for.
-    return options.filter(
-      (o) => o.label.toLowerCase().includes(q) || (o.hint ?? "").toLowerCase().includes(q)
-    );
+    // and whose type is the thing being searched for. Folded like `DataTable`'s
+    // search: «احمد» finds «أحمد».
+    return options.filter((o) => matchesArabic([o.label, o.hint], query));
   }, [options, query]);
 
   const close = useCallback(() => {

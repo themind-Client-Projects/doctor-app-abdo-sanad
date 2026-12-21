@@ -1,4 +1,7 @@
 import { z } from "zod";
+import { prisma } from "@/lib/prisma";
+import { BLOOD_TYPE_LABELS, labelOf } from "@/lib/labels";
+import { formatDateTime } from "@/lib/format";
 import { nonEmpty, safeUrl } from "@/lib/validation";
 
 /**
@@ -149,3 +152,75 @@ export const updateBloodBankRequestSchema = z
 
 export type CreateBloodBankRequest = z.infer<typeof createBloodBankRequestSchema>;
 export type UpdateBloodBankRequest = z.infer<typeof updateBloodBankRequestSchema>;
+
+/* --------------------------------- notices -------------------------------- */
+
+type BloodRow = {
+  id: string;
+  requestType: string;
+  userId: string | null;
+  status: string;
+  bloodType: string;
+  donorId: string | null;
+  drawAppointment: Date | null;
+  approvedAt: Date | null;
+};
+
+const REQUEST_NOTICE: Record<string, string> = {
+  broadcast: "يجري التواصل مع المتبرعين لطلب الدم",
+  matched: "وُجد متبرع لطلب الدم",
+  fulfilled: "تم تسليم الدم المطلوب",
+  cancelled: "أُلغي طلب الدم",
+};
+
+/**
+ * What a change to a blood record means to the people in it. Nothing told the
+ * patient a donor was found, nor the donor that the form was approved.
+ *
+ * In-app rows on their own accounts, and never who the other side is: no phone
+ * and no name crosses between a donor and a patient (#53).
+ */
+export async function bloodNotices(before: BloodRow, after: BloodRow) {
+  const group = labelOf(BLOOD_TYPE_LABELS, after.bloodType);
+  const out: { userId: string; title: string; body: string }[] = [];
+  const say = (userId: string | null | undefined, title: string, body: string) => {
+    if (userId) out.push({ userId, title, body });
+  };
+  const draw = after.drawAppointment ? `موعد السحب: ${formatDateTime(after.drawAppointment)}` : null;
+  const drawMoved = (before.drawAppointment?.getTime() ?? null) !== (after.drawAppointment?.getTime() ?? null);
+
+  if (after.requestType === "DONOR") {
+    if (!before.approvedAt && after.approvedAt) {
+      say(after.userId, "اعتُمدت استمارة التبرع", "تظهر الآن في قائمة المتبرعين برمزك وفصيلتك فقط");
+    } else if (before.approvedAt && !after.approvedAt) {
+      say(after.userId, "أُوقف ظهورك في قائمة المتبرعين", "تواصل مع مركز الاتصال لمعرفة السبب");
+    }
+    if (before.status !== "cancelled" && after.status === "cancelled") {
+      say(after.userId, "أُلغي تسجيلك متبرعاً", "يمكنك التسجيل من جديد متى شئت");
+    }
+  } else {
+    const moved = before.status !== after.status;
+    const title = moved ? REQUEST_NOTICE[after.status] : drawMoved && draw ? "حُدّد موعد السحب لطلب الدم" : null;
+    const open = after.status !== "fulfilled" && after.status !== "cancelled";
+    if (title) say(after.userId, title, [`فصيلة ${group}`, open ? draw : null].filter(Boolean).join(" — "));
+
+    const donorChanged = before.donorId !== after.donorId;
+    if (after.donorId && after.status === "matched" && (before.status !== "matched" || donorChanged || drawMoved)) {
+      const donor = await prisma.bloodBankRequest.findUnique({ where: { id: after.donorId }, select: { userId: true } });
+      say(
+        donor?.userId,
+        before.status !== "matched" || donorChanged
+          ? "اختير تبرعك لطلب دم"
+          : before.drawAppointment
+            ? "تغيّر موعد التبرع"
+            : "حُدّد موعد التبرع",
+        draw ?? "سيتصل بك مركز الاتصال لتحديد الموعد"
+      );
+    }
+  }
+  if (out.length === 0) return;
+  // The change is saved either way; an unsent notice must not undo it.
+  await prisma.notification
+    .createMany({ data: out.map((n) => ({ ...n, type: "blood_bank" })) })
+    .catch((e) => console.error("[blood-bank] notice", e instanceof Error ? e.message : e));
+}

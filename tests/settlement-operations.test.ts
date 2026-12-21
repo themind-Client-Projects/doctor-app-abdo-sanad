@@ -41,7 +41,7 @@ function req(url: string, bearer: string) {
 
 async function opsBearer() {
   const u = await prisma.user.findFirst({
-    where: { role: { in: ["SUPER_ADMIN", "OPERATIONS"] }, deletedAt: null, isActive: true },
+    where: { role: "SUPER_ADMIN", deletedAt: null, isActive: true },
     select: { id: true, role: true, partner: { select: { id: true } } },
   });
   if (!u) return null;

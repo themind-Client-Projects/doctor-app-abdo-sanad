@@ -1,10 +1,15 @@
 import { z } from "zod";
-import { tripColumns, tripFieldsSchema } from "@/lib/trip-fields";
+import { tripFieldsSchema } from "@/lib/trip-fields";
 import { isKnownGovernorate } from "@/server/services/field-work";
 import type { OrderStatus, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { ROLES, withAuth } from "@/lib/api-auth";
+import { ROLES, isPlatformRole, withAuth } from "@/lib/api-auth";
 import { orderScopeFor } from "@/lib/order-slots";
+import { BOARD_INCLUDE, describeOrders, searchOrderIds, type BoardOrder } from "@/server/services/order-board";
+import { createPhoneOrder } from "@/server/services/phone-order";
+import { hideUntilAccepted } from "@/server/services/field-work";
+import { orderFailure } from "./order-failure";
+import { slotSchema } from "./slot";
 import { ErrorCode, fail, keysetArgs, ok, okList, toPage } from "@/lib/api-response";
 import { nonEmpty, paginationSchema, parseBody, parseQuery, serviceTypeSchema } from "@/lib/validation";
 
@@ -28,9 +33,8 @@ const orderPriority = z.enum(["NORMAL", "URGENT", "CRITICAL"], {
 const orderSource = z.enum(["COMPLEX", "SANAD", "DIRECT"], {
   message: "مصدر الطلب غير صالح",
 });
-const orderPaymentMethod = z.enum(["CASH", "CARD", "WALLET"], {
-  message: "طريقة الدفع غير صالحة",
-});
+/** No card: nothing in the app takes one. */
+const orderPaymentMethod = z.enum(["CASH", "WALLET"], { message: "طريقة الدفع غير صالحة" });
 
 /** `?status=` with no value means "no filter", as it did before. */
 const emptyToUndefined = (value: unknown) => (value === "" ? undefined : value);
@@ -61,6 +65,13 @@ const listQuerySchema = paginationSchema.extend({
   status: z.preprocess(emptyToUndefined, statusFilter.optional()),
   priority: z.preprocess(emptyToUndefined, orderPriority.optional()),
   serviceType: z.preprocess(emptyToUndefined, serviceTypeSchema.optional()),
+  source: z.preprocess(emptyToUndefined, orderSource.optional()),
+  /** Number, patient, phone, governorate or area — over every order. */
+  q: z.preprocess(emptyToUndefined, z.string().trim().max(80).optional()),
+  /** `me` — «طلباتي»; `none` — nobody has taken it. The call centre's only. */
+  owner: z.preprocess(emptyToUndefined, z.enum(["me", "none"]).optional()),
+  /** Everything not finished. */
+  open: z.enum(["1"]).optional(),
   cursor: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(100).optional(),
 });
@@ -87,6 +98,9 @@ const createOrderSchema = z
     address: nonEmpty.optional(),
     paymentMethod: orderPaymentMethod.default("CASH"),
     notes: nonEmpty.optional(),
+    /** The doctor and time agreed on the phone, for a consultation. */
+    providerId: nonEmpty.optional(),
+    slot: slotSchema.optional(),
     // #33/#40 — a trip's destination and kind, taken on the phone.
     ...tripFieldsSchema,
   })
@@ -97,10 +111,11 @@ export const GET = withAuth({ roles: ROLES.STAFF }, async (req, _ctx, identity) 
   // Clamped by `paginationSchema`: an unbounded pageSize dumped the whole table,
   // and a non-numeric ?page produced skip: NaN and a 500.
   const requestId = req.headers.get("x-request-id") ?? undefined;
-  const { page, pageSize, status, priority, serviceType, cursor, limit } = parseQuery(
+  const { page, pageSize, status, priority, serviceType, source, q, owner, open, cursor, limit } = parseQuery(
     req.nextUrl.searchParams,
     listQuerySchema
   );
+  const callCentre = isPlatformRole(identity.role);
 
   // Scoped to the caller, ALWAYS.
   //
@@ -110,15 +125,22 @@ export const GET = withAuth({ roles: ROLES.STAFF }, async (req, _ctx, identity) 
   // safe because the scope is applied here rather than trusted from a query
   // parameter: a partner sees the orders in THEIR assignment column and no
   // others, and a partner row that is missing matches nothing.
-  const where: Prisma.OrderWhereInput = { ...orderScopeFor(identity) };
+  const where: Prisma.OrderWhereInput = { ...orderScopeFor(identity), deletedAt: null };
   if (status) where.status = status.length === 1 ? status[0] : { in: status };
+  else if (open) where.status = { notIn: ["COMPLETED", "CANCELLED"] };
   if (priority) where.priority = priority;
   if (serviceType) where.serviceType = serviceType;
+  if (source) where.source = source;
+  if (owner && callCentre) where.operationsEmployeeId = owner === "me" ? identity.userId : null;
+  // The screen searched the hundred newest it had loaded; an older order was
+  // «not found» by its own number.
+  const matching = await searchOrderIds(q);
+  const scoped: Prisma.OrderWhereInput = matching ? { AND: [where, { id: { in: matching } }] } : where;
 
-  const include = {
-    governorate: { select: { name: true } },
-    timeline: { orderBy: { step: "asc" } },
-  } as const;
+  // Whoever answers the phones sees who holds an order and who refused it; a
+  // provider sees the job.
+  const present = async (rows: BoardOrder[]) =>
+    callCentre ? describeOrders(rows) : hideUntilAccepted(identity, rows.map(jobOnly));
 
   // Keyset paging — preferred. Offset paging over `createdAt desc` duplicates
   // and skips rows as new orders arrive between requests.
@@ -129,86 +151,61 @@ export const GET = withAuth({ roles: ROLES.STAFF }, async (req, _ctx, identity) 
 
     const rows = await prisma.order.findMany({
       ...keyset,
-      where: cursorWhere ? { AND: [where, cursorWhere] } : where,
-      include,
+      where: cursorWhere ? { AND: [scoped, cursorWhere] } : scoped,
+      include: BOARD_INCLUDE,
     });
 
     const { items, page: pageMeta } = toPage(rows, take);
-    return okList(items, pageMeta, { requestId });
+    return okList(await present(items), pageMeta, { requestId });
   }
 
   // Legacy offset mode — response shape unchanged for existing callers.
   const [orders, total] = await Promise.all([
     prisma.order.findMany({
-      where,
-      include,
+      where: scoped,
+      include: BOARD_INCLUDE,
       orderBy: { createdAt: "desc" },
       skip: (page - 1) * pageSize,
       take: pageSize,
     }),
-    prisma.order.count({ where }),
+    prisma.order.count({ where: scoped }),
   ]);
 
   return okList(
-    orders,
+    await present(orders),
     { nextCursor: null, hasMore: page * pageSize < total, limit: pageSize },
     { requestId, legacy: { total, page, pageSize } }
   );
 });
 
-// POST /api/orders — Create a new order.
+/** Without the other providers' names and phones — the order's own columns stay. */
+function jobOnly(o: BoardOrder) {
+  const {
+    assignedDoctor: _d,
+    assignedLab: _l,
+    assignedPharmacy: _p,
+    assignedRadiology: _r,
+    assignedNurse: _n,
+    assignedDriver: _v,
+    ...job
+  } = o;
+  void [_d, _l, _p, _r, _n, _v];
+  return job;
+}
+
+// POST /api/orders — «طلب هاتفي», an order taken over the phone.
 export const POST = withAuth({ roles: ROLES.OPERATIONS }, async (req, _ctx, identity) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
   const input = await parseBody(req, createOrderSchema);
-
-  // `Order.patientId` is a plain column — Prisma declares no relation to User,
-  // so the database will accept any string here. An order pinned to an id that
-  // is not a real patient is invisible to the person it belongs to: their
-  // bookings list, their medical file and the call-contacts lookup all resolve
-  // by this id and find nothing. Nothing else in the system reports it either;
-  // the row simply sits there looking valid.
-  const patient = await prisma.user.findUnique({
-    where: { id: input.patientId },
-    select: { id: true, isActive: true },
-  });
-  if (!patient) {
-    return fail(ErrorCode.NOT_FOUND, 404, "المريض غير موجود", { requestId });
-  }
-  if (!patient.isActive) {
-    return fail(ErrorCode.BUSINESS_RULE_VIOLATION, 422, "حساب المريض معطّل", { requestId });
-  }
-
   if (!(await isKnownGovernorate(input.destinationGovernorateId))) {
     return fail(ErrorCode.INVALID_REFERENCE, 422, "محافظة الوجهة غير موجودة", { requestId });
   }
-
-  const order = await prisma.order.create({
-    data: {
-      patientId: input.patientId,
-      patientName: input.patientName,
-      patientPhone: input.patientPhone,
-      serviceType: input.serviceType,
-      priority: input.priority,
-      source: input.source,
-      governorateId: input.governorateId ?? null,
-      area: input.area ?? null,
-      address: input.address ?? null,
-      paymentMethod: input.paymentMethod,
-      notes: input.notes ?? null,
-      ...tripColumns(input),
-      timeline: {
-        create: {
-          step: 1,
-          title: "تم إنشاء الطلب",
-          completedAt: new Date(),
-          // The call-centre employee who took the call — «المرسل» in the
-          // section's incoming table (answer #12).
-          completedBy: identity.userId,
-        },
-      },
-    },
-    include: { timeline: true },
-  });
-
-  return ok(order, { status: 201, requestId });
+  if (!(await isKnownGovernorate(input.governorateId))) {
+    return fail(ErrorCode.INVALID_REFERENCE, 422, "المحافظة غير موجودة", { requestId });
+  }
+  try {
+    return ok(await createPhoneOrder(input, identity.userId), { status: 201, requestId });
+  } catch (error) {
+    return orderFailure(error, requestId);
+  }
 });

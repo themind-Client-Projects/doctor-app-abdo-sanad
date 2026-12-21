@@ -6,7 +6,6 @@ import { FlaskConical } from "lucide-react";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
 import { useStageMutation } from "@/hooks/use-stage-mutation";
 import { apiFetch, useMutation } from "@/hooks/use-mutation";
-import { useRole } from "@/hooks/use-role";
 import { DataTable, type Column } from "@/components/data/data-table";
 import { Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
 import { PageHeader } from "@/components/data/crud-kit";
@@ -18,13 +17,13 @@ import {
   toResultsObject,
   type ResultRow,
 } from "@/components/features/clinical/result-rows";
-import {
-  PipelineStrip,
-  StageAdvance,
-  StagePill,
-  useStageCounts,
-  type Stage,
-} from "@/components/data/status-pipeline";
+import { PipelineStrip, StagePill } from "@/components/data/status-pipeline";
+import { ServerFilterBar } from "@/components/data/server-filter-bar";
+import { NextStageButton } from "@/components/features/clinical/next-stage-button";
+import { PatientCell } from "@/components/features/clinical/patient-cell";
+import { useServerFilters } from "@/hooks/use-server-filters";
+import { useWorklist } from "@/hooks/use-worklist";
+import { LAB_SENT, LAB_STAGES, type NextRung } from "@/lib/clinical-stages";
 import { formatDateTime } from "@/lib/format";
 
 // ─────────────────────────────────────────────────────────────
@@ -42,19 +41,10 @@ import { formatDateTime } from "@/lib/format";
 //     while the result itself existed nowhere — a stage that asserted a finding
 //     the record did not hold.
 //
-// The order picker offers only the lab's OWN assigned orders (`/api/orders` is
-// scoped by `orderScopeFor`), and `orderId` stays optional so a walk-in with no
-// order is still recordable.
+// A sample is linked to the lab's own assigned order, or to a doctor's request
+// in its incoming table — that link is how the result finds its patient. Both
+// stay optional, so a walk-in is still recordable.
 // ─────────────────────────────────────────────────────────────
-
-const STAGES: readonly Stage[] = [
-  { key: "received", label: "استلمت", tone: "info" },
-  { key: "in_lab", label: "وصلت المختبر", tone: "info" },
-  { key: "testing", label: "قيد الفحص", tone: "warning" },
-  { key: "ready", label: "النتيجة جاهزة", tone: "positive" },
-  { key: "sent_to_doctor", label: "أُرسلت للطبيب", tone: "positive" },
-  { key: "sent_to_patient", label: "أُرسلت للمريض", tone: "positive" },
-];
 
 type Sample = {
   id: string;
@@ -62,13 +52,17 @@ type Sample = {
   status: string;
   results: unknown;
   createdAt: string;
-  order: {
-    id: string;
-    orderNumber: string;
-    patientName: string;
-    patientPhone: string;
-  } | null;
+  order: { id: string; orderNumber: string } | null;
+  request: { id: string; summary: string } | null;
+  patient: { id: string; name: string | null; phone: string | null } | null;
+  doctorName: string | null;
+  next: NextRung;
 };
+
+/** A doctor's request in this lab's incoming table, waiting for its sample. */
+type Incoming = { sourceType: string; sourceId: string; orderId?: string | null; title: string; patient: { name: string | null; phone: string | null } };
+
+const EMPTY = { status: "", q: "" };
 
 type OpenOrder = {
   id: string;
@@ -79,8 +73,6 @@ type OpenOrder = {
 
 /** Assigned but not finished — what the lab is actually holding right now. */
 const OPEN_ORDER_STATUSES = "ASSIGNED,IN_TRANSIT,ARRIVED,IN_PROGRESS";
-
-const statusOf = (s: Sample) => s.status;
 
 // `?new=1` opens the intake form on arrival — the home page's "استلام عينة"
 // shortcut lands here. `useSearchParams` suspends, hence the boundary.
@@ -93,28 +85,20 @@ export default function LabSamplesPage() {
 }
 
 function SamplesScreen() {
-  const { partnerId } = useRole();
   const openNew = useSearchParams().get("new") === "1";
 
-  const { data, isLoading, error, refetch } = useDashboardData<Sample[]>({
+  const filters = useServerFilters(EMPTY);
+  const { data, isLoading, error, refetch, counts, summary, isPartial } = useWorklist<Sample>({
     url: "/api/lab-samples",
-    params: { limit: "100" },
+    params: filters.params,
     refreshInterval: 30_000,
   });
 
-  const [stage, setStage] = useState<string | null>(null);
   const [receiving, setReceiving] = useState(openNew);
   const [recording, setRecording] = useState<Sample | null>(null);
 
-  const counts = useStageCounts(data, STAGES, statusOf);
-
   const refresh = useCallback(() => void refetch(), [refetch]);
   const { setStage: advance, isPending } = useStageMutation("/api/lab-samples", refresh);
-
-  const rows = useMemo(
-    () => (stage ? (data ?? []).filter((s) => s.status === stage) : (data ?? [])),
-    [data, stage]
-  );
 
   const columns: Column<Sample>[] = useMemo(
     () => [
@@ -134,18 +118,8 @@ function SamplesScreen() {
       {
         key: "patient",
         header: "المريض",
-        render: (r) =>
-          r.order ? (
-            <div className="min-w-0">
-              <p className="truncate text-foreground">{r.order.patientName}</p>
-              <p className="truncate text-xs text-muted-foreground" dir="ltr">
-                #{r.order.orderNumber.slice(-8)}
-              </p>
-            </div>
-          ) : (
-            <span className="text-xs text-muted-foreground">عينة بلا طلب</span>
-          ),
-        sortValue: (r) => r.order?.patientName ?? "",
+        render: (r) => <PatientCell patient={r.patient} order={r.order} doctorName={r.doctorName} missing="عينة بلا طلب" />,
+        sortValue: (r) => r.patient?.name ?? "",
       },
       {
         key: "results",
@@ -164,7 +138,7 @@ function SamplesScreen() {
       {
         key: "status",
         header: "المرحلة",
-        render: (r) => <StagePill stages={STAGES} value={r.status} />,
+        render: (r) => <StagePill stages={LAB_STAGES} value={r.status} />,
       },
       {
         key: "createdAt",
@@ -190,19 +164,32 @@ function SamplesScreen() {
         action={{ label: "استلام عينة", onClick: () => setReceiving(true) }}
       />
 
-      <PipelineStrip stages={STAGES} counts={counts} active={stage} onSelect={setStage} />
+      <PipelineStrip
+        stages={LAB_STAGES}
+        counts={counts}
+        active={filters.values.status || null}
+        onSelect={(key) => filters.set("status", key ?? "")}
+        isLoading={!summary && !error}
+        error={summary ? null : error}
+      />
+
+      <ServerFilterBar
+        idPrefix="samples"
+        search={{ placeholder: "بحث بنوع العينة أو المريض أو الهاتف..." }}
+        values={filters.values}
+        onChange={(key, value) => filters.set(key as keyof typeof EMPTY, value)}
+        isActive={filters.isActive}
+        onReset={filters.reset}
+      />
 
       <DataTable
-        rows={rows}
+        rows={data}
         columns={columns}
         isLoading={isLoading}
         error={error}
         onRetry={refetch}
-        searchable={(r) =>
-          `${r.sampleType} ${r.order?.patientName ?? ""} ${r.order?.orderNumber ?? ""}`
-        }
-        searchPlaceholder="بحث بنوع العينة أو المريض..."
-        emptyMessage={stage ? "لا عينات في هذه المرحلة" : "لا عينات بعد"}
+        isPartial={isPartial}
+        emptyMessage={filters.isActive ? "لا نتائج مطابقة" : "لا عينات بعد"}
         actions={(r) => (
           <div className="flex items-center justify-end gap-1.5">
             <button
@@ -210,14 +197,20 @@ function SamplesScreen() {
               onClick={() => setRecording(r)}
               className="whitespace-nowrap rounded-lg border border-border px-2.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-accent"
             >
-              النتيجة
+              {LAB_SENT.includes(r.status) ? "تصحيح النتيجة" : "النتيجة"}
             </button>
-            <StageAdvance
-              stages={STAGES}
-              current={r.status}
-              onAdvance={(next) => void advance(r.id, next)}
+            <NextStageButton
+              next={r.next}
+              onAdvance={(key) => void advance(r.id, key)}
               disabled={isPending}
               label={`عينة ${r.sampleType}`}
+              confirm={
+                r.next && LAB_SENT.includes(r.next.key)
+                  ? r.next.key === "sent_to_patient"
+                    ? `تظهر الأرقام في «نتائجي» لدى ${r.patient?.name ?? "المريض"} ويصله إشعار. لا يمكن التراجع.`
+                    : `يصل إشعار بالنتيجة إلى ${r.doctorName ?? "الطبيب"}. لا يمكن التراجع.`
+                  : undefined
+              }
             />
           </div>
         )}
@@ -225,7 +218,6 @@ function SamplesScreen() {
 
       {receiving ? (
         <ReceiveDialog
-          labId={partnerId}
           onClose={() => setReceiving(false)}
           onDone={() => {
             setReceiving(false);
@@ -252,42 +244,51 @@ function SamplesScreen() {
 /* ------------------------------ استلام عينة ------------------------------- */
 
 function ReceiveDialog({
-  labId,
   onClose,
   onDone,
 }: {
-  labId: string | null;
   onClose: () => void;
   onDone: () => void;
 }) {
   const [sampleType, setSampleType] = useState("");
-  const [orderId, setOrderId] = useState("");
+  /** `order:<id>` or `request:<id>` — one list, since it is one question. */
+  const [link, setLink] = useState("");
 
   const { data: orders, isLoading } = useDashboardData<OpenOrder[]>({
     url: "/api/orders",
     params: { limit: "100", status: OPEN_ORDER_STATUSES },
   });
+  const { data: incoming } = useDashboardData<Incoming[]>({ url: "/api/incoming", params: { tab: "current" } });
 
+  // A doctor's request first: without it the result had no patient to reach.
   const options = useMemo(
-    () =>
-      (orders ?? []).map((o) => ({
-        value: o.id,
+    () => [
+      ...(incoming ?? [])
+        .filter((r) => r.sourceType === "prescription")
+        .map((r) => ({
+          value: `request:${r.sourceId}`,
+          label: r.patient.name ?? "مريض غير متاح",
+          hint: r.title,
+        })),
+      // The order «استلمت» opened for one of those requests is the same work.
+      ...(orders ?? []).filter((o) => !(incoming ?? []).some((r) => r.orderId === o.id)).map((o) => ({
+        value: `order:${o.id}`,
         label: o.patientName,
-        hint: `#${o.orderNumber.slice(-8)} — ${o.patientPhone}`,
+        hint: `طلب #${o.orderNumber.slice(-8)} — ${o.patientPhone}`,
       })),
-    [orders]
+    ],
+    [incoming, orders]
   );
 
   const { mutate: create, isPending } = useMutation(
     async () =>
       apiFetch("/api/lab-samples", {
         method: "POST",
+        // The lab is the session's own; the server takes it from there.
         body: JSON.stringify({
-          // Overridden server-side by the session's own partner — sent because
-          // the schema requires the field, never trusted.
-          labId: labId ?? "",
           sampleType: sampleType.trim(),
-          ...(orderId ? { orderId } : {}),
+          ...(link.startsWith("order:") ? { orderId: link.slice(6) } : {}),
+          ...(link.startsWith("request:") ? { prescriptionId: link.slice(8) } : {}),
         }),
       }),
     { successMessage: "تم تسجيل استلام العينة", onSuccess: onDone }
@@ -316,18 +317,18 @@ function ReceiveDialog({
       </Field>
 
       <Field
-        label="الطلب المرتبط"
+        label="لأي طلب"
         htmlFor="ls-order"
-        hint="اختياري — اتركه فارغاً لعيّنة حضورية بلا طلب"
+        hint="طلب طبيب وصلك، أو طلب مُسند إليك. بلا طلب لا تصل النتيجة إلى مريض ولا طبيب"
       >
         <SearchableSelect
           id="ls-order"
-          value={orderId}
+          value={link}
           options={options}
-          onChange={setOrderId}
+          onChange={setLink}
           placeholder={isLoading ? "جارِ التحميل..." : "— بلا طلب —"}
           searchPlaceholder="ابحث بالمريض أو رقم الطلب..."
-          emptyMessage="لا طلبات مسندة إليك حالياً"
+          emptyMessage="لا طلبات لديك حالياً"
           disabled={isLoading}
         />
       </Field>
@@ -350,8 +351,11 @@ function ResultDialog({
   const [rows, setRows] = useState<ResultRow[]>(
     existing.length > 0 ? existing : [{ name: "", value: "" }]
   );
-  /** Publishing is the point of recording — offered, not forced. */
-  const [markReady, setMarkReady] = useState(sample.status !== "ready");
+  /** Offered from «قيد الفحص» only: that is where the next rung is «جاهزة». */
+  const canPublish = sample.status === "testing";
+  const [markReady, setMarkReady] = useState(true);
+  /** Already with the doctor or the patient: a change is a correction. */
+  const correcting = LAB_SENT.includes(sample.status);
 
   const { mutate: save, isPending } = useMutation<
     { order?: { advanced: boolean; reason: string | null } | null },
@@ -362,11 +366,11 @@ function ResultDialog({
         method: "PATCH",
         body: JSON.stringify({
           results: toResultsObject(rows),
-          ...(markReady ? { status: "ready" } : {}),
+          ...(canPublish && markReady ? { status: "ready" } : {}),
         }),
       }),
     {
-      successMessage: "تم حفظ النتيجة",
+      successMessage: correcting ? "حُفظ التصحيح وأُبلغ به" : "تم حفظ النتيجة",
       onSuccess: onDone,
     }
   );
@@ -374,17 +378,22 @@ function ResultDialog({
   return (
     <FormDialog
       open
-      title="نتيجة الفحص"
-      description={sample.order ? sample.order.patientName : sample.sampleType}
+      title={correcting ? "تصحيح النتيجة" : "نتيجة الفحص"}
+      description={sample.patient?.name ?? sample.sampleType}
       onClose={onClose}
       onSubmit={() => void save()}
       isPending={isPending}
       submitDisabled={!resultsComplete(rows)}
-      submitLabel="حفظ النتيجة"
+      submitLabel={correcting ? "حفظ التصحيح" : "حفظ النتيجة"}
     >
+      {correcting ? (
+        <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-300">
+          أُرسلت هذه النتيجة. يُسجَّل ما كان وما صار، ويصل المريضَ والطبيبَ إشعار بالتصحيح.
+        </p>
+      ) : null}
       <ResultRows value={rows} onChange={setRows} disabled={isPending} />
 
-      {sample.status !== "ready" ? (
+      {canPublish ? (
         <label className="flex items-center gap-2 text-sm text-foreground">
           <input
             type="checkbox"
@@ -392,7 +401,7 @@ function ResultDialog({
             checked={markReady}
             onChange={(e) => setMarkReady(e.target.checked)}
           />
-          نقل العينة إلى «النتيجة جاهزة» وإعلام الطلب المرتبط
+          نقل العينة إلى «النتيجة جاهزة» وإبلاغ المريض
         </label>
       ) : null}
     </FormDialog>

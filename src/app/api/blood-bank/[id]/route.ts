@@ -4,29 +4,9 @@ import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { OPEN_BLOOD_STATUSES } from "@/lib/blood-donor";
 import { parseBody } from "@/lib/validation";
 import { changesOf, logAction } from "@/server/services/audit";
-import { REQUESTER_FIELDS_MESSAGE, updateBloodBankRequestSchema } from "@/server/services/blood-bank";
+import { REQUESTER_FIELDS_MESSAGE, bloodNotices, updateBloodBankRequestSchema } from "@/server/services/blood-bank";
 
 type Ctx = { params: Promise<{ id: string }> };
-
-// GET /api/blood-bank/[id] — one request.
-//
-// The list is the only way this record could be read, and the list is capped.
-// A staff member following up on a case from a phone call had no way to open it
-// by id, and neither did the mobile client.
-export const GET = withAuth<Ctx>({ roles: ROLES.OPERATIONS }, async (req, { params }) => {
-  const requestId = req.headers.get("x-request-id") ?? undefined;
-  const { id } = await params;
-
-  const data = await prisma.bloodBankRequest.findUnique({
-    where: { id },
-    include: { governorate: { select: { id: true, name: true } } },
-  });
-  if (!data) {
-    return fail(ErrorCode.NOT_FOUND, 404, "الطلب غير موجود", { requestId });
-  }
-
-  return ok(data, { requestId });
-});
 
 // PATCH /api/blood-bank/[id] — Update a request (req L433-443).
 export const PATCH = withAuth<Ctx>(
@@ -78,16 +58,39 @@ export const PATCH = withAuth<Ctx>(
     // A match names a donor from the approved list, not any id a client sends.
     if (input.donorId && input.donorId !== existing.donorId) {
       const donor = await prisma.bloodBankRequest.findFirst({
-        where: { id: input.donorId, requestType: "DONOR", approvedAt: { not: null }, status: { not: "cancelled" } },
-        select: { id: true },
+        where: { id: input.donorId, requestType: "DONOR", approvedAt: { not: null }, available: true, status: { not: "cancelled" } },
+        select: { bloodType: true },
       });
-      if (!donor) return fail(ErrorCode.INVALID_REFERENCE, 422, "المتبرع غير معتمد أو لم يعد في القائمة", { requestId });
+      if (!donor) return fail(ErrorCode.INVALID_REFERENCE, 422, "المتبرع غير معتمد أو غير متاح الآن", { requestId });
+      // The same group only. Which others would do is a doctor's call, never
+      // the app's: such a donor is written in by name.
+      if (donor.bloodType !== (input.bloodType ?? existing.bloodType)) {
+        return fail(ErrorCode.BUSINESS_RULE_VIOLATION, 422, "فصيلة المتبرع ليست الفصيلة المطلوبة", { requestId });
+      }
     }
 
-    // `broadcastAt` is DERIVED, never sent: it records when the case actually
-    // went out to donors, so letting a client supply it would allow a timestamp
-    // that disagrees with the status it is supposed to evidence.
-    const broadcastAt = input.status === "broadcast" ? new Date() : undefined;
+    // The stages describe a REQUEST. A donor's form is live or withdrawn, and
+    // one marked «تم التسليم» dropped out of nothing and meant nothing.
+    if (merged.requestType === "DONOR" && input.status && input.status !== existing.status && !["new", "cancelled"].includes(input.status)) {
+      return fail(ErrorCode.BUSINESS_RULE_VIOLATION, 422, "استمارة المتبرع تُعتمد أو تُلغى فقط", { requestId });
+    }
+    // «تم إيجاد متبرع» is what the patient reads, so there has to be one.
+    const donorId = input.donorId === undefined ? existing.donorId : input.donorId;
+    const donorName = input.donorName === undefined ? existing.donorName : input.donorName;
+    if (
+      merged.requestType === "REQUESTER" &&
+      input.status &&
+      input.status !== existing.status &&
+      ["matched", "fulfilled"].includes(input.status) &&
+      !donorId &&
+      !donorName
+    ) {
+      return fail(ErrorCode.BUSINESS_RULE_VIOLATION, 422, "حدّد المتبرع أولاً", { requestId });
+    }
+
+    // `broadcastAt` is DERIVED, never sent: when the calls to donors began.
+    // Only on the change — saving any other field used to move it.
+    const broadcastAt = input.status === "broadcast" && existing.status !== "broadcast" ? new Date() : undefined;
 
     // `undefined` leaves a column untouched in Prisma.
     const data = await prisma.$transaction(async (tx) => {
@@ -153,6 +156,7 @@ export const PATCH = withAuth<Ctx>(
       }
       return updated;
     }, TX_OPTIONS);
+    await bloodNotices(existing, data);
 
     return ok(data, { requestId });
   }

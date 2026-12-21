@@ -9,6 +9,8 @@ import { Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
 import { PageHeader, Pill } from "@/components/data/crud-kit";
 import { OrderRequestDetails, hasRequestDetails } from "@/components/features/orders/order-request-details";
 import { formatCurrency, formatDateTime, formatTime } from "@/lib/format";
+import { ORDER_STATUS_LABELS, labelOf } from "@/lib/labels";
+import { publicPhone } from "@/lib/phone";
 
 // ─────────────────────────────────────────────────────────────
 // زياراتي / رحلاتي — owner's answers #33–#38.
@@ -49,6 +51,7 @@ type Row = {
   cashCollectedAt: string | null;
   sender: { label: string; name: string | null } | null;
   status: string;
+  held: boolean;
   next: { code: string; label: string } | null;
 };
 
@@ -105,8 +108,8 @@ export function FieldWorkScreen({ kind }: { kind: "visits" | "trips" }) {
         <div className="min-w-0">
           <p className="truncate font-medium text-foreground">{r.patientName}</p>
           {r.patientPhone ? (
-            <a href={`tel:${r.patientPhone}`} className="text-xs text-primary hover:underline" dir="ltr">
-              {r.patientPhone}
+            <a href={`tel:${publicPhone(r.patientPhone)}`} className="text-xs text-primary hover:underline" dir="ltr">
+              {publicPhone(r.patientPhone)}
             </a>
           ) : null}
         </div>
@@ -267,7 +270,9 @@ export function FieldWorkScreen({ kind }: { kind: "visits" | "trips" }) {
                     {r.next.label}
                   </button>
                 ) : (
-                  <Pill tone="neutral">{r.status}</Pill>
+                  <Pill tone="warning">
+                    {r.held ? "معلّق — انتظر مركز الاتصال" : labelOf(ORDER_STATUS_LABELS, r.status)}
+                  </Pill>
                 )
         }
       />

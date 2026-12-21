@@ -18,8 +18,8 @@ import { signAccessToken } from "@/lib/tokens";
  * platform role, and that a pharmacy cannot reassign its own work.
  */
 
+const started = new Date();
 let prescriptionId: string | null = null;
-let originalPharmacyId: string | null = null;
 
 function req(url: string, init: { method: string; body?: unknown; bearer: string }) {
   return new NextRequest(`http://localhost${url}`, {
@@ -48,10 +48,8 @@ async function tokenFor(where: object) {
 
 afterAll(async () => {
   if (prescriptionId) {
-    await prisma.prescription.update({
-      where: { id: prescriptionId },
-      data: { pharmacyId: originalPharmacyId },
-    });
+    await prisma.notification.deleteMany({ where: { createdAt: { gte: started }, type: "prescription_update" } });
+    await prisma.prescription.delete({ where: { id: prescriptionId } });
   }
 });
 
@@ -62,13 +60,18 @@ describe("routing a prescription to a pharmacy", () => {
       where: { type: "PHARMACY", deletedAt: null },
       select: { id: true },
     });
-    const rx = await prisma.prescription.findFirst({ select: { id: true, pharmacyId: true } });
-    if (!ops || !pharmacy || !rx) {
+    const like = await prisma.prescription.findFirst({ select: { doctorId: true, patientId: true } });
+    if (!ops || !pharmacy || !like) {
       console.warn("SKIP: no ops, pharmacy or prescription fixture");
       return;
     }
+    // Its own row: only a prescription left to the call centre, and not yet
+    // taken up, is theirs to place.
+    const rx = await prisma.prescription.create({
+      data: { ...like, medications: [{ name: "باراسيتامول" }], routeVia: "CALL_CENTRE", sentAt: new Date() },
+      select: { id: true },
+    });
     prescriptionId = rx.id;
-    originalPharmacyId = rx.pharmacyId;
 
     const { PATCH } = await import("@/app/api/prescriptions/[id]/route");
     const res = await PATCH(

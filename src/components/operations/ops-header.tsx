@@ -1,99 +1,133 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { Moon, Sun, Clock } from "lucide-react";
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { Clock, Menu, Moon, Sun } from "lucide-react";
 import { useDarkMode } from "@/hooks/use-dark-mode";
+import { useDashboardData } from "@/hooks/use-dashboard-data";
+import { apiFetch, useMutation } from "@/hooks/use-mutation";
+import { useRole } from "@/hooks/use-role";
 import { GlobalSearch, NotificationBell } from "@/components/shared/header-menus";
-import { formatDateTime } from "@/lib/format";
+import { formatDateTime, formatNumber } from "@/lib/format";
+import { USER_ROLE_LABELS, labelOf } from "@/lib/labels";
+import { CHOICES, PRESENCE, type PresenceKey } from "./presence";
 
 // ─────────────────────────────────────────────────────────────
-// Section 1: Operations Header (req L273-284) — 9 elements
-// اسم الموظف, الدور, الحالة, طلبات جديدة, طلبات متأخرة,
-// الوقت والتاريخ, البحث, الإشعارات, الوضع الليلي
+// الشريط العلوي (req L273-284) — اسم الموظف، الدور، الحالة، الطلبات الجديدة،
+// المتأخرة، الوقت والتاريخ، البحث، الإشعارات، الوضع الليلي.
+//
+// It existed and was never mounted, for want of its two counts; and its status
+// button changed only the browser it was pressed in.
 // ─────────────────────────────────────────────────────────────
 
-interface OpsHeaderProps {
-  employeeName: string;
-  role: string;
-  newOrders: number;
-  delayedOrders: number;
-}
+type Me = { availability: (typeof CHOICES)[number]; newOrders: number; heldOrders: number };
 
-type EmployeeStatus = "available" | "busy" | "break";
-
-const statusConfig: Record<EmployeeStatus, { label: string; color: string }> = {
-  available: { label: "متاح", color: "bg-emerald-500" },
-  busy: { label: "مشغول", color: "bg-red-500" },
-  break: { label: "استراحة", color: "bg-amber-500" },
+/** `#WR-0103` in a notice opens that order. */
+const orderIn = (n: { body: string }) => {
+  const no = /#(WR-\d+)/.exec(n.body)?.[1];
+  return no ? `/operations/orders?q=${no}` : null;
 };
 
-export function OpsHeader({ employeeName, role, newOrders, delayedOrders }: OpsHeaderProps) {
+export function OpsHeader({ onOpenNav }: { onOpenNav: () => void }) {
+  const { userName, role } = useRole();
   const { isDark, toggle, mounted } = useDarkMode();
-  const [status, setStatus] = useState<EmployeeStatus>("available");
-  const [currentTime, setCurrentTime] = useState("");
+  const { data: me, refetch } = useDashboardData<Me>({ url: "/api/operations/me", refreshInterval: 30_000 });
+  const { mutate: setStatus, isPending } = useMutation(
+    async (availability: string) =>
+      apiFetch("/api/operations/me", { method: "PATCH", body: JSON.stringify({ availability }) }),
+    { successMessage: "تغيّرت حالتك — يراها زملاؤك عند تحويل طلب", onSuccess: () => void refetch() }
+  );
 
+  const [now, setNow] = useState("");
   useEffect(() => {
-    const tick = () => setCurrentTime(formatDateTime(new Date()));
+    const tick = () => setNow(formatDateTime(new Date()));
     tick();
-    const id = setInterval(tick, 30000);
+    const id = setInterval(tick, 30_000);
     return () => clearInterval(id);
   }, []);
 
+  const status: PresenceKey = me?.availability ?? "AVAILABLE";
+
   return (
-    <header className="sticky top-0 z-30 h-14 border-b border-border bg-card/95 backdrop-blur-sm px-4 flex items-center justify-between gap-3" dir="rtl">
-      {/* Right: employee info (L276-278) */}
-      <div className="flex items-center gap-3">
-        <div className="flex h-8 w-8 items-center justify-center rounded-full bg-blue-600 text-white text-sm font-bold">
-          {employeeName.charAt(0)}
-        </div>
-        <div className="hidden sm:block">
-          <span className="text-sm font-medium text-foreground block leading-tight">{employeeName}</span>
-          <span className="text-[10px] text-muted-foreground">{role}</span>
-        </div>
-        {/* Status toggle (L278) */}
-        <button
-          onClick={() => setStatus(status === "available" ? "busy" : status === "busy" ? "break" : "available")}
-          className="flex items-center gap-1.5 rounded-full border border-border px-2.5 py-1 text-[10px] font-medium text-foreground hover:bg-accent transition-colors"
+    <header className="sticky top-0 z-30 flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-card/95 px-3 py-2 backdrop-blur-sm print:hidden sm:px-4">
+      <button
+        type="button"
+        onClick={onOpenNav}
+        className="rounded-lg p-2 text-muted-foreground hover:bg-accent lg:hidden"
+        aria-label="فتح القائمة"
+      >
+        <Menu size={20} />
+      </button>
+
+      <div className="hidden leading-tight sm:block">
+        <span className="block text-sm font-medium text-foreground">{userName}</span>
+        <span className="block text-[11px] text-muted-foreground">{role ? labelOf(USER_ROLE_LABELS, role) : ""}</span>
+      </div>
+
+      <label className="flex items-center gap-1.5 rounded-full border border-border px-2.5 py-1">
+        <span className={`h-2 w-2 shrink-0 rounded-full ${PRESENCE[status].dot}`} aria-hidden />
+        <span className="sr-only">حالتك</span>
+        <select
+          value={status}
+          disabled={isPending || !me}
+          onChange={(e) => void setStatus(e.target.value)}
+          className="bg-transparent text-xs font-medium text-foreground outline-none disabled:opacity-60"
         >
-          <span className={`h-2 w-2 rounded-full ${statusConfig[status].color}`} />
-          {statusConfig[status].label}
-        </button>
-      </div>
+          {CHOICES.map((c) => (
+            <option key={c} value={c}>
+              {PRESENCE[c].label}
+            </option>
+          ))}
+        </select>
+      </label>
 
-      {/* Center: counts + time (L279-281) */}
-      <div className="flex items-center gap-4">
-        <div className="flex items-center gap-1.5 rounded-lg bg-blue-100 dark:bg-blue-900/30 px-2.5 py-1">
-          <span className="text-xs font-bold text-blue-700 dark:text-blue-300">{newOrders}</span>
-          <span className="text-[10px] text-blue-600 dark:text-blue-400">جديدة</span>
-        </div>
-        {delayedOrders > 0 && (
-          <div className="flex items-center gap-1.5 rounded-lg bg-red-100 dark:bg-red-900/30 px-2.5 py-1 animate-pulse">
-            <span className="text-xs font-bold text-red-700 dark:text-red-300">{delayedOrders}</span>
-            <span className="text-[10px] text-red-600 dark:text-red-400">متأخرة</span>
-          </div>
-        )}
-        <div className="hidden md:flex items-center gap-1 text-xs text-muted-foreground">
-          <Clock size={12} />
-          <span>{currentTime}</span>
-        </div>
-      </div>
+      <Count href="/operations/orders?status=NEW" value={me?.newOrders} label="جديدة" tone="blue" />
+      <Count href="/operations/orders?status=DELAYED" value={me?.heldOrders} label="معلّقة" tone="red" />
 
-      {/* Left: search, notifications, dark mode (L282-284)
-          Both were bare buttons with no handler — and the bell carried a REAL
-          unread count, so operations saw a red badge it could not open. */}
-      <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
-        <GlobalSearch />
-        <NotificationBell />
-        <button onClick={toggle} className="flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent transition-colors">
+      <span className="hidden items-center gap-1 text-xs text-muted-foreground xl:flex">
+        <Clock size={12} aria-hidden />
+        {now}
+      </span>
+
+      <div className="ms-auto flex items-center gap-1">
+        <button
+          type="button"
+          onClick={toggle}
+          aria-label={!mounted ? "تبديل المظهر" : isDark ? "الوضع النهاري" : "الوضع الليلي"}
+          className="flex h-9 w-9 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        >
           {!mounted ? (
-            <span className="block h-[16px] w-[16px]" aria-hidden="true" />
+            <span className="block h-[18px] w-[18px]" aria-hidden="true" />
           ) : isDark ? (
-            <Sun size={16} />
+            <Sun size={18} />
           ) : (
-            <Moon size={16} />
+            <Moon size={18} />
           )}
         </button>
+        <NotificationBell hrefOf={orderIn} />
+      </div>
+
+      {/* Its own line on a phone, where beside the rest it had no width left. */}
+      <div className="w-full md:order-none md:w-72">
+        <GlobalSearch />
       </div>
     </header>
+  );
+}
+
+const TONES = {
+  blue: "bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300",
+  red: "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300",
+} as const;
+
+function Count({ href, value, label, tone }: { href: string; value: number | undefined; label: string; tone: keyof typeof TONES }) {
+  return (
+    <Link
+      href={href}
+      className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] transition-opacity hover:opacity-80 ${TONES[tone]}`}
+    >
+      <span className="text-xs font-bold tabular-nums">{value === undefined ? "—" : formatNumber(value)}</span>
+      {label}
+    </Link>
   );
 }

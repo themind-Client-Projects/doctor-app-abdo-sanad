@@ -24,65 +24,17 @@ const listQuerySchema = paginationSchema.extend({
   limit: z.coerce.number().int().min(1).max(100).optional(),
   /** Restrict to partners selling through one storefront. */
   channel: z.enum(["DIRECT", "SANAD", "COMPLEX"]).optional(),
-  /** Attach each partner's live workload — see `attachActiveLoad`. */
-  withLoad: z.coerce.boolean().optional(),
   /** «المؤرشفون» — retired partners only. The owner's; dispatch never sees one. */
   archived: z.enum(["true", "false"]).optional(),
 });
 
-/** Which order column records an assignment to a partner of this type. */
-const ASSIGNMENT_COLUMN = {
-  NURSE: "assignedNurseId",
-  DRIVER: "assignedDriverId",
-  LAB: "assignedLabId",
-  PHARMACY: "assignedPharmacyId",
-  RADIOLOGY: "assignedRadiologyId",
-} as const;
-
-/** Assigned but not yet finished — i.e. what the partner is holding right now. */
-const OPEN_STATUSES = ["ASSIGNED", "IN_TRANSIT", "ARRIVED", "IN_PROGRESS"] as const;
-
-/**
- * Adds `activeOrders` — how many open orders each partner is currently holding.
- *
- * Dispatch needs to answer "who is free?" and the dispatch screen used to answer
- * it with a `currentTasks` field that does not exist on Partner, so every row
- * read 0. The number is real and cheap: one grouped count over the assignment
- * column, scoped to the ids already on the page.
- *
- * `totalTasks` on the partner is the lifetime figure and stays what it was.
- */
-async function attachActiveLoad<T extends { id: string }>(
-  rows: T[],
-  type: keyof typeof ASSIGNMENT_COLUMN
-): Promise<(T & { activeOrders: number })[]> {
-  if (rows.length === 0) return [];
-
-  const column = ASSIGNMENT_COLUMN[type];
-  const ids = rows.map((r) => r.id);
-
-  const grouped = await prisma.order.groupBy({
-    by: [column],
-    where: { [column]: { in: ids }, status: { in: [...OPEN_STATUSES] } },
-    _count: { _all: true },
-  });
-
-  const load = new Map<string, number>();
-  for (const g of grouped) {
-    const partnerId = (g as Record<string, unknown>)[column];
-    if (typeof partnerId === "string") load.set(partnerId, g._count._all);
-  }
-
-  return rows.map((r) => ({ ...r, activeOrders: load.get(r.id) ?? 0 }));
-}
-
 // GET /api/partners — List all partners (req L128-182).
-// Dispatch (OPERATIONS) needs to read partners to assign orders.
+// The dispatch centre has its own list: /api/operations/providers.
 export const GET = withAuth({ roles: ROLES.OPERATIONS }, async (req, _ctx, identity) => {
   // Clamped by `paginationSchema`: pageSize was unbounded and a non-numeric
   // ?page produced skip: NaN.
   const requestId = req.headers.get("x-request-id") ?? undefined;
-  const { page, pageSize, type, status, cursor, limit, channel, withLoad, archived } = parseQuery(
+  const { page, pageSize, type, status, cursor, limit, channel, archived } = parseQuery(
     req.nextUrl.searchParams,
     listQuerySchema
   );
@@ -90,12 +42,6 @@ export const GET = withAuth({ roles: ROLES.OPERATIONS }, async (req, _ctx, ident
   if (archived === "true" && identity.role !== "SUPER_ADMIN") {
     return fail(ErrorCode.FORBIDDEN, 403, "الشركاء المؤرشفون من صلاحية الإدارة", { requestId });
   }
-
-  // Only meaningful for the five assignable types — a DOCTOR is not dispatched.
-  const loadType =
-    withLoad && type && type in ASSIGNMENT_COLUMN
-      ? (type as keyof typeof ASSIGNMENT_COLUMN)
-      : null;
 
   const where: Prisma.PartnerWhereInput = {
     // Partners are retired by soft-delete, so historical orders keep naming who
@@ -146,11 +92,7 @@ export const GET = withAuth({ roles: ROLES.OPERATIONS }, async (req, _ctx, ident
     });
 
     const { items, page: pageMeta } = toPage(rows, take);
-    // After `toPage`, so the count is only run for rows actually returned.
-    const shown = present(items);
-    return okList(loadType ? await attachActiveLoad(shown, loadType) : shown, pageMeta, {
-      requestId,
-    });
+    return okList(present(items), pageMeta, { requestId });
   }
 
   // Legacy offset mode — response shape unchanged for existing callers.
@@ -165,9 +107,8 @@ export const GET = withAuth({ roles: ROLES.OPERATIONS }, async (req, _ctx, ident
     prisma.partner.count({ where }),
   ]);
 
-  const shown = present(partners);
   return okList(
-    loadType ? await attachActiveLoad(shown, loadType) : shown,
+    present(partners),
     { nextCursor: null, hasMore: page * pageSize < total, limit: pageSize },
     { requestId, legacy: { total, page, pageSize } }
   );

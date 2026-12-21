@@ -7,22 +7,11 @@ import { apiFetch, useMutation } from "@/hooks/use-mutation";
 import { FormDialog, fieldClass } from "@/components/data/form-dialog";
 import { Pill } from "@/components/data/crud-kit";
 import { LoadError } from "@/components/shared/load-error";
+import { EQUIPMENT_TYPE_LABELS } from "@/lib/labels";
 
 /** أنواع الأجهزة في مركز الأشعة (req L166). */
 
 type Device = { id: string; name: string; type: string; isActive: boolean };
-
-/** As the table stores them. A type outside this list is shown as written. */
-const TYPES: Record<string, string> = {
-  "X-Ray": "أشعة سينية",
-  CT: "مفراس (أشعة مقطعية)",
-  MRI: "رنين مغناطيسي",
-  Ultrasound: "سونار",
-  Mammography: "ماموغراف",
-  Fluoroscopy: "أشعة ملونة",
-  Panorama: "بانوراما أسنان",
-  DEXA: "قياس كثافة العظم",
-};
 
 export function EquipmentPanel({ partnerId }: { partnerId: string }) {
   const url = `/api/partners/${partnerId}/equipment`;
@@ -71,7 +60,7 @@ export function EquipmentPanel({ partnerId }: { partnerId: string }) {
       >
         <select aria-label="نوع الجهاز" className={fieldClass} value={type} onChange={(e) => setType(e.target.value)}>
           <option value="">— نوع الجهاز —</option>
-          {Object.entries(TYPES).map(([value, label]) => (
+          {Object.entries(EQUIPMENT_TYPE_LABELS).map(([value, label]) => (
             <option key={value} value={value}>
               {label}
             </option>
@@ -103,7 +92,7 @@ export function EquipmentPanel({ partnerId }: { partnerId: string }) {
             <li key={d.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
               <span className="min-w-0">
                 <span className="block truncate text-sm text-foreground">{d.name}</span>
-                <span className="text-xs text-muted-foreground">{TYPES[d.type] ?? d.type}</span>
+                <span className="text-xs text-muted-foreground">{EQUIPMENT_TYPE_LABELS[d.type] ?? d.type}</span>
               </span>
               <span className="flex items-center gap-2">
                 <Pill tone={d.isActive ? "positive" : "neutral"}>{d.isActive ? "يعمل" : "متوقف"}</Pill>

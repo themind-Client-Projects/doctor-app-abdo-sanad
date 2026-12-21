@@ -33,7 +33,11 @@ const listQuerySchema = z.object({
   to: z.preprocess(emptyToUndefined, z.coerce.date().optional()),
 });
 
-export const GET = withAuth({ roles: ROLES.STAFF }, async (req, _ctx, identity) => {
+/** Every provider's wallet movements are the owner's; a provider reads their
+ *  own. The call centre is neither, and read them all. */
+const LEDGER_READERS = ROLES.STAFF.filter((r) => r !== "OPERATIONS");
+
+export const GET = withAuth({ roles: LEDGER_READERS }, async (req, _ctx, identity) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
   const { cursor, limit, partnerId, type, kind, q, from, to } = parseQuery(
     req.nextUrl.searchParams,

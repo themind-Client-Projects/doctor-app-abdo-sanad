@@ -68,7 +68,7 @@ function providerOf(order: Record<string, unknown>): AssignedPartner {
   return null;
 }
 
-export const GET = withAuth({ roles: ROLES.OPERATIONS }, async (req) => {
+export const GET = withAuth({ roles: ROLES.ADMIN }, async (req) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
   const { view, q, state, status, from, to, cursor, limit } = parseQuery(req.nextUrl.searchParams, querySchema);
 

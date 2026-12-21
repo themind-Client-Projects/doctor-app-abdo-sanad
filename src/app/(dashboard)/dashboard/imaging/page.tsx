@@ -6,18 +6,17 @@ import { FileText, ImageIcon, ScanLine } from "lucide-react";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
 import { useStageMutation } from "@/hooks/use-stage-mutation";
 import { apiFetch, useMutation } from "@/hooks/use-mutation";
-import { useRole } from "@/hooks/use-role";
 import { DataTable, type Column } from "@/components/data/data-table";
 import { Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
 import { PageHeader } from "@/components/data/crud-kit";
 import { SearchableSelect } from "@/components/data/searchable-select";
-import {
-  PipelineStrip,
-  StageAdvance,
-  StagePill,
-  useStageCounts,
-  type Stage,
-} from "@/components/data/status-pipeline";
+import { PipelineStrip, StagePill } from "@/components/data/status-pipeline";
+import { ServerFilterBar } from "@/components/data/server-filter-bar";
+import { NextStageButton } from "@/components/features/clinical/next-stage-button";
+import { PatientCell } from "@/components/features/clinical/patient-cell";
+import { useServerFilters } from "@/hooks/use-server-filters";
+import { useWorklist } from "@/hooks/use-worklist";
+import { RADIOLOGY_SENT, RADIOLOGY_STAGES, imageLinks, radiologyStagesFor, sendReportText, type NextRung } from "@/lib/clinical-stages";
 import { formatDateTime } from "@/lib/format";
 
 // ─────────────────────────────────────────────────────────────
@@ -37,15 +36,7 @@ import { formatDateTime } from "@/lib/format";
 // than an honest field. A centre pastes the link its PACS or viewer produces.
 // ─────────────────────────────────────────────────────────────
 
-const STAGES: readonly Stage[] = [
-  { key: "scheduled", label: "الموعد", tone: "info" },
-  { key: "imaged", label: "تم التصوير", tone: "info" },
-  { key: "report_ready", label: "التقرير الطبي", tone: "warning" },
-  { key: "images_attached", label: "الصور المرفقة", tone: "positive" },
-  { key: "sent_to_doctor", label: "أُرسلت للطبيب", tone: "positive" },
-];
-
-type Request = {
+type Study = {
   id: string;
   requestType: string;
   equipmentType: string | null;
@@ -53,8 +44,16 @@ type Request = {
   status: string;
   report: string | null;
   images: unknown;
-  order: { orderNumber: string; patientName: string } | null;
+  order: { id: string; orderNumber: string } | null;
+  patient: { id: string; name: string | null; phone: string | null } | null;
+  doctorName: string | null;
+  next: NextRung;
 };
+
+/** A doctor's request in this centre's incoming table, waiting for its study. */
+type Incoming = { sourceType: string; sourceId: string; orderId?: string | null; title: string; patient: { name: string | null; phone: string | null } };
+
+const EMPTY = { status: "", q: "" };
 
 type OpenOrder = {
   id: string;
@@ -65,12 +64,6 @@ type OpenOrder = {
 
 /** Assigned but not finished — what the centre is actually holding. */
 const OPEN_ORDER_STATUSES = "ASSIGNED,IN_TRANSIT,ARRIVED,IN_PROGRESS";
-
-const statusOf = (r: Request) => r.status;
-
-/** A Json column — a malformed row must render as "no images", never throw. */
-const readImages = (value: unknown): string[] =>
-  Array.isArray(value) ? value.filter((u): u is string => typeof u === "string") : [];
 
 // `?new=1` opens the booking form on arrival — the home page's "حجز فحص"
 // shortcut lands here. `useSearchParams` suspends, hence the boundary.
@@ -83,45 +76,28 @@ export default function ImagingPage() {
 }
 
 function ImagingScreen() {
-  const { partnerId } = useRole();
   const openNew = useSearchParams().get("new") === "1";
 
-  const { data, isLoading, error, refetch } = useDashboardData<Request[]>({
+  const filters = useServerFilters(EMPTY);
+  const { data, isLoading, error, refetch, counts, summary, isPartial } = useWorklist<Study>({
     url: "/api/radiology-requests",
-    params: { limit: "100" },
+    params: filters.params,
     refreshInterval: 30_000,
   });
 
-  const [stage, setStage] = useState<string | null>(null);
   const [booking, setBooking] = useState(openNew);
-  const [reporting, setReporting] = useState<Request | null>(null);
-  const counts = useStageCounts(data, STAGES, statusOf);
+  const [reporting, setReporting] = useState<Study | null>(null);
 
   const refresh = useCallback(() => void refetch(), [refetch]);
   const { setStage: advance, isPending } = useStageMutation("/api/radiology-requests", refresh);
 
-  const rows = useMemo(
-    () => (stage ? (data ?? []).filter((r) => r.status === stage) : (data ?? [])),
-    [data, stage]
-  );
-
-  const columns: Column<Request>[] = useMemo(
+  const columns: Column<Study>[] = useMemo(
     () => [
       {
         key: "patient",
         header: "المريض",
-        render: (r) =>
-          r.order ? (
-            <div className="min-w-0">
-              <p className="truncate font-medium text-foreground">{r.order.patientName}</p>
-              <p className="truncate font-mono text-xs text-muted-foreground" dir="ltr">
-                #{r.order.orderNumber.slice(-8)}
-              </p>
-            </div>
-          ) : (
-            <span className="text-xs text-muted-foreground">بلا طلب مرتبط</span>
-          ),
-        sortValue: (r) => r.order?.patientName ?? "",
+        render: (r) => <PatientCell patient={r.patient} order={r.order} doctorName={r.doctorName} missing="فحص بلا طلب" />,
+        sortValue: (r) => r.patient?.name ?? "",
       },
       {
         key: "requestType",
@@ -149,14 +125,14 @@ function ImagingScreen() {
       {
         key: "status",
         header: "المرحلة",
-        render: (r) => <StagePill stages={STAGES} value={r.status} />,
+        render: (r) => <StagePill stages={radiologyStagesFor(r)} value={r.status} />,
       },
       {
         key: "attachments",
         header: "المرفقات",
         secondary: true,
         render: (r) => {
-          const images = readImages(r.images).length;
+          const images = imageLinks(r.images).length;
           const hasReport = Boolean(r.report && r.report.trim());
           if (!hasReport && images === 0) {
             return <span className="text-xs text-muted-foreground">—</span>;
@@ -192,19 +168,32 @@ function ImagingScreen() {
         action={{ label: "حجز فحص", onClick: () => setBooking(true) }}
       />
 
-      <PipelineStrip stages={STAGES} counts={counts} active={stage} onSelect={setStage} />
+      <PipelineStrip
+        stages={RADIOLOGY_STAGES}
+        counts={counts}
+        active={filters.values.status || null}
+        onSelect={(key) => filters.set("status", key ?? "")}
+        isLoading={!summary && !error}
+        error={summary ? null : error}
+      />
+
+      <ServerFilterBar
+        idPrefix="imaging"
+        search={{ placeholder: "بحث بنوع الأشعة أو المريض أو الهاتف..." }}
+        values={filters.values}
+        onChange={(key, value) => filters.set(key as keyof typeof EMPTY, value)}
+        isActive={filters.isActive}
+        onReset={filters.reset}
+      />
 
       <DataTable
-        rows={rows}
+        rows={data}
         columns={columns}
         isLoading={isLoading}
         error={error}
         onRetry={refetch}
-        searchable={(r) =>
-          `${r.requestType} ${r.equipmentType ?? ""} ${r.order?.patientName ?? ""}`
-        }
-        searchPlaceholder="بحث بنوع الأشعة أو المريض..."
-        emptyMessage={stage ? "لا طلبات في هذه المرحلة" : "لا طلبات أشعة بعد"}
+        isPartial={isPartial}
+        emptyMessage={filters.isActive ? "لا نتائج مطابقة" : "لا طلبات أشعة بعد"}
         actions={(r) => (
           <div className="flex items-center justify-end gap-1.5">
             <button
@@ -212,14 +201,14 @@ function ImagingScreen() {
               onClick={() => setReporting(r)}
               className="whitespace-nowrap rounded-lg border border-border px-2.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-accent"
             >
-              التقرير
+              {RADIOLOGY_SENT.includes(r.status) ? "تصحيح التقرير" : "التقرير"}
             </button>
-            <StageAdvance
-              stages={STAGES}
-              current={r.status}
-              onAdvance={(next) => void advance(r.id, next)}
+            <NextStageButton
+              next={r.next}
+              onAdvance={(key) => void advance(r.id, key)}
               disabled={isPending}
               label={`أشعة ${r.requestType}`}
+              confirm={r.next && RADIOLOGY_SENT.includes(r.next.key) ? sendReportText(r) : undefined}
             />
           </div>
         )}
@@ -227,7 +216,6 @@ function ImagingScreen() {
 
       {booking ? (
         <BookDialog
-          centerId={partnerId}
           onClose={() => setBooking(false)}
           onDone={() => {
             setBooking(false);
@@ -254,32 +242,42 @@ function ImagingScreen() {
 /* -------------------------------- حجز فحص --------------------------------- */
 
 function BookDialog({
-  centerId,
   onClose,
   onDone,
 }: {
-  centerId: string | null;
   onClose: () => void;
   onDone: () => void;
 }) {
   const [requestType, setRequestType] = useState("");
   const [equipmentType, setEquipmentType] = useState("");
   const [appointmentDate, setAppointmentDate] = useState("");
-  const [orderId, setOrderId] = useState("");
+  /** `order:<id>` or `request:<id>` — one list, since it is one question. */
+  const [link, setLink] = useState("");
 
   const { data: orders, isLoading } = useDashboardData<OpenOrder[]>({
     url: "/api/orders",
     params: { limit: "100", status: OPEN_ORDER_STATUSES },
   });
+  const { data: incoming } = useDashboardData<Incoming[]>({ url: "/api/incoming", params: { tab: "current" } });
 
+  // A doctor's request first: without it the result had no patient to reach.
   const options = useMemo(
-    () =>
-      (orders ?? []).map((o) => ({
-        value: o.id,
+    () => [
+      ...(incoming ?? [])
+        .filter((r) => r.sourceType === "prescription")
+        .map((r) => ({
+          value: `request:${r.sourceId}`,
+          label: r.patient.name ?? "مريض غير متاح",
+          hint: r.title,
+        })),
+      // The order «استلمت» opened for one of those requests is the same work.
+      ...(orders ?? []).filter((o) => !(incoming ?? []).some((r) => r.orderId === o.id)).map((o) => ({
+        value: `order:${o.id}`,
         label: o.patientName,
-        hint: `#${o.orderNumber.slice(-8)} — ${o.patientPhone}`,
+        hint: `طلب #${o.orderNumber.slice(-8)} — ${o.patientPhone}`,
       })),
-    [orders]
+    ],
+    [incoming, orders]
   );
 
   const { mutate: create, isPending } = useMutation(
@@ -287,15 +285,13 @@ function BookDialog({
       apiFetch("/api/radiology-requests", {
         method: "POST",
         body: JSON.stringify({
-          // Overridden server-side by the session's own partner — sent because
-          // the schema requires the field, never trusted.
-          centerId: centerId ?? "",
           requestType: requestType.trim(),
           ...(equipmentType.trim() ? { equipmentType: equipmentType.trim() } : {}),
           // `null` is the schema's "no appointment yet", which is a real state:
           // a walk-in is imaged before anything is booked.
           appointmentDate: appointmentDate ? new Date(appointmentDate).toISOString() : null,
-          ...(orderId ? { orderId } : {}),
+          ...(link.startsWith("order:") ? { orderId: link.slice(6) } : {}),
+          ...(link.startsWith("request:") ? { prescriptionId: link.slice(8) } : {}),
         }),
       }),
     { successMessage: "تم تسجيل طلب الأشعة", onSuccess: onDone }
@@ -346,18 +342,18 @@ function BookDialog({
       </div>
 
       <Field
-        label="الطلب المرتبط"
+        label="لأي طلب"
         htmlFor="rq-order"
-        hint="اختياري — اتركه فارغاً لفحص حضوري بلا طلب"
+        hint="طلب طبيب وصلك، أو طلب مُسند إليك. بلا طلب لا يصل التقرير إلى مريض ولا طبيب"
       >
         <SearchableSelect
           id="rq-order"
-          value={orderId}
+          value={link}
           options={options}
-          onChange={setOrderId}
+          onChange={setLink}
           placeholder={isLoading ? "جارِ التحميل..." : "— بلا طلب —"}
           searchPlaceholder="ابحث بالمريض أو رقم الطلب..."
-          emptyMessage="لا طلبات مسندة إليك حالياً"
+          emptyMessage="لا طلبات لديك حالياً"
           disabled={isLoading}
         />
       </Field>
@@ -372,15 +368,19 @@ function ReportDialog({
   onClose,
   onDone,
 }: {
-  request: Request;
+  request: Study;
   onClose: () => void;
   onDone: () => void;
 }) {
   const [report, setReport] = useState(request.report ?? "");
   // One URL per line: the shape a radiographer can paste into, and the shape
   // the column stores once split.
-  const [imagesText, setImagesText] = useState(readImages(request.images).join("\n"));
-  const [markReady, setMarkReady] = useState(request.status !== "report_ready");
+  const [imagesText, setImagesText] = useState(imageLinks(request.images).join("\n"));
+  /** Offered from «تم التصوير» only: that is where the next rung is the report. */
+  const canPublish = request.status === "imaged";
+  const [markReady, setMarkReady] = useState(true);
+  /** Already sent: a change is a correction. */
+  const correcting = RADIOLOGY_SENT.includes(request.status);
 
   const images = useMemo(
     () =>
@@ -398,23 +398,28 @@ function ReportDialog({
         body: JSON.stringify({
           report: report.trim(),
           images,
-          ...(markReady ? { status: "report_ready" } : {}),
+          ...(canPublish && markReady ? { status: "report_ready" } : {}),
         }),
       }),
-    { successMessage: "تم حفظ التقرير", onSuccess: onDone }
+    { successMessage: correcting ? "حُفظ التصحيح وأُبلغ به" : "تم حفظ التقرير", onSuccess: onDone }
   );
 
   return (
     <FormDialog
       open
-      title="تقرير الأشعة"
-      description={request.order?.patientName ?? request.requestType}
+      title={correcting ? "تصحيح التقرير" : "تقرير الأشعة"}
+      description={request.patient?.name ?? request.requestType}
       onClose={onClose}
       onSubmit={() => void save()}
       isPending={isPending}
       submitDisabled={report.trim() === ""}
-      submitLabel="حفظ التقرير"
+      submitLabel={correcting ? "حفظ التصحيح" : "حفظ التقرير"}
     >
+      {correcting ? (
+        <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-300">
+          أُرسل هذا التقرير. يُسجَّل ما كان وما صار، ويصل الطبيبَ والمريضَ إشعار بالتصحيح.
+        </p>
+      ) : null}
       <Field label="التقرير الطبي" htmlFor="rq-report" hint="قراءة أخصائي الأشعة">
         <textarea
           id="rq-report"
@@ -428,7 +433,7 @@ function ReportDialog({
       <Field
         label="روابط الصور"
         htmlFor="rq-images"
-        hint={`رابط في كل سطر — ${images.length} صورة`}
+        hint={`رابط https في كل سطر — ${images.length} صورة`}
       >
         <textarea
           id="rq-images"
@@ -440,7 +445,7 @@ function ReportDialog({
         />
       </Field>
 
-      {request.status !== "report_ready" ? (
+      {canPublish ? (
         <label className="flex items-center gap-2 text-sm text-foreground">
           <input
             type="checkbox"
@@ -448,7 +453,7 @@ function ReportDialog({
             checked={markReady}
             onChange={(e) => setMarkReady(e.target.checked)}
           />
-          نقل الطلب إلى «التقرير الطبي» وإعلام الطلب المرتبط
+          نقل الفحص إلى «التقرير الطبي» وإبلاغ المريض
         </label>
       ) : null}
     </FormDialog>

@@ -1,9 +1,11 @@
-import { Prisma, type OrderStatus } from "@prisma/client";
+import { Prisma, type OrderSource, type OrderStatus, type ServiceType } from "@prisma/client";
 import { prisma, TX_OPTIONS } from "@/lib/prisma";
+import { ORDER_STATUS_LABELS } from "@/lib/labels";
+import { TIMELINE_STEPS, hasProvider, ladderOf, type LadderOrder, type TimelineStepCode } from "@/lib/order-ladder";
 import { quoteService, redeemCoupon } from "./pricing";
 import { settleOrder } from "./commission";
 import { logAction } from "./audit";
-import { orderChanged, type OrderEvent } from "./patient-notices";
+import { notifyPatient, orderChanged, type OrderEvent } from "./patient-notices";
 import { PROVIDER_SLOTS_IN_PRECEDENCE } from "@/lib/order-slots";
 
 /**
@@ -20,22 +22,8 @@ import { PROVIDER_SLOTS_IN_PRECEDENCE } from "@/lib/order-slots";
 
 const D = Prisma.Decimal;
 
-/** The canonical 11 steps, in requirement order. */
-export const TIMELINE_STEPS = [
-  { step: 1, code: "CREATED", title: "تم إنشاء الطلب", status: "NEW" },
-  { step: 2, code: "ACCEPTED", title: "تم قبول الطلب", status: "ACCEPTED" },
-  { step: 3, code: "ASSIGNED", title: "تم تعيين منفذ الخدمة", status: "ASSIGNED" },
-  { step: 4, code: "CONTACTED", title: "تم التواصل", status: "ASSIGNED" },
-  { step: 5, code: "IN_TRANSIT", title: "في الطريق", status: "IN_TRANSIT" },
-  { step: 6, code: "ARRIVED", title: "تم الوصول", status: "ARRIVED" },
-  { step: 7, code: "STARTED", title: "بدأ التنفيذ", status: "IN_PROGRESS" },
-  { step: 8, code: "SERVICE_DONE", title: "تم إنهاء الخدمة", status: "IN_PROGRESS" },
-  { step: 9, code: "RESULTS_UPLOADED", title: "تم رفع النتائج", status: "IN_PROGRESS" },
-  { step: 10, code: "PATIENT_NOTIFIED", title: "تم إشعار المريض", status: "IN_PROGRESS" },
-  { step: 11, code: "COMPLETED", title: "اكتمل الطلب", status: "COMPLETED" },
-] as const;
-
-export type TimelineStepCode = (typeof TIMELINE_STEPS)[number]["code"];
+export { TIMELINE_STEPS };
+export type { TimelineStepCode };
 
 /**
  * The steps a PROVIDER records about their own work on an order.
@@ -84,7 +72,9 @@ const TRANSITIONS: Record<OrderStatus, readonly OrderStatus[]> = {
   IN_TRANSIT: ["ARRIVED", "CANCELLED", "DELAYED"],
   ARRIVED: ["IN_PROGRESS", "CANCELLED", "DELAYED"],
   IN_PROGRESS: ["COMPLETED", "CANCELLED", "DELAYED"],
-  DELAYED: ["ACCEPTED", "ASSIGNED", "IN_TRANSIT", "ARRIVED", "IN_PROGRESS", "CANCELLED"],
+  // On hold nothing moves: «استئناف» puts it back where it stood. Any step used
+  // to lift the hold silently — the nurse pressed «في الطريق» on a held order.
+  DELAYED: ["CANCELLED"],
   COMPLETED: [], // terminal
   CANCELLED: [], // terminal
 };
@@ -99,7 +89,12 @@ export class OrderError extends Error {
       | "NO_PROVIDER"
       | "NOT_PRICED"
       | "CASH_UNCONFIRMED"
-      | "ALREADY_SETTLED",
+      | "ALREADY_SETTLED"
+      /** The request is understood and the rules do not allow it. */
+      | "RULE"
+      /** Allowed, once the employee says they mean it. */
+      | "CONFIRM_NEEDED"
+      | "FORBIDDEN",
     message: string
   ) {
     super(message);
@@ -137,21 +132,31 @@ export async function advanceOrder(params: {
   const target = STEP_BY_CODE.get(params.stepCode);
   if (!target) throw new OrderError("NOT_FOUND", "خطوة غير معروفة");
 
-  const order = await prisma.order.findUnique({
-    where: { id: params.orderId },
-    select: { id: true, status: true, timeline: { select: { step: true } } },
-  });
+  const order = await prisma.order.findUnique({ where: { id: params.orderId }, select: LADDER_SELECT });
   if (!order) throw new OrderError("NOT_FOUND", "الطلب غير موجود");
 
-  const done = new Set(order.timeline.map((t) => t.step));
-  if (done.has(target.step)) {
+  const ladder = ladderOf(toLadder(order));
+  if (order.timeline.some((t) => t.step === target.step) && ladder.done.has(target.step)) {
     throw new OrderError("STEP_ALREADY_DONE", "تم تسجيل هذه الخطوة مسبقاً");
   }
+  if (order.status === "DELAYED") {
+    throw new OrderError("INVALID_TRANSITION", "الطلب معلّق — استأنفه أولاً");
+  }
+  // «تم تعيين منفذ الخدمة» with nobody assigned told the patient a provider was
+  // on the way who did not exist.
+  if (target.step >= 3 && !hasProvider(toLadder(order))) {
+    throw new OrderError("NO_PROVIDER", "لا يوجد منفّذ معيّن على الطلب — عيّنه من مركز توزيع المهام");
+  }
+  if (target.step <= ladder.reached) {
+    throw new OrderError("INVALID_TRANSITION", `تجاوز الطلب خطوة «${target.title}»`);
+  }
 
-  // Every earlier step must already be recorded.
-  const skippable = new Set(params.mayPassOver ?? []);
+  // Every earlier step this kind of order has must already be recorded. A gap
+  // BEHIND the rung it stands on is not missing: it was passed over by whoever
+  // took it there.
+  const skippable = new Set([...(params.mayPassOver ?? []), ...ladder.skipped]);
   const missing = TIMELINE_STEPS.filter(
-    (s) => s.step < target.step && !done.has(s.step) && !skippable.has(s.step)
+    (s) => s.step < target.step && s.step > ladder.reached && !skippable.has(s.step)
   );
   if (missing.length > 0) {
     throw new OrderError(
@@ -161,28 +166,45 @@ export async function advanceOrder(params: {
   }
 
   const nextStatus = target.status as OrderStatus;
-  if (!canTransition(order.status, nextStatus)) {
+  // A visit that ended is finished whatever rung the call centre reached — even
+  // one it never accepted.
+  const visitClosed =
+    nextStatus === "COMPLETED" &&
+    order.appointment?.status === "completed" &&
+    ["NEW", "ACCEPTED", "ASSIGNED", "IN_TRANSIT", "ARRIVED"].includes(order.status);
+  if (!canTransition(order.status, nextStatus) && !visitClosed) {
     throw new OrderError(
       "INVALID_TRANSITION",
-      `لا يمكن الانتقال من ${order.status} إلى ${nextStatus}`
+      `لا يمكن الانتقال من «${ORDER_STATUS_LABELS[order.status]}» إلى «${ORDER_STATUS_LABELS[nextStatus]}»`
     );
   }
 
   const moved = await prisma.$transaction(async (tx) => {
-    await tx.orderTimeline.create({
-      data: {
-        orderId: order.id,
-        step: target.step,
-        title: target.title,
-        description: params.description ?? null,
-        completedAt: new Date(),
-        completedBy: params.actorId ?? null,
-      },
-    });
-
-    const row = await tx.order.update({
-      where: { id: order.id },
+    // Claimed on the status it was decided against: a hold or a cancellation
+    // landing in between must not be overwritten by this step.
+    const n = await tx.order.updateMany({
+      where: { id: order.id, status: order.status },
       data: { status: nextStatus },
+    });
+    if (n.count === 0) throw new OrderError("INVALID_TRANSITION", RACED);
+    // `ASSIGNED` may find the row of a provider who has since refused; any other
+    // row already there means someone recorded this very step first.
+    if (target.step === 3) {
+      await stampStep(tx, order.id, 3, params.actorId ?? null, params.description ?? null);
+    } else {
+      await tx.orderTimeline.create({
+        data: {
+          orderId: order.id,
+          step: target.step,
+          title: target.title,
+          description: params.description ?? null,
+          completedAt: new Date(),
+          completedBy: params.actorId ?? null,
+        },
+      });
+    }
+    const row = await tx.order.findUniqueOrThrow({
+      where: { id: order.id },
       include: { timeline: { orderBy: { step: "asc" } } },
     });
     await params.alongside?.(tx);
@@ -190,7 +212,99 @@ export async function advanceOrder(params: {
   }, TX_OPTIONS);
   const event = PATIENT_EVENT[params.stepCode];
   if (event) await orderChanged(order.id, event);
+  if (params.stepCode === "PATIENT_NOTIFIED") await tellServiceDone(moved, ladder.done.has(9));
   return moved;
+}
+
+/**
+ * «تم إشعار المريض» — the step used to be stamped and nobody was told. A result
+ * already announced by its section is not announced twice.
+ */
+async function tellServiceDone(order: { patientId: string; orderNumber: string; createdAt: Date }, withResult: boolean) {
+  const ref = `#${order.orderNumber.slice(-8)}`;
+  try {
+    const told = await prisma.notification.findFirst({
+      where: { userId: order.patientId, type: "result_ready", body: { contains: ref }, createdAt: { gte: order.createdAt } },
+      select: { id: true },
+    });
+    if (told) return;
+    await notifyPatient(
+      order.patientId,
+      withResult
+        ? { title: "نتائجك جاهزة", body: `طلب ${ref} — تجدها في «نتائجي»`, type: "result_ready" }
+        : { title: "انتهت الخدمة المطلوبة", body: `طلب ${ref}`, type: "order_update" }
+    );
+  } catch (error) {
+    // The step is recorded either way; an unsent notice must not undo it.
+    console.error("[orders] service-done notice", error instanceof Error ? error.message : error);
+  }
+}
+
+export const RACED = "تغيّرت حالة الطلب للتو — حدّث الصفحة";
+
+/** What `ladderOf` needs of an order. */
+export const LADDER_SELECT = {
+  id: true,
+  status: true,
+  serviceType: true,
+  assignedDoctorId: true,
+  assignedLabId: true,
+  assignedPharmacyId: true,
+  assignedRadiologyId: true,
+  assignedNurseId: true,
+  assignedDriverId: true,
+  timeline: { select: { step: true } },
+  appointment: { select: { status: true } },
+  labSamples: { where: { deletedAt: null }, select: { status: true } },
+  radiologyRequests: { where: { deletedAt: null }, select: { status: true } },
+} satisfies Prisma.OrderSelect;
+
+type LadderRow = Omit<LadderOrder, "visitCompleted" | "hasResult"> & {
+  appointment: { status: string } | null;
+  labSamples: { status: string }[];
+  radiologyRequests: { status: string }[];
+};
+
+/** A result exists once its section says it is ready; before that there is a sample, not a result. */
+const RESULT_READY = ["ready", "sent_to_doctor", "sent_to_patient", "report_ready", "images_attached"];
+
+export const toLadder = (o: LadderRow): LadderOrder => ({
+  ...o,
+  visitCompleted: o.appointment?.status === "completed",
+  hasResult: [...o.labSamples, ...o.radiologyRequests].some((r) => RESULT_READY.includes(r.status)),
+});
+
+/** An unpaid order with more than one provider: who has the cash must be said. */
+export async function cashHolderUnclear(orderId: string): Promise<boolean> {
+  const order = await prisma.order.findUnique({
+    where: { id: orderId },
+    select: { ...LADDER_SELECT, paymentStatus: true },
+  });
+  if (!order || order.paymentStatus === "PAID" || order.status === "COMPLETED") return false;
+  return new Set(PROVIDER_SLOTS_IN_PRECEDENCE.map((slot) => order[slot]).filter(Boolean)).size > 1;
+}
+
+/** Should this order end in a result, and has none? */
+export async function resultMissing(orderId: string): Promise<boolean> {
+  const order = await prisma.order.findUnique({ where: { id: orderId }, select: LADDER_SELECT });
+  return order !== null && order.status !== "COMPLETED" && ladderOf(toLadder(order)).resultMissing;
+}
+
+/** Record a rung, replacing what an earlier provider or decision left on it. */
+export async function stampStep(
+  tx: Prisma.TransactionClient,
+  orderId: string,
+  step: number,
+  actorId: string | null,
+  description: string | null = null
+) {
+  const { title } = TIMELINE_STEPS.find((s) => s.step === step)!;
+  const data = { title, description, completedAt: new Date(), completedBy: actorId };
+  await tx.orderTimeline.upsert({
+    where: { orderId_step: { orderId, step } },
+    create: { orderId, step, ...data },
+    update: data,
+  });
 }
 
 /** The steps a patient is told about; the rest are the provider's own record. */
@@ -232,9 +346,10 @@ export async function priceOrder(params: {
       totalAmount: true,
       tripType: true,
       companionServices: true,
+      deletedAt: true,
     },
   });
-  if (!order) throw new OrderError("NOT_FOUND", "الطلب غير موجود");
+  if (!order || order.deletedAt) throw new OrderError("NOT_FOUND", "الطلب غير موجود");
 
   // Re-pricing a settled order left OrderSettlement.totalAmount and
   // Order.totalAmount permanently disagreeing — the ledger that moved the
@@ -242,11 +357,12 @@ export async function priceOrder(params: {
   if (order.orderSettlement && order.orderSettlement.status !== "REVERSED") {
     throw new OrderError("ALREADY_SETTLED", "لا يمكن تسعير طلب تمت تسويته");
   }
-  if (!REPRICEABLE_STATUSES.has(order.status)) {
-    throw new OrderError(
-      "INVALID_TRANSITION",
-      "لا يمكن تسعير الطلب بعد بدء التنفيذ"
-    );
+  // A price already agreed does not move once work starts. A FIRST price may be
+  // set until the end: an order that started unpriced could otherwise never be
+  // priced, and so never completed by anyone.
+  const first = order.totalAmount === null && order.status !== "COMPLETED" && order.status !== "CANCELLED";
+  if (!first && !REPRICEABLE_STATUSES.has(order.status)) {
+    throw new OrderError("INVALID_TRANSITION", "لا يمكن تغيير سعر الطلب بعد بدء التنفيذ");
   }
 
   // Money already taken fixes the price. Re-pricing a wallet-paid order moved
@@ -257,17 +373,7 @@ export async function priceOrder(params: {
     throw new OrderError("INVALID_TRANSITION", "لا يمكن إعادة تسعير طلب مدفوع — ألغِه ليُسترجع المبلغ ثم أنشئ طلباً جديداً");
   }
 
-  // Same precedence as `settleOrder` — the two must agree on who the provider
-  // is, or a consultation would price against one contract and pay another.
-  // `assignedDoctorId` was missing here after doctors became providers, so
-  // every consultation failed with "يجب تعيين مقدم الخدمة قبل التسعير".
-  const providerId =
-    order.assignedDoctorId ??
-    order.assignedLabId ??
-    order.assignedPharmacyId ??
-    order.assignedRadiologyId ??
-    order.assignedNurseId ??
-    order.assignedDriverId;
+  const providerId = payerOf(order);
 
   // The contract floor is looked up from the provider, so pricing before
   // assignment silently skipped it — a coupon could then cut below what the
@@ -276,28 +382,7 @@ export async function priceOrder(params: {
     throw new OrderError("NO_PROVIDER", "يجب تعيين مقدم الخدمة قبل التسعير");
   }
 
-  const service = await quoteService({
-    serviceType: order.serviceType,
-    source: order.source,
-    tripType: order.tripType,
-    couponCode: params.couponCode ?? null,
-    partnerId: providerId,
-    userId: order.patientId,
-    // Its own earlier redemption of the same coupon is replaced below, not a
-    // second use: without this, re-pricing with the order's own coupon always
-    // failed «لقد استخدمت هذا الكوبون مسبقاً».
-    orderId: order.id,
-  });
-
-  // The nurse companion on a taxi, at the price the admin set — a second
-  // service on the same order, so no discount touches it. Part of pricing
-  // rather than added after it, or re-pricing the order would drop it.
-  const addon = await taxiCompanionFee(order);
-  const quote = {
-    ...service,
-    subtotal: service.subtotal.plus(addon),
-    totalAmount: service.totalAmount.plus(addon),
-  };
+  const quote = await quoteOrder(order, providerId, params.couponCode ?? null);
 
   // One transaction: the order's price and the coupon's consumption must not
   // be able to disagree. Previously the update committed first, so a failure
@@ -316,8 +401,15 @@ export async function priceOrder(params: {
       });
     }
 
-    const row = await tx.order.update({
-      where: { id: order.id },
+    // Claimed on what was quoted: another provider, a payment or a change of
+    // status since then would make this the price of a different order.
+    const claimed = await tx.order.updateMany({
+      where: {
+        id: order.id,
+        status: order.status,
+        paymentStatus: order.paymentStatus,
+        ...Object.fromEntries(PROVIDER_SLOTS_IN_PRECEDENCE.map((slot) => [slot, order[slot]])),
+      },
       data: {
         subtotal: quote.subtotal,
         discountTotal: quote.discountTotal,
@@ -325,6 +417,8 @@ export async function priceOrder(params: {
         currency: quote.currency,
       },
     });
+    if (claimed.count === 0) throw new OrderError("INVALID_TRANSITION", RACED);
+    const row = await tx.order.findUniqueOrThrow({ where: { id: order.id } });
 
     if (quote.appliedCoupon && order.patientId) {
       await redeemCoupon(
@@ -345,6 +439,55 @@ export async function priceOrder(params: {
   }, TX_OPTIONS);
 
   return { order: updated, quote };
+}
+
+type Slots = Record<(typeof PROVIDER_SLOTS_IN_PRECEDENCE)[number], string | null>;
+
+/**
+ * The provider an order is priced by and paid to. The same precedence as
+ * `settleOrder`: the two must agree, or a consultation would price against one
+ * contract and pay another.
+ */
+export function payerOf(order: Slots): string | null {
+  return PROVIDER_SLOTS_IN_PRECEDENCE.map((slot) => order[slot]).find(Boolean) ?? null;
+}
+
+/** What this order would cost with this provider. Writes nothing. */
+export async function quoteOrder(
+  order: {
+    id: string;
+    serviceType: ServiceType;
+    source: OrderSource;
+    patientId: string;
+    tripType: string | null;
+    companionServices: string | null;
+  },
+  providerId: string,
+  couponCode: string | null
+) {
+  const service = await quoteService({
+    serviceType: order.serviceType,
+    source: order.source,
+    tripType: order.tripType,
+    couponCode,
+    partnerId: providerId,
+    userId: order.patientId,
+    // Its own earlier redemption of the same coupon is replaced, not a second
+    // use: without this, re-pricing with the order's own coupon always failed
+    // «لقد استخدمت هذا الكوبون مسبقاً».
+    orderId: order.id,
+  });
+  // The nurse companion on a taxi, at the price the admin set — a second
+  // service on the same order, so no discount touches it. Part of pricing
+  // rather than added after it, or re-pricing the order would drop it.
+  const addon = await taxiCompanionFee(order);
+  return { ...service, subtotal: service.subtotal.plus(addon), totalAmount: service.totalAmount.plus(addon) };
+}
+
+/** The coupon an order already carries, to price it again with. */
+export async function couponOf(orderId: string): Promise<string | null> {
+  const row = await prisma.couponRedemption.findFirst({ where: { orderId }, select: { coupon: { select: { code: true } } } });
+  return row?.coupon.code ?? null;
 }
 
 /** `taxi.nursing_addon` for a taxi with a nurse aboard; zero otherwise. */
@@ -382,6 +525,9 @@ export async function updateTrip(orderId: string, data: Prisma.OrderUncheckedUpd
     },
   });
   if (!before) throw new OrderError("NOT_FOUND", "الطلب غير موجود");
+  if (before.status === "COMPLETED" || before.status === "CANCELLED") {
+    throw new OrderError("INVALID_TRANSITION", "انتهى هذا الطلب — لا يمكن تعديل بياناته");
+  }
 
   const after = {
     tripType: data.tripType === undefined ? before.tripType : (data.tripType as string | null),
@@ -403,15 +549,8 @@ export async function updateTrip(orderId: string, data: Prisma.OrderUncheckedUpd
 
   const updated = await prisma.order.update({ where: { id: orderId }, data });
   if (!reprice) return updated;
-  const redeemed = await prisma.couponRedemption.findFirst({
-    where: { orderId },
-    select: { coupon: { select: { code: true } } },
-  });
   try {
-    const { order } = await priceOrder({
-      orderId,
-      couponCode: redeemed?.coupon.code ?? null,
-    });
+    const { order } = await priceOrder({ orderId, couponCode: await couponOf(orderId) });
     return order;
   } catch (error) {
     // Never leave a round trip at a one-way price: undo what could not be priced.
@@ -480,6 +619,9 @@ export async function completeOrder(params: {
   actorId?: string;
   /** Operations' confirmation that the provider collected the cash. */
   cashReceived?: boolean;
+  /** Which of the order's providers took it — a delivery has a pharmacy and a
+   *  driver, and the debt belongs to the one with the money in hand. */
+  cashHolderId?: string | null;
   /** Settlement is best-effort: a completed service must not be un-completed
    *  because a contract is missing. The failure is reported, not swallowed. */
   settle?: boolean;
@@ -499,25 +641,22 @@ export async function completeOrder(params: {
       assignedNurseId: true,
       assignedDriverId: true,
       orderSettlement: { select: { status: true } },
+      appointment: { select: { status: true } },
+      timeline: { where: { step: { in: [2, 3] } }, select: { step: true } },
     },
   });
   if (!order) throw new OrderError("NOT_FOUND", "الطلب غير موجود");
   const cash = order.paymentStatus !== "PAID";
   // The provider who did the work holds the cash — the same precedence
   // settlement uses to decide who the provider is.
-  const collector = PROVIDER_SLOTS_IN_PRECEDENCE.map((slot) => order[slot]).find(Boolean) ?? null;
+  if (cash && params.cashHolderId && !PROVIDER_SLOTS_IN_PRECEDENCE.some((slot) => order[slot] === params.cashHolderId)) {
+    throw new OrderError("RULE", "من استلم المبلغ ليس من منفّذي هذا الطلب — حدّث الصفحة");
+  }
+  const collector = params.cashHolderId ?? payerOf(order);
   if (cash && params.cashReceived !== true) {
     throw new OrderError("CASH_UNCONFIRMED", "أكّد أن المنفّذ استلم المبلغ النقدي من المريض");
   }
   if (cash && !collector) throw new OrderError("NO_PROVIDER", "لا يوجد منفّذ معيّن ليُسجَّل عليه المبلغ النقدي");
-
-  // An order worked only by a nurse or a driver follows their five-stage
-  // ladder (#37), which never records «تم التواصل» or the lab's result steps.
-  // Operations completing one on their behalf must not be blocked by steps
-  // that ladder does not have — an order with a section on it keeps the full
-  // ladder.
-  const fieldOnly =
-    !order.assignedDoctorId && !order.assignedLabId && !order.assignedPharmacyId && !order.assignedRadiologyId;
 
   if (!order.totalAmount || order.totalAmount.lessThanOrEqualTo(new D(0))) {
     throw new OrderError("NOT_PRICED", "يجب تسعير الطلب قبل إكماله");
@@ -579,8 +718,22 @@ export async function completeOrder(params: {
         orderId: params.orderId,
         stepCode: "COMPLETED",
         actorId: params.actorId,
-        ...(fieldOnly ? { mayPassOver: FIELD_PASS_OVER } : {}),
-        ...(cash ? { alongside: recordCash } : {}),
+        alongside: async (tx) => {
+          // The call was held before anyone pressed «قبول»: this one press is
+          // the acceptance too, and the timeline says who made it.
+          if (order.appointment?.status === "completed") {
+            for (const step of [2, 3].filter((s) => !order.timeline.some((t) => t.step === s))) {
+              await stampStep(tx, order.id, step, params.actorId ?? null, "سُجّلت عند إكمال الطلب بعد انتهاء الزيارة");
+            }
+          }
+          if (params.actorId) {
+            await tx.order.updateMany({
+              where: { id: order.id, operationsEmployeeId: null },
+              data: { operationsEmployeeId: params.actorId },
+            });
+          }
+          if (cash) await recordCash(tx);
+        },
       });
 
   if (params.settle === false) return { order: completed, settlement: null, settlementError: null };
@@ -597,16 +750,21 @@ export async function completeOrder(params: {
   }
 }
 
-/** The timeline as the tracking UI needs it: every step, done or pending. */
+/**
+ * The timeline as the tracking UI needs it: every step, done or pending, and
+ * whether this kind of order has it at all (`applies`).
+ */
 export async function getTimeline(orderId: string) {
-  const rows = await prisma.orderTimeline.findMany({
-    where: { orderId },
-    orderBy: { step: "asc" },
+  const order = await prisma.order.findUnique({
+    where: { id: orderId },
+    select: { ...LADDER_SELECT, timeline: { orderBy: { step: "asc" as const } } },
   });
+  const rows = order?.timeline ?? [];
+  const ladder = order ? ladderOf(toLadder(order)) : null;
   const byStep = new Map(rows.map((r) => [r.step, r]));
 
   return TIMELINE_STEPS.map((s) => {
-    const row = byStep.get(s.step);
+    const row = ladder?.done.has(s.step) ? byStep.get(s.step) : undefined;
     return {
       step: s.step,
       code: s.code,
@@ -615,6 +773,7 @@ export async function getTimeline(orderId: string) {
       completedAt: row?.completedAt ?? null,
       completedBy: row?.completedBy ?? null,
       description: row?.description ?? null,
+      applies: Boolean(row) || !ladder?.skipped.has(s.step) || (s.step === 9 && Boolean(ladder?.resultMissing)),
     };
   });
 }
@@ -639,6 +798,8 @@ export async function advanceOrderQuietly(params: {
   stepCode: TimelineStepCode;
   actorId?: string;
   description?: string;
+  /** As on `advanceOrder`: steps this kind of work never has. */
+  mayPassOver?: readonly number[];
 }): Promise<{ advanced: boolean; reason: string | null }> {
   if (!params.orderId) return { advanced: false, reason: null };
 
@@ -648,6 +809,7 @@ export async function advanceOrderQuietly(params: {
       stepCode: params.stepCode,
       actorId: params.actorId,
       description: params.description,
+      mayPassOver: params.mayPassOver,
     });
     return { advanced: true, reason: null };
   } catch (error) {

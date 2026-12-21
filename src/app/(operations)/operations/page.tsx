@@ -5,17 +5,9 @@ import { ArrowLeft, LayoutDashboard } from "lucide-react";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
 import { KPICards, type KPICardData } from "@/components/dashboard/kpi-cards";
 import { PageHeader } from "@/components/data/crud-kit";
+import { LoadError, loadFailed } from "@/components/shared/load-error";
 
-// ─────────────────────────────────────────────────────────────
-// لوحة العمليات — مؤشرات اليوم (req L286-298)
-//
-// The page declared an `OpsKPIs` interface — `newOrders`, `processing`,
-// `completed`, … — and read those ten fields off /api/dashboard/summary. That
-// endpoint answers `{ role, kpis: [] }`, and it had no OPERATIONS branch at
-// all, so it returned an empty list and all ten cards read ٠ regardless of what
-// was in the queue. The endpoint now has the branch, and this renders what it
-// actually sends.
-// ─────────────────────────────────────────────────────────────
+// لوحة العمليات — مؤشرات اليوم (req L286-298). Each card opens the list it counts.
 
 type Summary = { role: string; kpis: KPICardData[] };
 
@@ -27,22 +19,21 @@ const SHORTCUTS = [
 ];
 
 export default function OperationsPage() {
-  const { data, isLoading } = useDashboardData<Summary>({
+  const { data, isLoading, error, refetch } = useDashboardData<Summary>({
     url: "/api/dashboard/summary",
-    // The role comes from the verified session — the query parameter this used
-    // to send was ignored by the endpoint anyway.
     refreshInterval: 30_000,
   });
+  const kpis = data?.kpis ?? [];
 
   return (
     <div className="space-y-5">
-      <PageHeader
-        title="لوحة العمليات"
-        subtitle="مؤشرات اليوم — تُحدَّث تلقائياً كل 30 ثانية"
-        icon={LayoutDashboard}
-      />
+      <PageHeader title="لوحة العمليات" subtitle="مؤشرات اليوم — تُحدَّث تلقائياً كل 30 ثانية" icon={LayoutDashboard} />
 
-      <KPICards kpis={data?.kpis ?? []} isLoading={isLoading} columns={5} />
+      {loadFailed(error, kpis.length) ? (
+        <LoadError message="تعذّر تحميل المؤشرات" onRetry={() => void refetch()} />
+      ) : (
+        <KPICards kpis={kpis} isLoading={isLoading} columns={5} />
+      )}
 
       <div className="flex flex-wrap gap-2">
         {SHORTCUTS.map((s) => (

@@ -304,12 +304,26 @@ export const SETTLEMENT_PARTY_LABELS = {
 /** `CallLog.receiverType` — who was called about an order. */
 export const CALL_RECEIVER_LABELS = {
   PATIENT: "المريض",
+  DOCTOR: "الطبيب",
   NURSE: "الممرض",
   DRIVER: "السائق",
   LAB: "المختبر",
   PHARMACY: "الصيدلية",
   RADIOLOGY: "مركز الأشعة",
 } as const;
+
+/** `RadiologyEquipment.type`, as the table stores them. A type outside this list
+ *  is shown as written. */
+export const EQUIPMENT_TYPE_LABELS: Record<string, string> = {
+  "X-Ray": "أشعة سينية",
+  CT: "مفراس (أشعة مقطعية)",
+  MRI: "رنين مغناطيسي",
+  Ultrasound: "سونار",
+  Mammography: "ماموغراف",
+  Fluoroscopy: "أشعة ملونة",
+  Panorama: "بانوراما أسنان",
+  DEXA: "قياس كثافة العظم",
+};
 
 /** Look a label up without throwing on a value the DB has but the map doesn't. */
 export function labelOf(map: Record<string, string>, key: string | null | undefined): string {

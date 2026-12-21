@@ -202,6 +202,14 @@ describe("lab: receiving a sample and recording its result", () => {
     if (!lab || !sampleId) return t.skip("no sample created");
 
     const { PATCH } = await import("@/app/api/lab-samples/[id]/route");
+    // One rung at a time: «جاهزة» straight from «استلمت» is refused.
+    for (const status of ["in_lab", "testing"]) {
+      const step = await PATCH(
+        req(`/api/lab-samples/${sampleId}`, { method: "PATCH", bearer: await token(lab.id), body: { status } }),
+        ctx(sampleId)
+      );
+      expect(step.status).toBe(200);
+    }
     const res = await PATCH(
       req(`/api/lab-samples/${sampleId}`, {
         method: "PATCH",

@@ -50,6 +50,8 @@ export function ComplexImagesScreen() {
 
 function ComplexImageRow({ complex, onSaved }: { complex: Complex; onSaved: () => void }) {
   const [url, setUrl] = useState(complex.imageUrl ?? "");
+  /** The address that would not load: saved, it is a broken card in the app. */
+  const [broken, setBroken] = useState<string | null>(null);
   const { mutate: save, isPending } = useMutation(
     async () =>
       apiFetch(`/api/complexes/${complex.id}`, {
@@ -65,7 +67,12 @@ function ComplexImageRow({ complex, onSaved }: { complex: Complex; onSaved: () =
       <div className="relative h-28 bg-gradient-to-br from-primary/70 to-emerald-500/60">
         {url.trim() ? (
           // eslint-disable-next-line @next/next/no-img-element -- an admin-supplied URL, not a known host
-          <img src={url.trim()} alt={complex.name} className="h-full w-full object-cover" />
+          <img
+            src={url.trim()}
+            alt={complex.name}
+            className="h-full w-full object-cover"
+            onError={() => setBroken(url.trim())}
+          />
         ) : null}
         <div className="absolute inset-0 bg-gradient-to-t from-gray-900/70 to-transparent" />
         <p className="absolute bottom-2 right-3 text-sm font-bold text-white">{complex.name}</p>
@@ -81,18 +88,21 @@ function ComplexImageRow({ complex, onSaved }: { complex: Complex; onSaved: () =
           aria-label={`رابط صورة ${complex.name}`}
           className={`${fieldClass} flex-1`}
           dir="ltr"
-          placeholder="https://… أو /images/…"
+          placeholder="https://… أو /complexes/…"
           value={url}
           onChange={(e) => setUrl(e.target.value)}
         />
         <button
           type="submit"
-          disabled={!changed || isPending}
+          disabled={!changed || isPending || (url.trim() !== "" && broken === url.trim())}
           className="rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-50"
         >
           حفظ
         </button>
       </form>
+      {url.trim() !== "" && broken === url.trim() ? (
+        <p className="px-3 pb-3 text-xs text-destructive">لا تُفتح صورة من هذا الرابط — تحقّق منه قبل الحفظ</p>
+      ) : null}
     </div>
   );
 }

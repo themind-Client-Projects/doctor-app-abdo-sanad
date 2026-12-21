@@ -1,13 +1,17 @@
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { ROLES, withAuth } from "@/lib/api-auth";
+import { ROLES, isPlatformRole, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { nonEmpty, parseBody } from "@/lib/validation";
 import { orderScopeFor } from "@/lib/order-slots";
+import { normalizePhone } from "@/lib/phone";
 import { tripColumns, tripFieldsSchema } from "@/lib/trip-fields";
-import { isKnownGovernorate } from "@/server/services/field-work";
-import { OrderError, updateTrip } from "@/server/services/orders";
-import { PricingError } from "@/server/services/pricing";
+import { changesOf, logAction } from "@/server/services/audit";
+import { hideUntilAccepted, isKnownGovernorate } from "@/server/services/field-work";
+import { orderDetail } from "@/server/services/order-board";
+import { tellProvidersEdited } from "@/server/services/order-dispatch";
+import { updateTrip } from "@/server/services/orders";
+import { orderFailure } from "../order-failure";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -33,44 +37,38 @@ const updateOrderSchema = z
   })
   .strict();
 
-// GET /api/orders/[id] — Get order details
+// GET /api/orders/[id] — the order in full.
 //
-// `ROLES.STAFF`, matching the list. `GET /api/orders` was widened so a partner
-// could see their own queue, but this stayed on `ROLES.OPERATIONS` — so a lab
-// listed its samples and got 403 on every row it tapped. A list you cannot open
-// is not a feature.
-//
-// Scoped the same way the list is: `orderScopeFor` limits a partner to the
-// column their own type occupies, so widening the role does not widen the data.
+// `ROLES.STAFF`, matching the list: a list you cannot open is not a feature.
+// Scoped the same way the list is, and a provider reads the job — not the call
+// centre's notes of its calls, nor who else is on the order.
 export const GET = withAuth<Ctx>(
   { roles: ROLES.STAFF },
   async (req, { params }, identity) => {
     const requestId = req.headers.get("x-request-id") ?? undefined;
     const { id } = await params;
+    const notFound = () => fail(ErrorCode.NOT_FOUND, 404, "الطلب غير موجود", { requestId });
+
+    if (isPlatformRole(identity.role)) {
+      const order = await orderDetail(id);
+      return order ? ok(order, { requestId }) : notFound();
+    }
+
+    const own = identity.partnerId ?? "";
     const order = await prisma.order.findFirst({
       // An order outside the caller's scope answers 404, not 403 — the same
       // convention the referral routes use, so an id cannot be probed.
-      where: { id, ...orderScopeFor(identity) },
+      where: { id, deletedAt: null, ...orderScopeFor(identity) },
       include: {
         governorate: true,
         timeline: { orderBy: { step: "asc" } },
-        assignedNurse: { select: { id: true, name: true, phone: true, rating: true } },
-        assignedDriver: { select: { id: true, name: true, phone: true, rating: true } },
-        assignedLab: { select: { id: true, name: true, phone: true, rating: true } },
-        assignedPharmacy: { select: { id: true, name: true, phone: true, rating: true } },
-        assignedRadiology: { select: { id: true, name: true, phone: true, rating: true } },
-        labSamples: true,
-        radiologyRequests: true,
-        callLogs: true,
-        feedbacks: true,
+        labSamples: { where: { labId: own, deletedAt: null } },
+        radiologyRequests: { where: { centerId: own, deletedAt: null } },
       },
     });
-
-    if (!order) {
-      return fail(ErrorCode.NOT_FOUND, 404, "الطلب غير موجود", { requestId });
-    }
-
-    return ok(order, { requestId });
+    if (!order) return notFound();
+    const [shown] = await hideUntilAccepted(identity, [order]);
+    return ok(shown, { requestId });
   }
 );
 
@@ -81,7 +79,7 @@ export const GET = withAuth<Ctx>(
 // `patientId` — bypassing the entire order lifecycle.
 export const PATCH = withAuth<Ctx>(
   { roles: ROLES.OPERATIONS },
-  async (req, { params }) => {
+  async (req, { params }, identity) => {
     const requestId = req.headers.get("x-request-id") ?? undefined;
     const { id } = await params;
     const input = await parseBody(req, updateOrderSchema);
@@ -89,7 +87,8 @@ export const PATCH = withAuth<Ctx>(
     // `undefined` leaves a column untouched in Prisma.
     const data = {
       patientName: input.patientName,
-      patientPhone: input.patientPhone,
+      // One spelling of a number, so a search by it finds the order.
+      patientPhone: input.patientPhone && (normalizePhone(input.patientPhone) ?? input.patientPhone),
       governorateId: input.governorateId,
       area: input.area,
       address: input.address,
@@ -105,20 +104,31 @@ export const PATCH = withAuth<Ctx>(
       return fail(ErrorCode.INVALID_REFERENCE, 422, "محافظة الوجهة غير موجودة", { requestId });
     }
 
+    if (!(await isKnownGovernorate(input.governorateId))) {
+      return fail(ErrorCode.INVALID_REFERENCE, 422, "المحافظة غير موجودة", { requestId });
+    }
+
     // `updateTrip`, not a plain update: turning a priced trip into «ذهاب وعودة»
     // doubles its fare, and the price has to move with it.
     try {
-      return ok(await updateTrip(id, data), { requestId });
+      const before = await prisma.order.findFirst({ where: { id, deletedAt: null } });
+      if (!before) return fail(ErrorCode.NOT_FOUND, 404, "الطلب غير موجود", { requestId });
+      const updated = await updateTrip(id, data);
+      const changes = changesOf(before as Record<string, unknown>, data);
+      if (Object.keys(changes).length > 0) {
+        await logAction({
+          userId: identity.userId,
+          action: `تعديل بيانات الطلب ${before.orderNumber}`,
+          entityType: "order",
+          entityId: id,
+          subject: before.orderNumber,
+          changes,
+        });
+        await tellProvidersEdited(id);
+      }
+      return ok(updated, { requestId });
     } catch (error) {
-      if (error instanceof OrderError) {
-        return error.code === "NOT_FOUND"
-          ? fail(ErrorCode.NOT_FOUND, 404, error.message, { requestId })
-          : fail(ErrorCode.INVALID_STATE_TRANSITION, 409, error.message, { requestId });
-      }
-      if (error instanceof PricingError) {
-        return fail(ErrorCode.BUSINESS_RULE_VIOLATION, 422, error.message, { requestId });
-      }
-      throw error;
+      return orderFailure(error, requestId);
     }
   }
 );

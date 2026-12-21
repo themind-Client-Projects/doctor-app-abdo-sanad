@@ -1,6 +1,7 @@
 "use client";
 
 import { intakeEntries } from "@/lib/order-intake";
+import { publicPhone } from "@/lib/phone";
 
 type Requested = { intake?: unknown; notes?: string | null };
 
@@ -26,7 +27,7 @@ export function OrderRequestDetails({ order, className = "" }: { order: Requeste
           <dt className="inline text-muted-foreground">{e.label}: </dt>
           <dd className="inline whitespace-pre-wrap break-words text-foreground">
             {e.isPhone ? (
-              <a href={`tel:${e.value}`} dir="ltr" className="text-primary hover:underline">
+              <a href={`tel:${publicPhone(e.value)}`} dir="ltr" className="text-primary hover:underline">
                 {e.value}
               </a>
             ) : (

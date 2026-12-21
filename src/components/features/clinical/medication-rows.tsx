@@ -214,22 +214,25 @@ export function MedicationList({ value }: { value: readonly Medication[] }) {
         <li key={i} className="rounded-xl border border-border p-3">
           <div className="flex items-start justify-between gap-3">
             <p className="font-semibold text-foreground">{med.name}</p>
-            <span className="shrink-0 rounded-md bg-accent px-2 py-0.5 text-xs text-muted-foreground">
-              {MEDICATION_FORM_LABELS[med.form] ?? med.form}
-            </span>
+            {/* #22 — only the name is required, so any of the rest may be absent. */}
+            {med.form ? (
+              <span className="shrink-0 rounded-md bg-accent px-2 py-0.5 text-xs text-muted-foreground">
+                {MEDICATION_FORM_LABELS[med.form] ?? med.form}
+              </span>
+            ) : null}
           </div>
           <dl className="mt-2 grid grid-cols-3 gap-2 text-xs">
             <div>
               <dt className="text-muted-foreground">الجرعة</dt>
-              <dd className="text-foreground">{med.dose}</dd>
+              <dd className="text-foreground">{med.dose || "—"}</dd>
             </div>
             <div>
               <dt className="text-muted-foreground">الاستخدام</dt>
-              <dd className="text-foreground">{med.route}</dd>
+              <dd className="text-foreground">{med.route || "—"}</dd>
             </div>
             <div>
               <dt className="text-muted-foreground">المدة</dt>
-              <dd className="text-foreground">{med.duration}</dd>
+              <dd className="text-foreground">{med.duration || "—"}</dd>
             </div>
           </dl>
           {med.notes ? (

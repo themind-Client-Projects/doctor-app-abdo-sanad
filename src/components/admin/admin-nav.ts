@@ -77,7 +77,7 @@ export const ADMIN_NAV: AdminNavGroup[] = [
       { label: "اعتماد الصور", href: "/admin/files", icon: ImageIcon },
       // #19/#29 — doctors' and complexes' letterheads.
       { label: "الترويسات", href: "/admin/letterheads", icon: FileImage },
-      { label: "مصرف الدم", href: "/admin/blood-bank", icon: Droplet },
+      { label: "بنك الدم", href: "/admin/blood-bank", icon: Droplet },
     ],
   },
   {

@@ -376,14 +376,6 @@ export interface BloodBankEntry {
   deliveryStatus?: string;
 }
 
-/** Sanad session for ops tracking */
-export interface SanadSessionEntry {
-  id: string;
-  doctorName: string;
-  appointmentTime: Date;
-  status: "waiting" | "calling" | "in_session" | "ended";
-}
-
 /** Lab tracking (6 statuses) */
 export interface LabTrackingEntry {
   id: string;

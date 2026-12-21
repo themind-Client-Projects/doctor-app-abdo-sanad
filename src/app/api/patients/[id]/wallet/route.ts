@@ -27,7 +27,7 @@ const adjustSchema = z
   })
   .strict();
 
-export const GET = withAuth<Ctx>({ roles: ROLES.OPERATIONS }, async (req, { params }) => {
+export const GET = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params }) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
   const { id } = await params;
 

@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { withMaybeAuth } from "@/lib/api-auth";
 import { ok } from "@/lib/api-response";
+import { resultsOfPatient } from "@/server/services/clinical-results";
 
 /**
  * GET /api/v1/me — the signed-in patient and their wallet balance, or nulls.
@@ -54,19 +55,12 @@ export const GET = withMaybeAuth(async (req, _ctx, identity) => {
     prisma.prescription.count({
       where: { patientId: identity.userId, deletedAt: null, status: { not: "draft" } },
     }),
-    // `LabSample` has no patientId — it reaches the patient through its order,
-    // so the count has to traverse the relation rather than assume a column.
-    //
-    // And only samples that actually CARRY a result: the tile says
-    // «تقارير مختبر», and a sample still at `received` or `testing` is not a
-    // report. It was counting the whole ladder, so a patient with ten samples
-    // and no finished test was told they had ten reports — and the tile leads
-    // nowhere, so nothing corrected the impression. The boundary is the
-    // schema's own: `ready (النتيجة جاهزة)`.
+    // Only samples that CARRY a result: the tile says «تقارير مختبر», and one
+    // still at `received` is not a report. Reached through an order or through
+    // the doctor's request, whichever it hangs on.
     prisma.labSample.count({
       where: {
-        deletedAt: null,
-        order: { patientId: identity.userId },
+        ...resultsOfPatient(identity.userId),
         status: { in: ["ready", "sent_to_doctor", "sent_to_patient"] },
       },
     }),

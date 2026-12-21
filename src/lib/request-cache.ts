@@ -225,7 +225,9 @@ export function load(
       // must not cancel what the others are waiting on. The cost is a response
       // nobody reads after a fast navigation; the benefit is not re-fetching
       // the same URL for every mount.
-      entry.error = err instanceof Error ? err.message : "خطأ غير معروف";
+      // `fetch` itself failing is a TypeError in the browser's English.
+      entry.error =
+        err instanceof TypeError ? "تعذّر الاتصال بالخادم" : err instanceof Error ? err.message : "خطأ غير معروف";
     } finally {
       entry.fetchedAt = Date.now();
       // An answer to a request opened before the latest invalidation does not

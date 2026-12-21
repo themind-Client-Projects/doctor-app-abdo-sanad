@@ -5,6 +5,7 @@ import { ok } from "@/lib/api-response";
 import { parseQuery } from "@/lib/validation";
 import { unsettledOrderWhere } from "@/server/services/commission";
 import { periodWhere, rankComplexes, rankPartners, settledMoney } from "@/server/services/platform-figures";
+import { ONLINE_CALL } from "@/server/services/online-calls";
 
 const emptyToUndefined = (value: unknown) => (value === "" ? undefined : value);
 
@@ -61,7 +62,8 @@ export const GET = withAuth({ roles: ROLES.ADMIN }, async (req) => {
       _avg: { rating: true },
       _count: true,
     }),
-    prisma.sanadSession.count({ where: within ? { createdAt: within } : {} }),
+    // Calls held in the period: the visit's own day, not the day it was booked.
+    prisma.appointment.count({ where: { ...ONLINE_CALL, status: "completed", ...(within ? { date: within } : {}) } }),
     rankPartners("DOCTOR", period),
     rankPartners("LAB", period),
     rankPartners("PHARMACY", period),

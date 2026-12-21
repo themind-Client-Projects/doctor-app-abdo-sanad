@@ -1,5 +1,6 @@
 "use client";
 
+import { publicPhone } from "@/lib/phone";
 import { useCallback, useMemo, useState } from "react";
 import { CalendarDays } from "lucide-react";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
@@ -113,7 +114,7 @@ export default function AppointmentsPage() {
             </p>
             {r.patient?.phone ? (
               <a
-                href={`tel:${r.patient.phone}`}
+                href={`tel:${publicPhone(r.patient.phone)}`}
                 className="truncate text-xs text-primary hover:underline"
                 dir="ltr"
               >

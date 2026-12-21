@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useCallback, useMemo } from "react";
+import { memo, useMemo } from "react";
 import { ChevronLeft } from "lucide-react";
 import { Pill, type PillTone } from "@/components/data/crud-kit";
 import { formatNumber } from "@/lib/format";
@@ -146,56 +146,6 @@ export const PipelineStrip = memo(function PipelineStrip({
 });
 
 /* -------------------------------------------------------------------------- */
-
-/**
- * The in-row control that moves an item to the next stage.
- *
- * A button rather than a `<select>`: these ladders are walked forward one rung
- * at a time, and offering all six stages invites skipping five of them. The
- * current stage is shown beside it so the row still reads as a status.
- */
-export const StageAdvance = memo(function StageAdvance({
-  stages,
-  current,
-  onAdvance,
-  disabled,
-  label,
-}: {
-  stages: readonly Stage[];
-  current: string;
-  onAdvance: (nextKey: string) => void;
-  disabled?: boolean;
-  /** Names the row for screen readers — "التالي" ten times says nothing. */
-  label: string;
-}) {
-  const index = stages.findIndex((s) => s.key === current);
-  const next = index >= 0 ? stages[index + 1] : undefined;
-
-  const handle = useCallback(() => {
-    if (next) onAdvance(next.key);
-  }, [next, onAdvance]);
-
-  if (!next) {
-    return (
-      <span className="whitespace-nowrap text-xs text-muted-foreground">
-        {index >= 0 ? "اكتملت المراحل" : "حالة غير معروفة"}
-      </span>
-    );
-  }
-
-  return (
-    <button
-      type="button"
-      onClick={handle}
-      disabled={disabled}
-      aria-label={`${label} — نقل إلى: ${next.label}`}
-      className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg bg-primary/10 px-2.5 py-1.5 text-xs font-medium text-primary transition-colors hover:bg-primary/20 disabled:cursor-not-allowed disabled:opacity-40"
-    >
-      <ChevronLeft size={12} aria-hidden />
-      {next.label}
-    </button>
-  );
-});
 
 /** The stage as a pill, for a table's status column. */
 export function StagePill({

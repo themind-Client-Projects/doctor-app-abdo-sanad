@@ -25,7 +25,7 @@ function settlementFailure(error: CommissionError, requestId?: string) {
 }
 
 // GET /api/orders/[id]/settle — the settlement actually applied to this order
-export const GET = withAuth<Ctx>({ roles: ROLES.OPERATIONS }, async (req, { params }) => {
+export const GET = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params }) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
   const { id } = await params;
 
@@ -43,14 +43,10 @@ export const GET = withAuth<Ctx>({ roles: ROLES.OPERATIONS }, async (req, { para
 
 // POST /api/orders/[id]/settle — split the revenue and credit every wallet.
 //
-// OPERATIONS, deliberately matching POST /complete. Settlement is an automatic
-// consequence of completing an order, and /complete already triggers it — so
-// gating this endpoint at ADMIN only looked stricter while ops moved the same
-// money through the side door. This is the manual retry for a settlement that
-// failed (e.g. an expired contract), not a separate privilege.
-//
-// Reversal below stays ADMIN: THAT is the discretionary, corrective act.
-export const POST = withAuth<Ctx>({ roles: ROLES.OPERATIONS }, async (req, { params }, identity) => {
+// The owner's, like every other view of who was paid what. Completing an order
+// already settles it; this is the retry for one that failed (an expired
+// contract, say), and it answers with every party's share.
+export const POST = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params }, identity) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
   const { id } = await params;
 

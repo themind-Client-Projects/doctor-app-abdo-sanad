@@ -172,6 +172,9 @@ export async function checkReferralCompletion(referralId: string, cashReceived: 
     ? await prisma.order.findUnique({ where: { id: r.orderId }, select: { totalAmount: true, paymentStatus: true, status: true } })
     : null;
   if (!order || order.status === "CANCELLED") return;
+  if (order.status === "DELAYED") {
+    throw new ReferralBillingError(409, "طلب الإحالة معلّق من مركز الاتصال — انتظر استئنافه");
+  }
   if (!order.totalAmount || order.totalAmount.lessThanOrEqualTo(0)) {
     throw new ReferralBillingError(422, "طلب الإحالة غير مسعّر — اتصل بمركز الاتصال قبل إرسال النتيجة");
   }
@@ -193,7 +196,7 @@ export async function completeReferralOrder(referralId: string, actorUserId: str
     where: { id: orderId },
     select: { status: true, totalAmount: true, paymentStatus: true, orderNumber: true },
   });
-  if (!order || order.status === "COMPLETED" || order.status === "CANCELLED" || !order.totalAmount) {
+  if (!order || ["COMPLETED", "CANCELLED", "DELAYED"].includes(order.status) || !order.totalAmount) {
     return { settled: false, settlementError: null };
   }
   const cash = order.paymentStatus !== "PAID";

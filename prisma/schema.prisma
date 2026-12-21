@@ -895,6 +895,11 @@ model Appointment {
   orderId       String?         @unique
   /// The storefront it was booked from. Null on rows older than the column.
   source        OrderSource?
+  /// An online consultation's stage on the call centre's سند screen: null is
+  /// «انتظار», then `calling`, `in_session`, `ended`.
+  callStage     String?
+  callStartedAt DateTime?
+  callEndedAt   DateTime?
   /// The membership use it spent — `MembershipEntitlement.id`. Given back, and
   /// cleared, when the booking is cancelled.
   entitlementId String?
@@ -974,6 +979,12 @@ model Prescription {
 
   doctor DoctorProfile @relation(fields: [doctorId], references: [id])
   order  Order?        @relation("OrderPrescriptions", fields: [orderId], references: [id])
+  /// The patient asked for it to be delivered. Only the route was changed, so the
+  /// call centre could not tell a delivery from any other request.
+  wantsDelivery Boolean @default(false)
+
+  labSamples        LabSample[]
+  radiologyRequests RadiologyRequest[]
 
   @@index([pharmacyId, status])
   @@index([recipientId, status])
@@ -999,12 +1010,18 @@ model LabSample {
   updatedAt  DateTime  @updatedAt
   deletedAt  DateTime?
 
+  /// The doctor's request it answers, when there is no order behind it: how the
+  /// result finds its patient.
+  prescriptionId String?
+
+  prescription Prescription? @relation(fields: [prescriptionId], references: [id], onDelete: SetNull)
   order Order? @relation(fields: [orderId], references: [id])
 
   @@index([status, createdAt(sort: Desc)])
   @@index([labId, status])
   @@index([orderId])
   @@index([nurseId])
+  @@index([prescriptionId])
 }
 
 // #19 — Radiology request tracking with 5 statuses (req L465-472)
@@ -1024,12 +1041,17 @@ model RadiologyRequest {
   updatedAt       DateTime  @updatedAt
   deletedAt       DateTime?
 
+  /// As on `LabSample`.
+  prescriptionId String?
+
+  prescription Prescription? @relation(fields: [prescriptionId], references: [id], onDelete: SetNull)
   order Order? @relation(fields: [orderId], references: [id])
 
   @@index([centerId, status])
   @@index([status, createdAt(sort: Desc)])
   @@index([appointmentDate])
   @@index([orderId])
+  @@index([prescriptionId])
 }
 
 // #20 — Sanad online consultation sessions (req L445-453)

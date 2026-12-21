@@ -17,6 +17,7 @@ type Who = { userId: string; partnerId: string | null; doctorProfileId: string |
 const started = new Date();
 const docIds: string[] = [];
 let appointmentId: string | null = null;
+let joinedLabId: string | null = null;
 
 let doctor: Who | null = null;
 let lab: Who | null = null;
@@ -97,6 +98,26 @@ beforeAll(async () => {
       break;
     }
   }
+  if (!lab) {
+    // None in this database: an unattached lab joins a doctor's complex for the
+    // run, or everything below would be skipped and pass for tested.
+    const [d, l] = await Promise.all([
+      prisma.partner.findFirst({
+        where: { complexId: { not: null }, type: "DOCTOR", deletedAt: null, user: { isActive: true, doctorProfile: { isNot: null } } },
+        select: { userId: true, complexId: true },
+      }),
+      prisma.partner.findFirst({
+        where: { type: "LAB", complexId: null, deletedAt: null, status: "ACTIVE", user: { isActive: true } },
+        select: { id: true, userId: true },
+      }),
+    ]);
+    if (d && l) {
+      await prisma.partner.update({ where: { id: l.id }, data: { complexId: d.complexId } });
+      joinedLabId = l.id;
+      doctor = await who({ id: d.userId });
+      lab = await who({ id: l.userId });
+    }
+  }
   pharmacy = await who({ role: "PHARMACY", partner: { is: { status: "ACTIVE" } } });
   ops = await who({ role: "OPERATIONS" });
   patient = await who({ role: "PATIENT" });
@@ -111,7 +132,13 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  if (joinedLabId) await prisma.partner.update({ where: { id: joinedLabId }, data: { complexId: null } });
   await prisma.incomingWork.deleteMany({ where: { sourceId: { in: docIds } } });
+  await prisma.labSample.deleteMany({ where: { prescriptionId: { in: docIds } } });
+  // The orders «استلمت» opened.
+  const opened = await prisma.prescription.findMany({ where: { id: { in: docIds }, orderId: { not: null } }, select: { orderId: true } });
+  await prisma.prescription.updateMany({ where: { id: { in: docIds } }, data: { orderId: null } });
+  await prisma.order.deleteMany({ where: { id: { in: opened.map((o) => o.orderId!) } } });
   await prisma.prescription.deleteMany({ where: { id: { in: docIds } } });
   if (appointmentId) await prisma.appointment.delete({ where: { id: appointmentId } });
   await prisma.notification.deleteMany({ where: { createdAt: { gte: started }, type: "prescription_update" } });
@@ -254,7 +281,12 @@ describe("after sending: no edits, cancel only before «استلمت» (#25)", (
     expect((await cancel(req(`/api/prescriptions/${d.data.id}/cancel`, doctor!.token, "POST", {}), ctx(d.data.id))).status).toBe(409);
     // And a lab's «أرسلت» is not a dispensing.
     await press(lab!.token, d.data.id, "prepare");
-    await press(lab!.token, d.data.id, "send");
+    // Nothing written, nothing sent.
+    expect((await press(lab!.token, d.data.id, "send")).status).toBe(422);
+    await prisma.labSample.create({
+      data: { labId: lab!.partnerId!, sampleType: "CBC", status: "ready", results: { Hb: "13" }, prescriptionId: d.data.id },
+    });
+    expect((await press(lab!.token, d.data.id, "send")).status).toBe(200);
     const after = await prisma.prescription.findUniqueOrThrow({ where: { id: d.data.id } });
     expect(after.status).toBe("delivered");
     expect(after.dispensedAt).toBeNull();

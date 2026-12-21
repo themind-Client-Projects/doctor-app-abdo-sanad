@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Bell, Loader2, Search } from "lucide-react";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
 import { useNotifications } from "@/hooks/use-notifications";
@@ -43,7 +44,15 @@ function useDismiss(onClose: () => void) {
 
 /* ------------------------------ الإشعارات --------------------------------- */
 
-export function NotificationBell({ viewAllHref }: { viewAllHref?: string }) {
+export function NotificationBell({
+  viewAllHref,
+  hrefOf,
+}: {
+  viewAllHref?: string;
+  /** Where opening a notice leads, when it names something with a screen. */
+  hrefOf?: (n: { title: string; body: string }) => string | null;
+}) {
+  const router = useRouter();
   const [open, setOpen] = useState(false);
   const ref = useDismiss(() => setOpen(false));
   const { notifications, unreadCount, markAsRead } = useNotifications(null);
@@ -86,8 +95,15 @@ export function NotificationBell({ viewAllHref }: { viewAllHref?: string }) {
                     type="button"
                     // Opening one marks it read — which is what the badge is
                     // counting, and what nothing could do before.
-                    onClick={() => void markAsRead(n.id)}
-                    disabled={n.isRead}
+                    onClick={() => {
+                      if (!n.isRead) void markAsRead(n.id);
+                      const href = hrefOf?.(n);
+                      if (href) {
+                        setOpen(false);
+                        router.push(href);
+                      }
+                    }}
+                    disabled={n.isRead && !hrefOf?.(n)}
                     className="w-full px-3 py-2.5 text-start transition-colors hover:bg-accent disabled:cursor-default disabled:hover:bg-transparent"
                   >
                     <div className="flex items-start gap-2">
@@ -174,7 +190,7 @@ export function GlobalSearch() {
   }, [query]);
 
   const enabled = settled.length >= 2;
-  const { data, isLoading } = useDashboardData<SearchHit[]>({
+  const { data, isLoading, error } = useDashboardData<SearchHit[]>({
     url: "/api/search",
     params: { q: settled },
     enabled,
@@ -218,6 +234,8 @@ export function GlobalSearch() {
             <p className="px-3 py-4 text-center text-xs text-muted-foreground">
               اكتب حرفين على الأقل
             </p>
+          ) : error ? (
+            <p className="px-3 py-4 text-center text-xs text-destructive">تعذّر البحث — أعد المحاولة</p>
           ) : hits.length === 0 && !isLoading ? (
             <p className="px-3 py-4 text-center text-xs text-muted-foreground">لا نتائج</p>
           ) : (

@@ -1,5 +1,6 @@
 'use client';
 
+import { publicPhone } from '@/lib/phone';
 import { useCallback, useState } from 'react';
 import { FileText, Truck, Store, Printer, Paperclip } from 'lucide-react';
 import { FlexibleHeader } from '@/components/shared/flexible-header';
@@ -37,6 +38,8 @@ type Doc = {
   expiresAt: string | null;
   expired: boolean;
   awaitingPharmacy: boolean;
+  wantsDelivery: boolean;
+  orderNumber: string | null;
 };
 
 type Pharmacy = { id: string; name: string; location: string };
@@ -44,6 +47,9 @@ type Pharmacy = { id: string; name: string; location: string };
 const STATE_LABEL: Record<string, string> = {
   cancelled: 'ألغاها الطبيب',
   awaiting: 'بانتظار التوجيه',
+  handled: 'رتّبه مركز الاتصال',
+  ordered: 'أصبح طلب خدمة — تابعه في حجوزاتي',
+  returned: 'مُرتجعة',
   new: 'وصلت الجهة',
   received: 'قيد التجهيز',
   prepared: 'جاهزة',
@@ -94,12 +100,14 @@ export default function MyPrescriptionsPage() {
 
               <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-gray-500">
                 {d.recipient ? <span>الجهة: {d.recipient}</span> : d.route ? <span>{d.route}</span> : null}
+                {d.wantsDelivery ? <span>طلبتَ التوصيل</span> : null}
+                {d.orderNumber ? <span>طلب #{d.orderNumber} في حجوزاتي</span> : null}
                 {/* Labelled: beside «الجهة: صيدلية …» a bare number read as the
                     pharmacy's, and it is the doctor's. */}
                 {d.doctor.phone ? (
                   <span>
                     هاتف الطبيب:{' '}
-                    <a href={`tel:${d.doctor.phone}`} className="font-bold text-emerald-700" dir="ltr">
+                    <a href={`tel:${publicPhone(d.doctor.phone)}`} className="font-bold text-emerald-700" dir="ltr">
                       {d.doctor.phone}
                     </a>
                   </span>

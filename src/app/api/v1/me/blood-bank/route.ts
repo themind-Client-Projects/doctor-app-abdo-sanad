@@ -62,11 +62,20 @@ export const GET = withAuth({}, async (req, _ctx, identity) => {
       bagsNeeded: true,
       operationPlace: true,
       donorId: true,
+      drawAppointment: true,
       createdAt: true,
       governorate: { select: { name: true } },
     },
   });
   const donor = rows.find((r) => r.requestType === "DONOR" && r.status !== "cancelled") ?? null;
+  // The donor's own next draw — the time only, never whose request it is.
+  const draw = donor
+    ? await prisma.bloodBankRequest.findFirst({
+        where: { donorId: donor.id, status: "matched", drawAppointment: { gte: new Date() } },
+        orderBy: { drawAppointment: "asc" },
+        select: { drawAppointment: true },
+      })
+    : null;
   return ok(
     {
       donor: donor
@@ -77,6 +86,7 @@ export const GET = withAuth({}, async (req, _ctx, identity) => {
             area: donor.area,
             approved: donor.approvedAt !== null,
             available: donor.available,
+            nextDraw: draw?.drawAppointment ?? null,
           }
         : null,
       // `donorName` stays with the staff: they may write the donor's full name
@@ -94,6 +104,7 @@ export const GET = withAuth({}, async (req, _ctx, identity) => {
           bagsNeeded: r.bagsNeeded,
           donorId: r.donorId,
           donorCode: r.donorId ? donorCode(r.donorId) : null,
+          drawAppointment: r.status === "matched" ? r.drawAppointment : null,
           createdAt: r.createdAt,
         })),
     },

@@ -3,162 +3,138 @@
 import { useCallback, useMemo } from "react";
 import { toast } from "sonner";
 import { apiFetch, useMutation } from "@/hooks/use-mutation";
+import type { TimelineStepCode } from "@/lib/order-ladder";
 
 /**
  * Every action an operations employee can take on an order.
- *
- * All of these endpoints existed and NONE were reachable: the operations screens
- * were read-only, so the whole workflow the requirement describes — قبول، رفض،
- * تعليق، تحويل، تعيين، تقدّم الحالة — was built server-side and unusable.
  *
  * One hook rather than a mutation per screen, because the same order is acted on
  * from the orders list, dispatch and tracking. Six copies of "accept" would be
  * six chances for one of them to forget to refetch, or to send the wrong body.
  *
  * `onDone` is called after any successful action so the caller refreshes once,
- * in one place.
+ * in one place. Every action answers `undefined` when it was refused (the toast
+ * says why), so a dialog closes only on success and what was typed is not lost.
  */
 
 export type AssignTarget = "doctor" | "nurse" | "driver" | "lab" | "pharmacy" | "radiology";
+export type TimelineStep = TimelineStepCode;
 
-/**
- * The 11 canonical lifecycle steps, mirroring `TIMELINE_STEPS` on the server.
- *
- * These are the server's `code` values verbatim. `SERVICE_DONE` in particular is
- * easy to get wrong — the step reads "تم إنهاء الخدمة", and a code of `FINISHED`
- * would be rejected by the endpoint's `z.enum` as a 400.
- */
-export type TimelineStep =
-  | "CREATED"
-  | "ACCEPTED"
-  | "ASSIGNED"
-  | "CONTACTED"
-  | "IN_TRANSIT"
-  | "ARRIVED"
-  | "STARTED"
-  | "SERVICE_DONE"
-  | "RESULTS_UPLOADED"
-  | "PATIENT_NOTIFIED"
-  | "COMPLETED";
+/** What the patient reads, and what stays between employees. */
+export type Decision = { reason?: string; note?: string };
 
-/** What POST /api/orders/[id]/complete answers with. */
-type CompleteResult = {
-  settled: boolean;
-  settlementError: string | null;
+export type CreatedOrder = {
+  id: string;
+  orderNumber: string;
+  pricingError: string | null;
+  paid: boolean;
+  paymentError: string | null;
 };
 
-/** What POST /api/orders/[id]/cancel answers with. */
-type CancelResult = {
-  refund: { refunded: boolean; amount: string | null; reason: string | null } | null;
-};
+const post = <T>(path: string, body: unknown = {}) => apiFetch<T>(path, { method: "POST", body: JSON.stringify(body) });
+
+/** An action that went through, with something the employee still has to do. */
+const said = (done: string, problem: string | null | undefined, title: string) =>
+  problem ? toast.warning(done, { description: `${title}: ${problem}` }) : toast.success(done);
 
 export function useOrderActions(onDone?: () => void) {
   // Held in a stable callback so every mutation below keeps one identity for
-  // the component's life — these are passed to memoized rows, and a new
-  // function each render would defeat that memoization.
+  // the component's life.
   const done = useCallback(() => onDone?.(), [onDone]);
 
-  const accept = useMutation(
-    async (id: string) => apiFetch(`/api/orders/${id}/accept`, { method: "POST", body: "{}" }),
-    { successMessage: "تم قبول الطلب", onSuccess: done }
-  );
-
-  const reject = useMutation(
-    async (id: string, reason?: string) =>
-      apiFetch(`/api/orders/${id}/reject`, {
-        method: "POST",
-        body: JSON.stringify(reason ? { reason } : {}),
-      }),
-    { successMessage: "تم رفض الطلب", onSuccess: done }
-  );
-
-  const hold = useMutation(
-    async (id: string) => apiFetch(`/api/orders/${id}/hold`, { method: "POST", body: "{}" }),
-    { successMessage: "تم تعليق الطلب", onSuccess: done }
-  );
-
-  /**
-   * Cancel an order already in flight — which `reject` cannot do.
-   *
-   * `reject` writes the accept/reject decision onto timeline step 2, so it only
-   * makes sense before a provider is assigned. Once one is, an order that has
-   * to be stopped had no way to stop, and the queue kept it forever.
-   *
-   * The toast reports the REFUND rather than assuming one: the fee only comes
-   * back when it was taken from the wallet in the first place, and saying
-   * "تم الاسترجاع" on a cash order would be a lie about money.
-   */
-  const cancel = useMutation<CancelResult, [string, string?]>(
-    async (id: string, reason?: string) =>
-      apiFetch(`/api/orders/${id}/cancel`, {
-        method: "POST",
-        body: JSON.stringify(reason ? { reason } : {}),
-      }),
+  const accept = useMutation<{ dispatched: boolean; pricingError: string | null; providerIssue: string | null }, [string]>(
+    async (id) => post(`/api/orders/${id}/accept`),
     {
       successMessage: null,
-      onSuccess: (result) => {
-        if (result?.refund?.refunded) {
-          toast.success("أُلغي الطلب واسترُجعت الرسوم للمحفظة");
-        } else {
-          toast.success("تم إلغاء الطلب");
-        }
+      onSuccess: (r) => {
+        if (r.providerIssue) toast.warning("تم قبول الطلب", { description: r.providerIssue });
+        else said(r.dispatched ? "تم قبول الطلب وإرساله للمنفّذ" : "تم قبول الطلب — عيّن منفّذه", r.pricingError, "لم يُسعَّر");
         done();
       },
     }
   );
 
-  const create = useMutation(
-    async (body: Record<string, unknown>) =>
-      apiFetch("/api/orders", { method: "POST", body: JSON.stringify(body) }),
-    { successMessage: "تم إنشاء الطلب", onSuccess: done }
+  const reject = useMutation(async (id: string, d: Decision) => post(`/api/orders/${id}/reject`, d), {
+    successMessage: "تم رفض الطلب",
+    onSuccess: done,
+  });
+
+  const hold = useMutation(async (id: string, d: Decision) => post(`/api/orders/${id}/hold`, d), {
+    successMessage: "تم تعليق الطلب — لا يتابعه أحد حتى تستأنفه",
+    onSuccess: done,
+  });
+
+  const resume = useMutation(async (id: string) => post(`/api/orders/${id}/resume`), {
+    successMessage: "استؤنف الطلب",
+    onSuccess: done,
+  });
+
+  /** The toast reports the REFUND rather than assuming one: saying «استُرجعت»
+   *  on a cash order would be a lie about money. */
+  const cancel = useMutation<{ refund: { refunded: boolean } | null }, [string, Decision]>(
+    async (id, d) => post(`/api/orders/${id}/cancel`, d),
+    {
+      successMessage: null,
+      onSuccess: (r) => {
+        toast.success(r?.refund?.refunded ? "أُلغي الطلب واستُرجعت الرسوم للمحفظة" : "تم إلغاء الطلب");
+        done();
+      },
+    }
+  );
+
+  const create = useMutation<CreatedOrder, [Record<string, unknown>]>(async (body) => post("/api/orders", body), {
+    successMessage: null,
+    onSuccess: (r) => {
+      said(
+        r.paid ? "تم إنشاء الطلب ودُفع من المحفظة" : "تم إنشاء الطلب",
+        r.paymentError ?? r.pricingError,
+        r.paymentError ? "لم يُدفع من المحفظة" : "لم يُسعَّر"
+      );
+      done();
+    },
+  });
+
+  const edit = useMutation(
+    async (id: string, body: Record<string, unknown>) =>
+      apiFetch(`/api/orders/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+    { successMessage: "حُفظت بيانات الطلب", onSuccess: done }
   );
 
   const transfer = useMutation(
-    async (id: string, targetEmployeeId: string) =>
-      apiFetch(`/api/orders/${id}/transfer`, {
-        method: "POST",
-        body: JSON.stringify({ targetEmployeeId }),
-      }),
-    { successMessage: "تم تحويل الطلب", onSuccess: done }
+    async (id: string, targetEmployeeId: string) => post(`/api/orders/${id}/transfer`, { targetEmployeeId }),
+    { successMessage: "تم تحويل الطلب وأُبلغ زميلك", onSuccess: done }
   );
 
-  const assign = useMutation(
-    async (id: string, type: AssignTarget, partnerId: string) =>
-      apiFetch(`/api/orders/${id}/assign`, {
-        method: "POST",
-        body: JSON.stringify({ type, partnerId }),
-      }),
-    { successMessage: "تم تعيين المنفّذ", onSuccess: done }
+  const takeOver = useMutation(
+    async (id: string, me: string) => post(`/api/orders/${id}/transfer`, { targetEmployeeId: me }),
+    { successMessage: "الطلب لديك الآن", onSuccess: done }
   );
+
+  const assign = useMutation<
+    { pricingError: string | null },
+    [string, AssignTarget, string, { confirmMismatch?: boolean; slot?: { date: string; time: string } }?]
+  >(async (id, type, partnerId, extra) => post(`/api/orders/${id}/assign`, { type, partnerId, ...extra }), {
+    successMessage: null,
+    onSuccess: (r) => {
+      said("تم تعيين المنفّذ وإبلاغه", r.pricingError, "لم يُسعَّر الطلب");
+      done();
+    },
+  });
 
   const advance = useMutation(
-    async (id: string, step: TimelineStep, description?: string) =>
-      apiFetch(`/api/orders/${id}/advance`, {
-        method: "POST",
-        body: JSON.stringify({ step, ...(description ? { description } : {}) }),
-      }),
-    { successMessage: "تم تحديث حالة الطلب", onSuccess: done }
+    async (id: string, step: TimelineStep) => post(`/api/orders/${id}/advance`, { step }),
+    { successMessage: "تم تسجيل الخطوة", onSuccess: done }
   );
 
-  /**
-   * Resolve and store the order's amount.
-   *
-   * A separate step on purpose: completion refuses an unpriced order, because
-   * settlement has nothing to split. Without this the complete action returns
-   * "يجب تسعير الطلب قبل إكماله" and there is no way to act on it.
-   */
+  /** Resolve and store the order's amount — what completion settles. */
   const price = useMutation<{ couponBeaten?: boolean }, [string, string?]>(
-    async (id: string, couponCode?: string) =>
-      apiFetch(`/api/orders/${id}/price`, {
-        method: "POST",
-        body: JSON.stringify(couponCode ? { couponCode } : {}),
-      }),
+    async (id, couponCode) => post(`/api/orders/${id}/price`, couponCode ? { couponCode } : {}),
     {
       successMessage: null,
-      onSuccess: (result) => {
+      onSuccess: (r) => {
         // Discounts do not add up: a valid code can lose to a larger one, and
         // the operator who typed it is told why the price ignores it.
-        if (result?.couponBeaten) {
+        if (r?.couponBeaten) {
           toast.info("تم تسعير الطلب بخصم أكبر من الكوبون", {
             description: "يُطبَّق أكبر خصم واحد فقط — لم يُستهلك الكوبون ويمكن للمريض استخدامه لاحقاً",
           });
@@ -170,99 +146,66 @@ export function useOrderActions(onDone?: () => void) {
     }
   );
 
-  const complete = useMutation<CompleteResult, [string, boolean?]>(
-    // `cashReceived` — an unpaid order was paid in cash to the provider, and
-    // operations confirms it (#38) before the order may complete.
-    async (id: string, cashReceived?: boolean) =>
-      apiFetch(`/api/orders/${id}/complete`, {
-        method: "POST",
-        body: JSON.stringify(cashReceived ? { cashReceived: true } : {}),
-      }),
-    {
-      // Settlement is best-effort by design: the service was delivered, so the
-      // order stays completed even if the revenue split fails. A fixed
-      // "وتمت التسوية" would therefore certify a payout that may not have
-      // happened — the toast reports what the server actually did.
-      successMessage: null,
-      onSuccess: (result) => {
-        if (result?.settled) {
-          toast.success("اكتمل الطلب وتمت التسوية");
-        } else {
-          toast.warning("اكتمل الطلب، لكن التسوية لم تتم", {
-            description: result?.settlementError ?? "راجع عقد الشريك وقواعد العمولة",
-          });
-        }
-        done();
-      },
-    }
-  );
+  const complete = useMutation<
+    { settled: boolean; settlementError: string | null },
+    [string, { cashReceived?: boolean; cashHolderId?: string; confirmNoResult?: boolean }]
+  >(async (id, body) => post(`/api/orders/${id}/complete`, body), {
+    // Settlement is best-effort by design: the service was delivered, so the
+    // order stays completed even if the split fails. The toast says which.
+    successMessage: null,
+    onSuccess: (r) => {
+      if (r?.settled) toast.success("اكتمل الطلب وتمت التسوية");
+      else {
+        toast.warning("اكتمل الطلب، لكن التسوية لم تتم", {
+          description: `${r?.settlementError ?? "راجع عقد الشريك"} — أبلغ الإدارة`,
+        });
+      }
+      done();
+    },
+  });
 
-  // One object, memoized — consumers spread it into handlers and an unstable
-  // reference would re-render every row on any mutation's pending change.
+  const all = { accept, reject, hold, resume, cancel, create, edit, transfer, takeOver, assign, advance, price, complete };
+  const isPending = Object.values(all).some((m) => m.isPending);
+  // `mutate` never changes identity (see `useMutation`), so only `isPending` moves this.
   return useMemo(
     () => ({
       accept: accept.mutate,
-      price: price.mutate,
       reject: reject.mutate,
+      hold: hold.mutate,
+      resume: resume.mutate,
       cancel: cancel.mutate,
       create: create.mutate,
-      hold: hold.mutate,
+      edit: edit.mutate,
       transfer: transfer.mutate,
+      takeOver: takeOver.mutate,
       assign: assign.mutate,
       advance: advance.mutate,
+      price: price.mutate,
       complete: complete.mutate,
-      isPending:
-        accept.isPending ||
-        price.isPending ||
-        reject.isPending ||
-        cancel.isPending ||
-        create.isPending ||
-        hold.isPending ||
-        transfer.isPending ||
-        assign.isPending ||
-        advance.isPending ||
-        complete.isPending,
+      isPending,
     }),
     [
-      accept.mutate, accept.isPending,
-      price.mutate, price.isPending,
-      reject.mutate, reject.isPending,
-      cancel.mutate, cancel.isPending,
-      create.mutate, create.isPending,
-      hold.mutate, hold.isPending,
-      transfer.mutate, transfer.isPending,
-      assign.mutate, assign.isPending,
-      advance.mutate, advance.isPending,
-      complete.mutate, complete.isPending,
+      accept.mutate, reject.mutate, hold.mutate, resume.mutate, cancel.mutate, create.mutate, edit.mutate,
+      transfer.mutate, takeOver.mutate, assign.mutate, advance.mutate, price.mutate, complete.mutate, isPending,
     ]
   );
 }
 
 /**
- * Which actions an order in this status can actually take.
- *
- * Kept beside the hook so the buttons and the server agree. Rendering a
- * "قبول" on an already-accepted order invites a click that returns a 409 the
- * employee cannot interpret.
+ * Which actions an order in this status can take. The server decides; this only
+ * keeps a button that would be refused off the screen.
  */
-export function allowedActions(status: string): {
-  canAccept: boolean;
-  canReject: boolean;
-  canHold: boolean;
-  canAssign: boolean;
-  canComplete: boolean;
-  canCancel: boolean;
-} {
-  const isNew = status === "NEW";
-  const isOpen = !["COMPLETED", "CANCELLED"].includes(status);
+export function allowedActions(status: string) {
+  const live = !["COMPLETED", "CANCELLED"].includes(status);
+  const early = status === "NEW" || status === "ACCEPTED";
   return {
-    canAccept: isNew,
-    canReject: isNew || status === "ACCEPTED",
-    canHold: isOpen && status !== "DELAYED",
+    live,
+    canAccept: status === "NEW",
+    canReject: early,
+    canHold: live && status !== "DELAYED",
+    canResume: status === "DELAYED",
     canAssign: ["ACCEPTED", "ASSIGNED", "DELAYED"].includes(status),
-    canComplete: ["IN_PROGRESS", "ARRIVED"].includes(status),
-    // `reject` covers the two statuses before a provider is involved; cancel is
-    // for everything after, which is where the screen previously had nothing.
-    canCancel: isOpen && !isNew && status !== "ACCEPTED",
+    // `reject` covers the two statuses before a provider is involved.
+    canCancel: live && !early,
   };
 }

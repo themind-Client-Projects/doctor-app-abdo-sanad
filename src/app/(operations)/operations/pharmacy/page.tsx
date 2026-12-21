@@ -2,213 +2,136 @@
 
 import { useCallback, useMemo, useState } from "react";
 import { Pill as PillIcon } from "lucide-react";
-import { useDashboardData } from "@/hooks/use-dashboard-data";
-import { useStageMutation } from "@/hooks/use-stage-mutation";
+import { useAllRows } from "@/hooks/use-all-rows";
 import { apiFetch, useMutation } from "@/hooks/use-mutation";
+import { useServerFilters } from "@/hooks/use-server-filters";
+import { useStageMutation } from "@/hooks/use-stage-mutation";
+import { useWorklist } from "@/hooks/use-worklist";
 import { DataTable, type Column } from "@/components/data/data-table";
-import { PageHeader } from "@/components/data/crud-kit";
-import {
-  PipelineStrip,
-  StageAdvance,
-  StagePill,
-  useStageCounts,
-  type Stage,
-} from "@/components/data/status-pipeline";
-import { formatDateTime, formatNumber } from "@/lib/format";
+import { Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
+import { PageHeader, Pill } from "@/components/data/crud-kit";
+import { SearchableSelect } from "@/components/data/searchable-select";
+import { ServerFilterBar } from "@/components/data/server-filter-bar";
+import { PipelineStrip, StagePill } from "@/components/data/status-pipeline";
+import { NextStageButton } from "@/components/features/clinical/next-stage-button";
+import { PatientCell } from "@/components/features/clinical/patient-cell";
+import { DeliveryOrderDialog, needsDeliveryOrder } from "@/components/features/prescriptions/delivery-order-dialog";
+import { readMedications } from "@/components/features/clinical/medication-rows";
+import { PRESCRIPTION_CANCELLED, PRESCRIPTION_STAGES, type NextRung } from "@/lib/clinical-stages";
+import { formatDateTime } from "@/lib/format";
 
 // ─────────────────────────────────────────────────────────────
 // الصيدليات (req L474-477) — 5 مراحل
 //
-// The first stage was keyed "received" while the stored value is "new", so the
-// counter above the busiest column of the queue permanently read 0. The table
-// read `prescriptionId`, `patientName`, `pharmacyName` and `items`, none of
-// which exist on Prescription — the item count is the length of the
-// `medications` JSON array.
+// Choosing the pharmacy goes through `/route-to`, the same act as in «طلبات
+// الأطباء»: written straight onto the prescription, it left the request waiting
+// in that queue and told neither the pharmacy nor the patient.
 // ─────────────────────────────────────────────────────────────
-
-const STAGES: readonly Stage[] = [
-  { key: "new", label: "الوصفة استلمت", tone: "info" },
-  { key: "preparing", label: "قيد التجهيز", tone: "warning" },
-  { key: "ready", label: "جاهزة للتوصيل", tone: "positive" },
-  { key: "delivered", label: "تم التوصيل", tone: "positive" },
-  { key: "returned", label: "المرتجعات", tone: "danger" },
-];
-
-type Medication = { name?: string; dose?: string; quantity?: number };
 
 type Prescription = {
   id: string;
-  doctorId: string;
-  patientId: string;
   pharmacyId: string | null;
-  medications: Medication[];
+  routeVia: string | null;
+  medications: unknown;
   status: string;
-  notes: string | null;
   createdAt: string;
-  order: {
-    id: string;
-    orderNumber: string;
-    patientName: string;
-    patientPhone: string;
-  } | null;
+  sentAt: string | null;
+  wantsDelivery: boolean;
+  order: { orderNumber: string; status: string; patientName: string; patientPhone: string } | null;
+  patient: { id: string; name: string | null; phone: string | null } | null;
+  doctor: { user: { name: string | null } } | null;
+  recipient: { id: string; name: string | null } | null;
+  next: NextRung;
 };
 
-type Pharmacy = { id: string; name: string };
+type Pharmacy = { id: string; name: string; governorate?: { name: string } | null };
 
-const statusOf = (p: Prescription) => p.status;
+const EMPTY = { status: "", held: "", q: "" };
+const ALL_STAGES = [...PRESCRIPTION_STAGES, PRESCRIPTION_CANCELLED];
 
-/** `medications` is a Json column — a malformed row must not crash the table. */
-const medicationCount = (meds: unknown) => (Array.isArray(meds) ? meds.length : 0);
+/** The contact given at booking beats the account's. */
+const patientOf = (r: Prescription) =>
+  r.order ? { id: r.patient?.id, name: r.order.patientName, phone: r.order.patientPhone } : r.patient;
+
+/** The call centre places it only when the doctor or the patient left it to them. */
+const isOurs = (r: Prescription) => r.status === "new" && (r.routeVia === "CALL_CENTRE" || r.routeVia === null);
 
 export default function PharmacyPage() {
-  const { data, isLoading, error, refetch } = useDashboardData<Prescription[]>({
+  const filters = useServerFilters(EMPTY);
+  const { data, isLoading, error, refetch, counts, summary, isPartial } = useWorklist<Prescription>({
     url: "/api/prescriptions",
     // Medicines only: the doctor's form also writes lab, radiology and other
-    // requests into this table (#20), and those are not a pharmacy's to route.
-    params: { limit: "100", kind: "PHARMACY" },
+    // requests into this table (#20), and those are not a pharmacy's to fill.
+    params: { ...filters.params, kind: "PHARMACY" },
     refreshInterval: 30_000,
   });
-
-  const { data: pharmacies } = useDashboardData<Pharmacy[]>({
-    url: "/api/partners",
-    params: { type: "PHARMACY", limit: "100" },
-  });
-
-  const pharmacyNames = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const p of pharmacies ?? []) map.set(p.id, p.name);
-    return map;
-  }, [pharmacies]);
-
-  const [stage, setStage] = useState<string | null>(null);
-
-  const counts = useStageCounts(data, STAGES, statusOf);
+  const [assigning, setAssigning] = useState<Prescription | null>(null);
+  const [dispensing, setDispensing] = useState<Prescription | null>(null);
+  const [delivering, setDelivering] = useState<Prescription | null>(null);
 
   const refresh = useCallback(() => void refetch(), [refetch]);
   const { setStage: advance, isPending } = useStageMutation("/api/prescriptions", refresh);
 
-  // ROUTING A PRESCRIPTION TO A PHARMACY — the control this screen never had.
-  //
-  // `Prescription.pharmacyId` is the tenant key for the pharmacy's own
-  // prescription list, three of its four KPI cards and its home task table,
-  // and NOTHING in the product ever wrote it: the doctor's dialog omits it on
-  // purpose (`/api/partners` is operations-only, and a partner directory on a
-  // doctor's screen would widen who can enumerate the platform), and
-  // `POST /api/orders/[id]/assign` never touches Prescription. So every
-  // pharmacy's inbound queue was empty by construction.
-  //
-  // The capability already existed and is already role-gated — PATCH
-  // /api/prescriptions/[id] accepts `pharmacyId` only from the prescribing
-  // doctor or a platform role (prescriptions/[id]/route.ts:119, :170), so a
-  // pharmacy cannot reassign its own work. It was, exactly as the audit put
-  // it, a missing dropdown.
-  const { mutate: route, isPending: routing } = useMutation(
-    async (id: string, pharmacyId: string) =>
-      apiFetch(`/api/prescriptions/${id}`, {
-        method: "PATCH",
-        body: JSON.stringify({ pharmacyId }),
-      }),
-    { successMessage: "تم إسناد الوصفة إلى الصيدلية", onSuccess: refresh }
-  );
-
-  const rows = useMemo(
-    () => (stage ? (data ?? []).filter((p) => p.status === stage) : (data ?? [])),
-    [data, stage]
-  );
-
   const columns: Column<Prescription>[] = useMemo(
     () => [
       {
-        key: "prescription",
-        header: "الوصفة",
-        render: (r) => (
-          <span className="font-mono text-sm font-medium text-primary" dir="ltr">
-            #{r.id.slice(-8)}
-          </span>
-        ),
-        sortValue: (r) => r.id,
-      },
-      {
         key: "patient",
         header: "المريض",
-        render: (r) =>
-          r.order ? (
-            <div className="min-w-0">
-              <p className="truncate font-medium text-foreground">{r.order.patientName}</p>
-              <p className="truncate text-xs text-muted-foreground" dir="ltr">
-                {r.order.patientPhone}
-              </p>
-            </div>
-          ) : (
-            // Prescription.patientId is a plain column with no User relation, so
-            // an unlinked prescription genuinely has no name to show.
-            <span className="font-mono text-xs text-muted-foreground" dir="ltr">
-              {r.patientId.slice(-8)}
-            </span>
-          ),
-        sortValue: (r) => r.order?.patientName ?? "",
-      },
-      {
-        key: "pharmacy",
-        header: "الصيدلية",
-        secondary: true,
-        render: (r) =>
-          r.pharmacyId ? (
-            <span className="text-xs text-muted-foreground">
-              {pharmacyNames.get(r.pharmacyId) ?? r.pharmacyId.slice(-8)}
-            </span>
-          ) : (
-            // «لم تُسند لصيدلية» was the whole of it — a statement with no way
-            // to act on it, on the one screen whose job is dispatch.
-            <select
-              aria-label={`إسناد الوصفة ${r.id.slice(-8)} إلى صيدلية`}
-              className="h-8 max-w-[11rem] rounded-lg border border-input bg-background px-2 text-xs text-foreground outline-none focus:border-primary/40"
-              value=""
-              disabled={routing || (pharmacies ?? []).length === 0}
-              onChange={(e) => {
-                if (e.target.value) void route(r.id, e.target.value);
-              }}
-            >
-              <option value="">
-                {(pharmacies ?? []).length === 0 ? "لا صيدليات متاحة" : "لم تُسند — اختر صيدلية"}
-              </option>
-              {(pharmacies ?? []).map((ph) => (
-                <option key={ph.id} value={ph.id}>
-                  {ph.name}
-                </option>
-              ))}
-            </select>
-          ),
-        sortValue: (r) => (r.pharmacyId ? (pharmacyNames.get(r.pharmacyId) ?? "") : ""),
+        render: (r) => <PatientCell patient={patientOf(r)} order={r.order} doctorName={r.doctor?.user.name} showFile />,
+        sortValue: (r) => patientOf(r)?.name ?? "",
       },
       {
         key: "medications",
         header: "الأدوية",
-        align: "end",
-        render: (r) => formatNumber(medicationCount(r.medications)),
-        sortValue: (r) => medicationCount(r.medications),
+        render: (r) => (
+          <div className="min-w-0">
+            <p className="line-clamp-2 text-sm text-foreground">
+              {readMedications(r.medications).map((m) => m.name).join("، ") || "—"}
+            </p>
+            <a
+              href={`/prescriptions/${r.id}/print`}
+              target="_blank"
+              rel="noopener"
+              className="text-xs text-primary hover:underline"
+            >
+              عرض الوصفة
+            </a>
+          </div>
+        ),
+      },
+      {
+        key: "pharmacy",
+        header: "الصيدلية",
+        render: (r) => (
+          <div className="space-y-1">
+            {r.pharmacyId ? (
+              <p className="text-xs text-foreground">{r.recipient?.name ?? "صيدلية غير متاحة"}</p>
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                {r.routeVia === "PATIENT" ? "بانتظار اختيار المريض" : "لم تُسند لصيدلية"}
+              </p>
+            )}
+            {r.wantsDelivery ? <Pill tone="info">طلب توصيل</Pill> : null}
+          </div>
+        ),
+        sortValue: (r) => r.recipient?.name ?? "",
       },
       {
         key: "status",
         header: "المرحلة",
-        render: (r) => <StagePill stages={STAGES} value={r.status} />,
+        render: (r) => <StagePill stages={ALL_STAGES} value={r.status} />,
       },
       {
         key: "createdAt",
         header: "التاريخ",
         secondary: true,
         render: (r) => (
-          <span className="whitespace-nowrap text-xs text-muted-foreground">
-            {formatDateTime(r.createdAt)}
-          </span>
+          <span className="whitespace-nowrap text-xs text-muted-foreground">{formatDateTime(r.sentAt ?? r.createdAt)}</span>
         ),
-        sortValue: (r) => new Date(r.createdAt).getTime(),
+        sortValue: (r) => new Date(r.sentAt ?? r.createdAt).getTime(),
       },
     ],
-    // The الصيدلية cell is now an interactive picker, so it depends on the
-    // options, the mutation and its pending flag — without them the select
-    // could stay disabled after a save finished, or render an empty list.
-    [pharmacyNames, pharmacies, route, routing]
+    []
   );
 
   return (
@@ -219,29 +142,211 @@ export default function PharmacyPage() {
         icon={PillIcon}
       />
 
-      <PipelineStrip stages={STAGES} counts={counts} active={stage} onSelect={setStage} />
+      <PipelineStrip
+        stages={PRESCRIPTION_STAGES}
+        counts={counts}
+        active={filters.values.status || null}
+        onSelect={(key) => filters.set("status", key ?? "")}
+        isLoading={!summary && !error}
+        error={summary ? null : error}
+      />
+
+      <ServerFilterBar
+        idPrefix="rx"
+        search={{ placeholder: "بحث بالمريض أو الهاتف أو الطبيب أو الصيدلية..." }}
+        selects={[
+          {
+            key: "held",
+            label: "الإسناد",
+            placeholder: "كل الوصفات",
+            options: [
+              { value: "none", label: "غير مسندة" },
+              { value: "yes", label: "لدى صيدلية" },
+            ],
+          },
+          {
+            key: "status",
+            label: "المرحلة",
+            placeholder: "كل المراحل",
+            options: ALL_STAGES.map((s) => ({ value: s.key, label: s.label })),
+          },
+        ]}
+        values={filters.values}
+        onChange={(key, value) => filters.set(key as keyof typeof EMPTY, value)}
+        isActive={filters.isActive}
+        onReset={filters.reset}
+      />
 
       <DataTable
-        rows={rows}
+        rows={data}
         columns={columns}
         isLoading={isLoading}
         error={error}
         onRetry={refetch}
-        searchable={(r) =>
-          `${r.id} ${r.order?.patientName ?? ""} ${r.order?.orderNumber ?? ""} ${r.notes ?? ""}`
-        }
-        searchPlaceholder="بحث برقم الوصفة أو المريض..."
-        emptyMessage={stage ? "لا توجد وصفات في هذه المرحلة" : "لا توجد وصفات"}
-        actions={(r) => (
-          <StageAdvance
-            stages={STAGES}
-            current={r.status}
-            onAdvance={(next) => void advance(r.id, next)}
-            disabled={isPending}
-            label={`وصفة ${r.id.slice(-8)}`}
-          />
-        )}
+        isPartial={isPartial}
+        emptyMessage={filters.isActive ? "لا نتائج مطابقة" : "لا توجد وصفات"}
+        actions={(r) => {
+          if (r.status === "cancelled") return <span className="text-xs text-muted-foreground">ألغاها الطبيب</span>;
+          return (
+            <div className="flex items-center justify-end gap-1.5">
+              {isOurs(r) ? (
+                <button
+                  type="button"
+                  onClick={() => setAssigning(r)}
+                  className="whitespace-nowrap rounded-lg border border-border px-2.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-accent"
+                >
+                  {r.pharmacyId ? "تغيير الصيدلية" : "إسناد لصيدلية"}
+                </button>
+              ) : null}
+              {needsDeliveryOrder(r) ? (
+                <button
+                  type="button"
+                  onClick={() => setDelivering(r)}
+                  className="whitespace-nowrap rounded-lg border border-border px-2.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-accent"
+                >
+                  إنشاء طلب توصيل
+                </button>
+              ) : null}
+              {r.pharmacyId ? (
+                r.next?.key === "delivered" && !r.next.blocked ? (
+                  <button
+                    type="button"
+                    onClick={() => setDispensing(r)}
+                    className="whitespace-nowrap rounded-lg bg-primary/10 px-2.5 py-1.5 text-xs font-medium text-primary transition-colors hover:bg-primary/20"
+                  >
+                    {r.next.label}
+                  </button>
+                ) : (
+                  <NextStageButton
+                    next={r.next}
+                    onAdvance={(key) => void advance(r.id, key)}
+                    disabled={isPending}
+                    label={`وصفة ${patientOf(r)?.name ?? ""}`}
+                    danger={r.next?.key === "returned"}
+                    confirm={
+                      r.next?.key === "returned"
+                        ? "يُسجَّل أن الأدوية أُعيدت إلى الصيدلية ويصل المريض إشعار. لا يمكن التراجع."
+                        : undefined
+                    }
+                  />
+                )
+              ) : null}
+            </div>
+          );
+        }}
       />
+
+      {assigning ? (
+        <AssignDialog
+          key={assigning.id}
+          prescription={assigning}
+          onClose={() => setAssigning(null)}
+          onDone={() => {
+            setAssigning(null);
+            refresh();
+          }}
+        />
+      ) : null}
+      {delivering ? (
+        <DeliveryOrderDialog
+          key={delivering.id}
+          prescription={delivering}
+          onClose={() => setDelivering(null)}
+          onDone={() => {
+            setDelivering(null);
+            refresh();
+          }}
+        />
+      ) : null}
+      {dispensing ? (
+        <DeliverDialog
+          key={dispensing.id}
+          prescription={dispensing}
+          onClose={() => setDispensing(null)}
+          onDone={() => {
+            setDispensing(null);
+            refresh();
+          }}
+        />
+      ) : null}
     </div>
+  );
+}
+
+type DialogProps = { prescription: Prescription; onClose: () => void; onDone: () => void };
+
+function AssignDialog({ prescription, onClose, onDone }: DialogProps) {
+  const [pharmacyId, setPharmacyId] = useState("");
+  const { data: pharmacies, isLoading, error } = useAllRows<Pharmacy>({
+    url: "/api/partners",
+    params: { type: "PHARMACY", status: "ACTIVE" },
+  });
+  const { mutate: assign, isPending } = useMutation(
+    async () =>
+      apiFetch(`/api/prescriptions/${prescription.id}/route-to`, {
+        method: "POST",
+        body: JSON.stringify({ recipientId: pharmacyId }),
+      }),
+    { successMessage: "وُجّهت الوصفة إلى الصيدلية", onSuccess: onDone }
+  );
+  return (
+    <FormDialog
+      open
+      title={prescription.pharmacyId ? "تغيير الصيدلية" : "إسناد الوصفة إلى صيدلية"}
+      description={patientOf(prescription)?.name ?? undefined}
+      submitLabel="توجيه"
+      submitDisabled={pharmacyId === ""}
+      isPending={isPending}
+      onClose={onClose}
+      onSubmit={() => void assign()}
+    >
+      <Field label="الصيدلية" htmlFor="rx-pharmacy" hint="يصل إشعار إلى الصيدلية وإلى المريض">
+        <SearchableSelect
+          id="rx-pharmacy"
+          value={pharmacyId}
+          onChange={setPharmacyId}
+          options={(pharmacies ?? [])
+            .filter((p) => p.id !== prescription.pharmacyId)
+            .map((p) => ({ value: p.id, label: p.name, hint: p.governorate?.name }))}
+          placeholder={error ? "تعذّر تحميل الصيدليات" : isLoading ? "جاري التحميل..." : "— اختر —"}
+          emptyMessage="لا صيدليات مفعّلة"
+        />
+      </Field>
+    </FormDialog>
+  );
+}
+
+/** «تم التوصيل» carries the name of who dispensed it, as on the pharmacy's own screen. */
+function DeliverDialog({ prescription, onClose, onDone }: DialogProps) {
+  const [pharmacistName, setPharmacistName] = useState("");
+  const { mutate: deliver, isPending } = useMutation(
+    async () =>
+      apiFetch(`/api/prescriptions/${prescription.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ status: "delivered", pharmacistName: pharmacistName.trim() }),
+      }),
+    { successMessage: "سُجّل تسليم الوصفة", onSuccess: onDone }
+  );
+  return (
+    <FormDialog
+      open
+      title="تم التوصيل"
+      description={`${prescription.recipient?.name ?? "الصيدلية"} — ${patientOf(prescription)?.name ?? ""}`}
+      submitLabel="تأكيد التسليم"
+      submitDisabled={pharmacistName.trim().length < 2}
+      isPending={isPending}
+      onClose={onClose}
+      onSubmit={() => void deliver()}
+    >
+      <Field label="اسم الصيدلي" htmlFor="rx-pharmacist" hint="كما أبلغتك به الصيدلية — يُطبع على الوصفة">
+        <input
+          id="rx-pharmacist"
+          className={fieldClass}
+          value={pharmacistName}
+          onChange={(e) => setPharmacistName(e.target.value)}
+          maxLength={120}
+        />
+      </Field>
+    </FormDialog>
   );
 }

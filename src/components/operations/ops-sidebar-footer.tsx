@@ -6,19 +6,8 @@ import { useRole } from "@/hooks/use-role";
 import { USER_ROLE_LABELS, labelOf } from "@/lib/labels";
 
 /**
- * Who is signed in, and the way out.
- *
- * The operations portal had neither. `<OpsHeader/>` — which carries the search,
- * the notifications and the employee's own name — is never mounted anywhere:
- * the layout renders a sidebar and a `<main>` and nothing else. So across all
- * eleven operations screens there was **no sign-out at all**, on shared
- * call-centre workstations where the next person inherits the session and the
- * patient data behind it.
- *
- * This is the footer, not the header. Mounting `OpsHeader` is a separate
- * question — it needs `newOrders` / `delayedOrders` counts whose source is not
- * settled — and an employee being unable to log out should not wait on it.
- * Same shape as the admin shell's footer, so the two portals read alike.
+ * Who is signed in, and the way out. The portal once had neither, on shared
+ * call-centre workstations where the next person inherits the session.
  */
 export function OpsSidebarFooter() {
   const { userName, role } = useRole();

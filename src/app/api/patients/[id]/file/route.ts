@@ -4,6 +4,7 @@ import { AuthError, ROLES, isPlatformRole, withAuth } from "@/lib/api-auth";
 import { ok } from "@/lib/api-response";
 import { canAccessPatientRecord } from "@/server/services/patient-access";
 import { referralNumber } from "@/server/services/referral-forms";
+import { resultsOfPatient } from "@/server/services/clinical-results";
 
 // `[id]`, not `[patientId]`: the sibling route `/api/patients/[id]/wallet`
 // already owns this segment, and Next refuses two slug names on one path.
@@ -128,8 +129,8 @@ export const GET = withAuth<Ctx>(
       sees("labs")
         ? prisma.labSample.findMany({
             where: {
-              order: { is: { patientId } },
-              deletedAt: null,
+              // Booked by the patient, or answering a doctor's request.
+              ...resultsOfPatient(patientId),
               ...(identity.role === "LAB" && !platform ? { labId: me } : {}),
             },
             orderBy: { createdAt: "desc" },
@@ -147,8 +148,8 @@ export const GET = withAuth<Ctx>(
       sees("radiology")
         ? prisma.radiologyRequest.findMany({
             where: {
-              order: { is: { patientId } },
-              deletedAt: null,
+              // Booked by the patient, or answering a doctor's request.
+              ...resultsOfPatient(patientId),
               ...(identity.role === "RADIOLOGY" && !platform ? { centerId: me } : {}),
             },
             orderBy: { createdAt: "desc" },
