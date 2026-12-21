@@ -2,6 +2,7 @@ import { Prisma, type OrderStatus } from "@prisma/client";
 import { prisma, TX_OPTIONS } from "@/lib/prisma";
 import { quoteService, redeemCoupon } from "./pricing";
 import { settleOrder } from "./commission";
+import { orderChanged, type OrderEvent } from "./patient-notices";
 import { PROVIDER_SLOTS_IN_PRECEDENCE } from "@/lib/order-slots";
 
 /**
@@ -164,7 +165,7 @@ export async function advanceOrder(params: {
     );
   }
 
-  return prisma.$transaction(async (tx) => {
+  const moved = await prisma.$transaction(async (tx) => {
     await tx.orderTimeline.create({
       data: {
         orderId: order.id,
@@ -182,7 +183,20 @@ export async function advanceOrder(params: {
       include: { timeline: { orderBy: { step: "asc" } } },
     });
   }, TX_OPTIONS);
+  const event = PATIENT_EVENT[params.stepCode];
+  if (event) await orderChanged(order.id, event);
+  return moved;
 }
+
+/** The steps a patient is told about; the rest are the provider's own record. */
+const PATIENT_EVENT: Partial<Record<TimelineStepCode, OrderEvent>> = {
+  ACCEPTED: "ACCEPTED",
+  ASSIGNED: "ASSIGNED",
+  IN_TRANSIT: "IN_TRANSIT",
+  ARRIVED: "ARRIVED",
+  STARTED: "STARTED",
+  COMPLETED: "COMPLETED",
+};
 
 /**
  * Price an order and store the amount.

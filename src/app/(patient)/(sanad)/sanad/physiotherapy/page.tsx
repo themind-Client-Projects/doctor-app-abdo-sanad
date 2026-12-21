@@ -4,12 +4,17 @@ import { ProviderBrowse } from '@/components/features/patient/provider-browse';
 export default function Page() {
   return (
     <ProviderBrowse
-      serviceType="PHYSIOTHERAPY"
       channel="SANAD"
       title="العلاج الطبيعي — سند"
       subtitle="أفضل المراكز لاستعادة حركتك ونشاطك"
-      searchPlaceholder="ابحث عن مركز علاج طبيعي..."
-      emptyTitle="لا توجد مراكز علاج طبيعي"
+      sections={[
+        {
+          serviceType: 'PHYSIOTHERAPY',
+          label: 'العلاج الطبيعي',
+          searchPlaceholder: 'ابحث باسم المركز أو المنطقة...',
+          emptyTitle: 'لا توجد مراكز علاج طبيعي',
+        },
+      ]}
     />
   );
 }

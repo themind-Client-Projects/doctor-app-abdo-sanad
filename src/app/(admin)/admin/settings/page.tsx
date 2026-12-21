@@ -9,6 +9,7 @@ import { DataTable, type Column } from "@/components/data/data-table";
 import { Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
 import { PageHeader, Pill, RowActions } from "@/components/data/crud-kit";
 import { formatNumber } from "@/lib/format";
+import { SupportNumberCard } from "@/components/features/settings/support-number-card";
 
 // ─────────────────────────────────────────────────────────────
 // إعدادات النظام (req L265)
@@ -18,9 +19,9 @@ import { formatNumber } from "@/lib/format";
 // `Partner.governorateId`, and the service-coverage lists on this admin area
 // all resolve against it.
 //
-// There is no `SystemSetting` model, so there are no other settings to
-// administer. A screen of switches wired to nothing would look complete and be
-// worse than absent.
+// Beside it, the support number the patient app sends people to (`AppSetting`).
+// Only settings something reads belong here: a switch wired to nothing would
+// look complete and be worse than absent.
 // ─────────────────────────────────────────────────────────────
 
 type Governorate = {
@@ -158,6 +159,8 @@ export default function SettingsPage() {
           },
         }}
       />
+
+      <SupportNumberCard />
 
       <div className="flex items-start gap-2.5 rounded-2xl border border-border bg-muted/30 p-4">
         <MapPin size={16} className="mt-0.5 shrink-0 text-primary" aria-hidden="true" />

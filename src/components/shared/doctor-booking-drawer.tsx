@@ -11,6 +11,9 @@ import { useDashboardData } from "@/hooks/use-dashboard-data";
 import { apiFetch, useMutation } from "@/hooks/use-mutation";
 import { invalidate } from "@/lib/request-cache";
 import type { Channel } from "@/hooks/use-storefront";
+import { LoadError } from "@/components/shared/load-error";
+import { freeSlots, hoursOn } from "@/lib/doctor-slots";
+import { normalizePhone } from "@/lib/phone";
 import { toast } from "sonner";
 
 interface Doctor {
@@ -36,6 +39,11 @@ interface DoctorBookingDrawerProps {
   channel?: Channel;
   /** IN_PERSON_CONSULT for a clinic visit, ONLINE_CONSULT for a call. */
   serviceType?: 'IN_PERSON_CONSULT' | 'ONLINE_CONSULT';
+  /**
+   * The time the patient already asked for (ISO), from مكالمة أطباء. Chosen for
+   * them when it is still free — they were asked again for what they had said.
+   */
+  initialAt?: string;
 }
 
 export function DoctorBookingDrawer({
@@ -44,6 +52,7 @@ export function DoctorBookingDrawer({
   onOpenChange,
   channel = 'DIRECT',
   serviceType = 'IN_PERSON_CONSULT',
+  initialAt,
 }: DoctorBookingDrawerProps) {
   const [selectedDate, setSelectedDate] = useState<Date | undefined>(undefined);
   const [selectedTime, setSelectedTime] = useState<string | null>(null);
@@ -89,6 +98,8 @@ export function DoctorBookingDrawer({
         setSelectedTime(null);
         setUseWallet(true);
         setOutcome(null);
+        // Agreeing to one doctor's fee is not agreeing to the next one's.
+        setFeeAccepted(false);
       }, 300);
       timersRef.current.push(t);
     }
@@ -102,8 +113,10 @@ export function DoctorBookingDrawer({
     };
   }, []);
 
+  // Two weeks, as far as «أقرب موعد» looks: that button could pick a day the
+  // strip had no card for.
   const upcomingDates = useMemo(() => {
-    return Array.from({ length: 7 }).map((_, i) => {
+    return Array.from({ length: 14 }).map((_, i) => {
       const d = new Date(today);
       d.setDate(today.getDate() + i);
       return d;
@@ -121,7 +134,7 @@ export function DoctorBookingDrawer({
   // `/api/public/doctors/[id]` already returns them.
   //
   // Fetched only while the drawer is open, keyed by doctor.
-  const { data: profile } = useDashboardData<{
+  const { data: profile, error: profileError, refetch: refetchProfile } = useDashboardData<{
     schedules: { dayOfWeek: number; startTime: string; endTime: string }[];
     /** #45 — slots already taken, as Baghdad day + time. */
     booked?: { day: string; time: string }[];
@@ -137,7 +150,7 @@ export function DoctorBookingDrawer({
   // discount, an offer, the patient's membership. The listing's `price` left
   // all but the first out, so the patient agreed to one figure and was booked
   // at another.
-  const { data: feeQuote } = useDashboardData<{ price: number | null }>({
+  const { data: feeQuote, refetch: refetchFee } = useDashboardData<{ price: number | null }>({
     url: doctor && isSignedInForFee ? '/api/v1/me/quote' : '',
     params: {
       doctorId: doctor?.id ?? '',
@@ -150,43 +163,20 @@ export function DoctorBookingDrawer({
 
   /** The doctor's row for a weekday, or null if they do not work that day. */
   const scheduleFor = useCallback(
-    (date: Date) => profile?.schedules?.find((r) => r.dayOfWeek === date.getDay()) ?? null,
+    (date: Date) => hoursOn(profile?.schedules ?? [], dayKey(date)),
     [profile]
   );
 
-  /**
-   * The FREE half-hours of a day — the doctor's real hours, minus what is
-   * already booked (#45), minus what has already passed today. The NOTE that
-   * stood here said booked slots were not yet subtracted; they are now, and the
-   * server refuses a taken slot as well.
-   */
-  const freeSlots = useCallback(
-    (date: Date) => {
-      const row = scheduleFor(date);
-      if (!row) return [] as string[];
-      const [sh, sm] = row.startTime.split(':').map(Number);
-      const [eh, em] = row.endTime.split(':').map(Number);
-      if ([sh, sm, eh, em].some((n) => Number.isNaN(n))) return [] as string[];
-      const key = dayKey(date);
-      const taken = new Set((profile?.booked ?? []).filter((b) => b.day === key).map((b) => b.time));
-      const now = new Date();
-      const isToday = dayKey(now) === key;
-      const out: string[] = [];
-      for (let mins = sh * 60 + sm; mins + 30 <= eh * 60 + em; mins += 30) {
-        const t = `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
-        if (taken.has(t)) continue;
-        if (isToday && mins <= now.getHours() * 60 + now.getMinutes()) continue;
-        out.push(t);
-      }
-      return out;
-    },
-    [scheduleFor, profile]
+  /** The free half-hours of a day — `freeSlots`, the rule the server holds to. */
+  const freeOn = useCallback(
+    (date: Date) => freeSlots(profile?.schedules ?? [], profile?.booked ?? [], dayKey(date)),
+    [profile]
   );
 
   // Until the schedule has loaded nothing is offered as bookable — guessing
   // and then retracting is worse than waiting. A day whose every slot is taken
   // is not offered either.
-  const isDateAvailable = useCallback((date: Date) => freeSlots(date).length > 0, [freeSlots]);
+  const isDateAvailable = useCallback((date: Date) => freeOn(date).length > 0, [freeOn]);
 
   /**
    * #45 — «إذا لم يتوفر طبيب في نفس اللحظة، تظهر للمريض رسالة باختيار أقرب موعد
@@ -198,16 +188,35 @@ export function DoctorBookingDrawer({
       const d = new Date();
       d.setHours(0, 0, 0, 0);
       d.setDate(d.getDate() + i);
-      const slots = freeSlots(d);
+      const slots = freeOn(d);
       if (slots.length > 0) return { date: d, time: slots[0] };
     }
     return null;
-  }, [freeSlots]);
+  }, [freeOn]);
 
   /** #43 — the fee is agreed to, not merely shown. */
   const [feeAccepted, setFeeAccepted] = useState(false);
 
-  const timeSlots = useMemo(() => (selectedDate ? freeSlots(selectedDate) : []), [selectedDate, freeSlots]);
+  // The time asked for on the page before, if it is free. Once per opening: the
+  // patient may then choose another.
+  const appliedFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!open) {
+      appliedFor.current = null;
+      return;
+    }
+    if (!initialAt || !profile || appliedFor.current === initialAt) return;
+    appliedFor.current = initialAt;
+    const wanted = new Date(initialAt);
+    if (Number.isNaN(wanted.getTime())) return;
+    const half = wanted.getMinutes() < 30 ? '00' : '30';
+    const time = `${String(wanted.getHours()).padStart(2, '0')}:${half}`;
+    if (!freeOn(wanted).includes(time)) return;
+    setSelectedDate(wanted);
+    setSelectedTime(time);
+  }, [open, initialAt, profile, freeOn]);
+
+  const timeSlots = useMemo(() => (selectedDate ? freeOn(selectedDate) : []), [selectedDate, freeOn]);
 
   /** What the server actually recorded, rendered on the success step. */
   const [outcome, setOutcome] = useState<{
@@ -240,15 +249,9 @@ export function DoctorBookingDrawer({
   //                                 `Partner.id`, and it has NO date column.
   //
   // So the flag decides the endpoint, because the flag decides what is being
-  // promised. With الاستقطاع الإلكتروني off — which is its state in this
-  // database — confirm records the appointment at the chosen date and time
-  // and no money moves, which is exactly what the button says. With it on,
-  // the button promises a deduction, so the priced order is what must be
-  // created; the chosen time rides in `notes`, the only field that route has
-  // for it.
-  //
-  // Exactly ONE row either way: `GET /api/v1/me/bookings` merges appointments
-  // and orders into one feed, so writing both would list one visit twice.
+  // promised: a deduction needs the priced order. Either way the doctor's time
+  // is held as an `Appointment` — the order route creates it with the order.
+  // حجوزاتي shows the pair as one card.
   /** #45 — «تحويل الطلب لمركز الاتصال»: no time suits, so a person arranges it. */
   const { mutate: transfer, isPending: transferring } = useMutation(
     async () =>
@@ -256,6 +259,7 @@ export function DoctorBookingDrawer({
         method: 'POST',
         body: JSON.stringify({
           serviceType,
+          source: channel,
           intake: {
             ...(doctor?.specialty ? { specialty: doctor.specialty } : {}),
             ...(doctor?.name ? { doctorName: doctor.name } : {}),
@@ -283,6 +287,7 @@ export function DoctorBookingDrawer({
         }
         return apiFetch<{
           orderNumber: string;
+          appointmentId: string | null;
           totalAmount: number | null;
           paid: boolean;
           pricingError: string | null;
@@ -294,13 +299,13 @@ export function DoctorBookingDrawer({
             providerId: doctor.partnerId,
             source: channel,
             payFromWallet: useWallet,
-            // Local components, not `toISOString().slice(0,10)`: Baghdad is
-            // UTC+3, so a booking confirmed between midnight and 03:00 shifted
-            // the requested date one day EARLIER in the note dispatch reads.
-            notes: `موعد مطلوب: ${selectedDate.getFullYear()}-${String(selectedDate.getMonth() + 1).padStart(2, '0')}-${String(selectedDate.getDate()).padStart(2, '0')} ${selectedTime}`,
+            // The doctor's time, held with the order. It was a sentence in
+            // `notes`, so nothing stopped a second patient taking the same one.
+            slot: { date: slotDate(selectedDate), time: selectedTime },
           }),
         }).then((r) => ({
           reference: r.orderNumber,
+          appointmentId: r.appointmentId,
           total: r.totalAmount,
           paid: r.paid,
           paymentError: r.paymentError,
@@ -318,7 +323,7 @@ export function DoctorBookingDrawer({
           // rejected it — every مكالمة أطباء booking 400'd on validation.
           type: serviceType === 'ONLINE_CONSULT' ? 'ONLINE' : 'IN_PERSON',
           // `date` is coerced server-side; the time is its own column.
-          date: selectedDate.toISOString(),
+          date: slotDate(selectedDate),
           time: selectedTime,
           // #43 — the box the patient ticked; the server refuses without it.
           acceptFee: feeAccepted,
@@ -354,6 +359,14 @@ export function DoctorBookingDrawer({
         // «الرصيد غير كافٍ», «مقدم الخدمة لا يقدم هذه الخدمة» — not a green
         // check mark.
         toast.error(error.message);
+        // «محجوز» or «تغيّر السعر»: the drawer was still showing the slot and
+        // the fee the server had just refused.
+        void refetchProfile();
+        if (isSignedInForFee) void refetchFee();
+        if (error.message.includes('محجوز') || error.message.includes('الوقت')) {
+          setSelectedTime(null);
+          setStep('select_time');
+        }
       },
     }
   );
@@ -455,7 +468,7 @@ export function DoctorBookingDrawer({
                         {profile.phone}
                       </a>
                       <a
-                        href={`https://wa.me/${profile.phone.replace(/\D/g, '')}`}
+                        href={`https://wa.me/${normalizePhone(profile.phone) ?? profile.phone.replace(/\D/g, '')}`}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="rounded-xl bg-emerald-600 px-3 py-1.5 font-bold text-white"
@@ -637,6 +650,10 @@ export function DoctorBookingDrawer({
                   </div>
                 </div>
 
+                {profileError && !profile ? (
+                  <LoadError message="تعذّر تحميل أوقات الطبيب" onRetry={() => void refetchProfile()} />
+                ) : null}
+
                 {/* #45 — the nearest free slot as one tap, or hand the request
                     to the call centre when none suits. */}
                 <div className="rounded-2xl border border-gray-100 bg-gray-50 p-3 text-sm">
@@ -796,6 +813,15 @@ export function DoctorBookingDrawer({
 
 /** A calendar day as the patient sees it — local components, not UTC, so a
  *  slot booked after midnight Baghdad is not filed under the previous day. */
+/**
+ * The chosen day as an instant inside it, in Baghdad, whatever the phone's own
+ * clock says. `toISOString()` of the picked date moved a day booked after
+ * midnight one back.
+ */
+function slotDate(date: Date): string {
+  return `${dayKey(date)}T12:00:00+03:00`;
+}
+
 function dayKey(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }

@@ -1,67 +1,84 @@
 import { create } from 'zustand';
+import { persist } from 'zustand/middleware';
 import type { Product } from '@/types/patient';
 
 export interface CartItem extends Product {
   quantity: number;
 }
 
+/**
+ * One basket per pharmacy.
+ *
+ * It was a single list for the whole app: an item picked at صيدلية الشفاء and
+ * opened at صيدلية الرازي told the patient to call الرازي about الشفاء's
+ * medicine. Kept on the device, because it also emptied itself on every reload.
+ */
 interface CartState {
-  items: CartItem[];
-  addToCart: (product: Product) => void;
-  removeFromCart: (productId: string) => void;
-  updateQuantity: (productId: string, quantity: number) => void;
-  clearCart: () => void;
-  getTotalPrice: () => number;
-  getTotalItems: () => number;
+  baskets: Record<string, CartItem[]>;
+  add: (product: Product) => void;
+  /** Zero or less removes the item. */
+  setQuantity: (pharmacyId: string, productId: string, quantity: number) => void;
+  clear: (pharmacyId: string) => void;
 }
 
-export const useCartStore = create<CartState>((set, get) => ({
-  items: [],
-  
-  addToCart: (product) => {
-    set((state) => {
-      const existingItem = state.items.find((item) => item.id === product.id);
-      if (existingItem) {
-        return {
-          items: state.items.map((item) =>
-            item.id === product.id
-              ? { ...item, quantity: item.quantity + 1 }
-              : item
-          ),
-        };
-      }
-      return { items: [...state.items, { ...product, quantity: 1 }] };
-    });
-  },
+const NO_ITEMS: CartItem[] = [];
 
-  removeFromCart: (productId) => {
-    set((state) => ({
-      items: state.items.filter((item) => item.id !== productId),
-    }));
-  },
+export const useCartStore = create<CartState>()(
+  persist(
+    (set) => ({
+      baskets: {},
 
-  updateQuantity: (productId, quantity) => {
-    set((state) => {
-      if (quantity <= 0) {
-        return { items: state.items.filter((item) => item.id !== productId) };
-      }
-      return {
-        items: state.items.map((item) =>
-          item.id === productId ? { ...item, quantity } : item
-        ),
-      };
-    });
-  },
+      add: (product) =>
+        set(({ baskets }) => {
+          const items = baskets[product.pharmacyId] ?? NO_ITEMS;
+          const next = items.some((i) => i.id === product.id)
+            ? items.map((i) => (i.id === product.id ? { ...i, quantity: i.quantity + 1 } : i))
+            : [...items, { ...product, quantity: 1 }];
+          return { baskets: { ...baskets, [product.pharmacyId]: next } };
+        }),
 
-  clearCart: () => set({ items: [] }),
+      setQuantity: (pharmacyId, productId, quantity) =>
+        set(({ baskets }) => {
+          const items = baskets[pharmacyId] ?? NO_ITEMS;
+          const next =
+            quantity <= 0
+              ? items.filter((i) => i.id !== productId)
+              : items.map((i) => (i.id === productId ? { ...i, quantity } : i));
+          return { baskets: { ...baskets, [pharmacyId]: next } };
+        }),
 
-  getTotalPrice: () => {
-    const { items } = get();
-    return items.reduce((total, item) => total + item.price * item.quantity, 0);
-  },
+      clear: (pharmacyId) =>
+        set(({ baskets }) => {
+          const rest = { ...baskets };
+          delete rest[pharmacyId];
+          return { baskets: rest };
+        }),
+    }),
+    { name: 'pharmacy-baskets', partialize: (state) => ({ baskets: state.baskets }) }
+  )
+);
 
-  getTotalItems: () => {
-    const { items } = get();
-    return items.reduce((total, item) => total + item.quantity, 0);
-  },
-}));
+/** This pharmacy's items. A stable empty array, or the hook would loop. */
+export const useBasket = (pharmacyId: string): CartItem[] =>
+  useCartStore((state) => state.baskets[pharmacyId] ?? NO_ITEMS);
+
+/**
+ * The basket at today's prices. A kept basket can be days old: the pharmacy may
+ * have changed a price, sold out, or stopped selling the item since.
+ *
+ * `catalogue` is null while it is unknown, and then the kept copy stands.
+ */
+export function atTodaysPrices(items: CartItem[], catalogue: Product[] | null): CartItem[] {
+  if (!catalogue) return items;
+  const live = new Map(catalogue.map((p) => [p.id, p]));
+  return items.map((item) => {
+    const now = live.get(item.id);
+    return now ? { ...item, ...now, quantity: item.quantity } : { ...item, inStock: false };
+  });
+}
+
+/** What the available items add up to — a sold-out one is not being bought. */
+export const basketTotal = (items: CartItem[]): number =>
+  items.reduce((sum, i) => (i.inStock ? sum + i.price * i.quantity : sum), 0);
+
+export const basketCount = (items: CartItem[]): number => items.reduce((sum, i) => sum + i.quantity, 0);

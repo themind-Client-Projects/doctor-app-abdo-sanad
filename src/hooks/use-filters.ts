@@ -9,7 +9,8 @@ export function useFilters() {
   // Get current values
   const searchQuery = searchParams.get('q') || '';
   const category = searchParams.get('category') || 'all';
-  const page = parseInt(searchParams.get('page') || '1', 10);
+  // `?page=abc` or `?page=-1` is page one, not NaN.
+  const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
 
   // Helper to update the URL
   const updateUrl = useCallback(

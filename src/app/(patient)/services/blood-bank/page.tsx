@@ -2,11 +2,14 @@
 
 import { useCallback, useState } from 'react';
 import { Droplet, HeartHandshake, Search, ShieldCheck } from 'lucide-react';
+import { toast } from 'sonner';
 import { FlexibleHeader } from '@/components/shared/flexible-header';
 import { useDashboardData } from '@/hooks/use-dashboard-data';
 import { apiFetch, useMutation } from '@/hooks/use-mutation';
 import { useAuthGuard } from '@/hooks/use-auth-guard';
-import { STALE_TIME } from '@/lib/request-cache';
+import { STALE_TIME, invalidate } from '@/lib/request-cache';
+import { BLOOD_REQUEST_STATUS, OPEN_BLOOD_STATUSES } from '@/lib/blood-donor';
+import { formatDate, formatNumber } from '@/lib/format';
 import { LoadError } from '@/components/shared/load-error';
 
 // ─────────────────────────────────────────────────────────────
@@ -41,7 +44,20 @@ type Governorate = { id: string; name: string };
 type Donor = { id: string; code: string; name: string; bloodType: string; governorate: string | null; area: string | null };
 type Mine = {
   donor: { id: string; bloodType: string; governorate: string | null; area: string | null; approved: boolean; available: boolean } | null;
+  requests: BloodRequest[];
 };
+type BloodRequest = {
+  id: string;
+  status: string;
+  bloodType: string;
+  operationType: string | null;
+  operationPlace: string | null;
+  bagsNeeded: number | null;
+  donorId: string | null;
+  donorCode: string | null;
+  createdAt: string;
+};
+const isOpen = (r: BloodRequest) => (OPEN_BLOOD_STATUSES as readonly string[]).includes(r.status);
 
 const input = 'h-12 w-full rounded-2xl border border-gray-200 bg-white px-4 text-sm';
 
@@ -88,7 +104,7 @@ export default function BloodBankPage() {
 /* ------------------------------- أحتاج دماً ------------------------------- */
 
 function NeedBlood({ governorates, onBack }: { governorates: Governorate[]; onBack: () => void }) {
-  const { ensureSignedIn } = useAuthGuard();
+  const { isSignedIn, ensureSignedIn } = useAuthGuard();
   const [bloodType, setBloodType] = useState('');
   const [governorate, setGovernorate] = useState('');
   const [asking, setAsking] = useState(false);
@@ -98,10 +114,28 @@ function NeedBlood({ governorates, onBack }: { governorates: Governorate[]; onBa
     params: { bloodType, governorate },
   });
 
+  const mine = useDashboardData<Mine>({ url: '/api/v1/me/blood-bank', enabled: isSignedIn });
+  const requests = mine.data?.requests ?? [];
+  const asked = new Set(requests.filter(isOpen).map((r) => r.donorId));
+  const refreshMine = () => {
+    invalidate('/api/v1/me/blood-bank');
+    void mine.refetch();
+  };
+
   const { mutate: coordinate, isPending } = useMutation(
     async (donorId: string) =>
-      apiFetch('/api/v1/me/blood-bank/coordinate', { method: 'POST', body: JSON.stringify({ donorId }) }),
-    { successMessage: 'أُرسل طلبك — سيتواصل معك مركز الاتصال لتنسيق التبرع' }
+      apiFetch<{ already: boolean }>('/api/v1/me/blood-bank/coordinate', { method: 'POST', body: JSON.stringify({ donorId }) }),
+    {
+      successMessage: null,
+      onSuccess: (r) => {
+        toast.success(
+          r.already
+            ? 'طلبك لهذا المتبرع مُرسل مسبقاً وهو قيد المتابعة'
+            : 'أُرسل طلبك — سيتواصل معك مركز الاتصال لتنسيق التبرع'
+        );
+        refreshMine();
+      },
+    }
   );
 
   return (
@@ -149,11 +183,11 @@ function NeedBlood({ governorates, onBack }: { governorates: Governorate[]; onBa
             </div>
             <button
               type="button"
-              disabled={isPending}
+              disabled={isPending || asked.has(d.id)}
               onClick={() => ensureSignedIn(() => void coordinate(d.id))}
               className="shrink-0 rounded-xl bg-red-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-60"
             >
-              طلب تنسيق التبرع
+              {asked.has(d.id) ? 'طلبك قيد المتابعة' : 'طلب تنسيق التبرع'}
             </button>
           </div>
         ))
@@ -162,7 +196,43 @@ function NeedBlood({ governorates, onBack }: { governorates: Governorate[]; onBa
       <button type="button" onClick={() => setAsking((v) => !v)} className="w-full text-center text-sm font-bold text-red-600 underline">
         لم تجد متبرعاً مناسباً؟ أرسل طلب دم
       </button>
-      {asking ? <BloodForm kind="REQUESTER" governorates={governorates} onDone={() => setAsking(false)} /> : null}
+      {asking ? <BloodForm kind="REQUESTER" governorates={governorates} onDone={() => { setAsking(false); refreshMine(); }} /> : null}
+
+      {isSignedIn && (requests.length > 0 || mine.error) ? (
+        <section className="space-y-2 pt-2">
+          <h3 className="text-base font-extrabold text-gray-900">طلباتي</h3>
+          {mine.error && !mine.data ? (
+            <LoadError message="تعذّر تحميل طلباتك" onRetry={() => void mine.refetch()} />
+          ) : (
+            requests.map((r) => (
+              <div key={r.id} className="flex items-start justify-between gap-3 rounded-3xl border border-gray-100 bg-white p-4 shadow-sm">
+                <div className="min-w-0">
+                  <p className="font-bold text-gray-900">
+                    <span dir="ltr">{LABEL[r.bloodType] ?? r.bloodType}</span>
+                    {r.bagsNeeded ? ` · ${formatNumber(r.bagsNeeded)} كيس` : ''}
+                    {r.donorCode ? <span className="ms-1 font-mono text-xs text-gray-400" dir="ltr">{r.donorCode}</span> : null}
+                  </p>
+                  <p className="text-xs text-gray-500">
+                    {[r.operationType, r.operationPlace].filter(Boolean).join(' · ') || 'طلب تنسيق مع متبرع'}
+                  </p>
+                  <p className="text-[11px] text-gray-400">{formatDate(r.createdAt)}</p>
+                </div>
+                <span
+                  className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-bold ${
+                    r.status === 'cancelled'
+                      ? 'bg-gray-100 text-gray-500'
+                      : r.status === 'matched' || r.status === 'fulfilled'
+                        ? 'bg-emerald-50 text-emerald-700'
+                        : 'bg-amber-50 text-amber-700'
+                  }`}
+                >
+                  {BLOOD_REQUEST_STATUS[r.status] ?? r.status}
+                </span>
+              </div>
+            ))
+          )}
+        </section>
+      ) : null}
     </div>
   );
 }

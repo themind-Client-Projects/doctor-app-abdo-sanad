@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback } from 'react';
+import { useRouter } from 'next/navigation';
 import { Bell, CalendarCheck, Megaphone, Stethoscope, Clock, CheckCircle2 } from 'lucide-react';
 import { useDashboardData } from '@/hooks/use-dashboard-data';
 import { apiFetch, useMutation } from '@/hooks/use-mutation';
@@ -63,6 +64,18 @@ const PRESENTATION: Record<string, { icon: typeof Bell; color: string }> = {
   debt: { icon: Megaphone, color: 'bg-red-100 text-red-600' },
 };
 
+/** The screen that shows what a notice is about. */
+const DESTINATION: Record<string, string> = {
+  order_update: '/bookings',
+  appointment: '/bookings',
+  result_ready: '/results',
+  wallet: '/wallet',
+  membership: '/memberships',
+  prescription: '/prescriptions',
+  prescription_new: '/prescriptions',
+  prescription_update: '/prescriptions',
+};
+
 /** An unrecognised type still renders, rather than crashing on a missing key. */
 const FALLBACK = { icon: CheckCircle2, color: 'bg-gray-100 text-gray-600' };
 
@@ -80,11 +93,19 @@ export default function NotificationsPage() {
     { successMessage: null, onSuccess: () => void refetch() }
   );
 
+  const { mutate: markAll, isPending: markingAll } = useMutation(
+    async () => apiFetch('/api/v1/me/notifications/read-all', { method: 'POST' }),
+    { successMessage: null, onSuccess: () => void refetch() }
+  );
+
+  const router = useRouter();
   const open = useCallback(
     (notif: Notification) => {
       if (!notif.isRead) void markRead(notif.id);
+      const href = DESTINATION[notif.type];
+      if (href) router.push(href);
     },
-    [markRead]
+    [markRead, router]
   );
 
   return (
@@ -100,6 +121,16 @@ export default function NotificationsPage() {
       />
 
       <main className="p-4 space-y-3">
+        {data && data.unread > 0 ? (
+          <button
+            type="button"
+            onClick={() => void markAll()}
+            disabled={markingAll}
+            className="ms-auto block text-xs font-bold text-primary disabled:opacity-50"
+          >
+            تحديد الكل كمقروء
+          </button>
+        ) : null}
         {error ? (
           <div className="flex flex-col items-center justify-center py-20 text-gray-400">
             <Bell className="w-16 h-16 mb-4 text-gray-300 opacity-50" />
@@ -132,10 +163,9 @@ export default function NotificationsPage() {
               <button
                 key={notif.id}
                 type="button"
-                // A read row has nothing left to do — tapping it only re-marks
-                // it read. It looked tappable and was in the tab order; it is a
-                // record, not a control.
-                disabled={!unread}
+                // A read notice about nothing we can open has nothing left to
+                // do; it is a record, not a control.
+                disabled={!unread && !DESTINATION[notif.type]}
                 onClick={() => open(notif)}
                 aria-label={`${notif.title}${unread ? ' — غير مقروء' : ''}`}
                 className={`w-full text-start p-4 rounded-[1.5rem] border flex gap-4 transition-colors ${

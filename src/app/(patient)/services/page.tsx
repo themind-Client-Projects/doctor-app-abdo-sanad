@@ -10,23 +10,25 @@ import { FlexibleHeader } from '@/components/shared/flexible-header';
 
 export default function ServicesPage() {
   const router = useRouter();
-  const { selectedCity, openCitySelector, isCitySelectorOpen } = useLocationStore();
+  const { hasChosenCity, openCitySelector, isCitySelectorOpen } = useLocationStore();
   const [pendingPath, setPendingPath] = useState<string | null>(null);
 
+  // «كل المدن» is an answer too, so the gate asks whether one was given, not
+  // whether it named a city.
   useEffect(() => {
-    if (selectedCity && pendingPath) {
+    if (hasChosenCity && pendingPath) {
       router.push(pendingPath);
     }
-  }, [selectedCity, pendingPath, router]);
+  }, [hasChosenCity, pendingPath, router]);
 
   useEffect(() => {
-    if (!isCitySelectorOpen && !selectedCity && pendingPath) {
+    if (!isCitySelectorOpen && !hasChosenCity && pendingPath) {
       setPendingPath(null);
     }
-  }, [isCitySelectorOpen, selectedCity, pendingPath]);
+  }, [isCitySelectorOpen, hasChosenCity, pendingPath]);
 
   const handleNavigation = (path: string) => {
-    if (!selectedCity) {
+    if (!hasChosenCity) {
       setPendingPath(path);
       openCitySelector();
     } else {

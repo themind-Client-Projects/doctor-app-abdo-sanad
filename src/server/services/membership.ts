@@ -432,7 +432,7 @@ export async function terminateMembership(params: {
 /* -------------------------------- spending -------------------------------- */
 
 export type ConsumeResult =
-  | { consumed: true; remaining: number | null }
+  | { consumed: true; remaining: number | null; entitlementId: string }
   | { consumed: false; reason: "no_membership" | "not_covered" | "exhausted" };
 
 /**
@@ -475,6 +475,8 @@ export async function consumeEntitlement(params: {
 
   return {
     consumed: true,
+    // Kept on the booking, so a cancellation gives this use back.
+    entitlementId: entitlement.id,
     remaining: entitlement.quota === null ? null : entitlement.quota - entitlement.used - 1,
   };
 }

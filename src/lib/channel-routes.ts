@@ -48,6 +48,11 @@ export function doctorProfilePath(channel: StorefrontChannel, doctorId: string):
   return channelPath(channel, `/doctors/profile/${doctorId}`);
 }
 
+/** A pharmacy's own page — its products and phone — inside the channel. */
+export function pharmacyPath(channel: StorefrontChannel, partnerId: string): string {
+  return channelPath(channel, `/pharmacies/${partnerId}`);
+}
+
 /** The five browse categories, in the channel they belong to. */
 export function storefrontCategories(channel: StorefrontChannel) {
   return {
@@ -59,12 +64,63 @@ export function storefrontCategories(channel: StorefrontChannel) {
   } as const;
 }
 
+/** العروض — `/services/offers`, or سند's own at `/sanad/offers`. */
+export function offersPath(channel: StorefrontChannel): string {
+  return channel === "SANAD" ? "/sanad/offers" : "/services/offers";
+}
+
+/**
+ * حجز العمليات — one page for both storefronts, told which it was opened from.
+ *
+ * A surgery is a request to the call centre, not a catalogue, so it has no سند
+ * twin; but the estimate it quotes and the order it creates are priced by
+ * channel, and a سند patient was shown 500,000 where سند charges 400,000.
+ */
+export function surgeriesPath(channel: StorefrontChannel): string {
+  return channel === "SANAD" ? "/services/surgeries?channel=SANAD" : "/services/surgeries";
+}
+
+/** A browse list opened on one provider, for those with no page of their own.
+ *  Cut to the 80 characters the list's `q` accepts. */
+export function browseListFor(listPath: string, providerName: string | null | undefined): string {
+  return providerName ? `${listPath}?q=${encodeURIComponent(providerName.slice(0, 80))}` : listPath;
+}
+
+/**
+ * The page a partner can be opened on, or null when they have none — a driver
+ * is dispatched, not browsed, and a card that leads nowhere should not look
+ * like a link.
+ */
+export function partnerPath(
+  channel: StorefrontChannel,
+  partner: {
+    id: string;
+    name: string;
+    type: string;
+    services?: readonly string[];
+    complex?: { id: string } | null;
+    doctorProfileId?: string | null;
+  }
+): string | null {
+  if (partner.complex) return `/complexes/${partner.complex.id}`;
+  if (partner.type === "DOCTOR") {
+    return partner.doctorProfileId ? doctorProfilePath(channel, partner.doctorProfileId) : null;
+  }
+  if (partner.type === "PHARMACY") return pharmacyPath(channel, partner.id);
+  const routes = storefrontCategories(channel);
+  const sells = (service: string) => partner.services?.includes(service) ?? false;
+  if (sells("LAB_TEST")) return browseListFor(routes.labs, partner.name);
+  if (sells("NURSING")) return browseListFor(routes.nursing, partner.name);
+  if (sells("PHYSIOTHERAPY")) return browseListFor(routes.physiotherapy, partner.name);
+  return null;
+}
+
 /**
  * Which browse page a service belongs to.
  *
  * Offers name a `serviceType`, and the card has to lead somewhere real. Falls
- * back to `/services`, which lists everything, rather than guessing at a route
- * that may not exist.
+ * back to the storefront's own front page rather than guessing at a route that
+ * may not exist.
  */
 export function serviceBrowsePath(
   channel: StorefrontChannel,
@@ -86,28 +142,45 @@ export function serviceBrowsePath(
       return channelPath(channel, "/nursing");
     case "PHYSIOTHERAPY":
       return channelPath(channel, "/physiotherapy");
+    case "SURGERY":
+      return surgeriesPath(channel);
+    case "TAXI":
+      return "/services/taxi";
+    case "BLOOD_BANK":
+      return "/services/blood-bank";
     default:
-      return "/services";
+      return channel === "SANAD" ? "/sanad" : "/services";
   }
 }
 
 /**
  * Where an offer card leads.
  *
- * The provider's own profile when we can address it — a doctor is keyed by
- * `DoctorProfile.id` — otherwise the browse page for the service being
- * discounted, so the card always goes somewhere the offer is actually usable.
+ * The provider's own page when they have one — a doctor is keyed by
+ * `DoctorProfile.id`, a complex by its own id, a pharmacy by `Partner.id` —
+ * otherwise the browse list for the service being discounted, narrowed to that
+ * provider, so the card always goes somewhere the offer is actually usable.
  */
 export function offerPath(
   channel: StorefrontChannel,
   offer: {
+    partnerId?: string | null;
     partnerType?: string | null;
     doctorProfileId?: string | null;
+    complexId?: string | null;
+    clinic?: string | null;
     serviceType?: string | null;
   }
 ): string {
+  if (offer.complexId) return `/complexes/${offer.complexId}`;
   if (offer.partnerType === "DOCTOR" && offer.doctorProfileId) {
     return doctorProfilePath(channel, offer.doctorProfileId);
   }
-  return serviceBrowsePath(channel, offer.serviceType);
+  if (offer.partnerType === "PHARMACY" && offer.partnerId) {
+    return pharmacyPath(channel, offer.partnerId);
+  }
+  // Only a list that filters by `?q=` takes the name; the rest ignore it.
+  const list = serviceBrowsePath(channel, offer.serviceType);
+  const searchable = Object.values(storefrontCategories(channel)) as string[];
+  return searchable.includes(list) ? browseListFor(list, offer.clinic) : list;
 }

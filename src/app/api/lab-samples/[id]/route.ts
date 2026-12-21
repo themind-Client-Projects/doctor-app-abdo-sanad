@@ -5,6 +5,7 @@ import { ROLES, assertPartnerScope, isPlatformRole, withAuth } from "@/lib/api-a
 import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { jsonValue, nonEmpty, parseBody } from "@/lib/validation";
 import { advanceOrderQuietly } from "@/server/services/orders";
+import { resultNotice } from "@/server/services/patient-notices";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -100,6 +101,12 @@ export const PATCH = withAuth<Ctx>({ roles: ROLES.CLINICAL }, async (req, { para
           description: "النتيجة جاهزة في المختبر",
         })
       : { advanced: false, reason: null };
+
+  // The patient hears about it when it is ready, and again when the lab sends it.
+  if (input.status !== existing.status && existing.orderId) {
+    if (input.status === "ready") await resultNotice(existing.orderId, "نتيجة تحليلك جاهزة", data.sampleType);
+    if (input.status === "sent_to_patient") await resultNotice(existing.orderId, "وصلتك نتيجة تحليلك", data.sampleType);
+  }
 
   return ok({ ...data, order }, { requestId });
 });

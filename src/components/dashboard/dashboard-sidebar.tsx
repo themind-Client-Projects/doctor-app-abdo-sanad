@@ -23,6 +23,7 @@ import {
   Share2,
   Inbox,
   BadgePercent,
+  Package,
 } from "lucide-react";
 import { usePartnerMe } from "@/hooks/use-partner-me";
 
@@ -59,6 +60,7 @@ const roleMenus: Record<string, { label: string; icon: React.ReactNode; href: st
     { label: "المرضى", icon: <Users size={20} />, href: "/dashboard/patients" },
     { label: "الطلبات الواردة", icon: <Inbox size={20} />, href: "/dashboard/incoming" },
     { label: "الوصفات", icon: <Pill size={20} />, href: "/dashboard/prescriptions" },
+    { label: "المنتجات", icon: <Package size={20} />, href: "/dashboard/products" },
     { label: "عروضي", icon: <BadgePercent size={20} />, href: "/dashboard/offers" },
     { label: "المالية", icon: <Wallet size={20} />, href: "/dashboard/finance" },
     { label: "الإشعارات", icon: <Bell size={20} />, href: "/dashboard/notifications" },

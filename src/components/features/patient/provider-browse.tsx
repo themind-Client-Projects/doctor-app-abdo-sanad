@@ -1,9 +1,9 @@
 'use client';
 
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { STALE_TIME } from "@/lib/request-cache";
 import Link from 'next/link';
-import { MapPin, Phone, Star, Pill } from 'lucide-react';
+import { CalendarPlus, MapPin, Phone, Star, Pill } from 'lucide-react';
 import { FlexibleHeader } from '@/components/shared/flexible-header';
 import { BrowseToolbar, useBrowseState, type Facet } from '@/components/shared/browse/browse-toolbar';
 import { InfiniteList } from '@/components/shared/browse/infinite-list';
@@ -12,6 +12,9 @@ import { useDashboardData } from '@/hooks/use-dashboard-data';
 import { useAuthGuard } from '@/hooks/use-auth-guard';
 import type { Channel } from '@/hooks/use-storefront';
 import { formatNumber } from '@/lib/format';
+import { bookableServices } from '@/lib/provider-services';
+import { ProviderBookingDrawer } from '@/components/features/patient/provider-booking-drawer';
+import { ProviderDetailsDrawer } from '@/components/features/patient/provider-details-drawer';
 
 /**
  * المختبرات · الصيدليات · التمريض · العلاج الطبيعي — one screen.
@@ -43,28 +46,39 @@ export type Provider = {
 
 type Governorate = { id: string; name: string };
 
+/** One service this screen sells. More than one becomes a row of tabs. */
+export type BrowseSection = {
+  serviceType: string;
+  label: string;
+  searchPlaceholder: string;
+  emptyTitle: string;
+};
+
 export function ProviderBrowse({
-  serviceType,
+  sections,
+  partnerType,
   channel = 'DIRECT',
   title,
   subtitle,
-  searchPlaceholder,
-  emptyTitle,
   detailBasePath,
 }: {
-  /** The `ServiceType` this screen sells. */
-  serviceType: string;
+  /** What this screen sells. The labs screen sells two: labs and radiology. */
+  sections: [BrowseSection, ...BrowseSection[]];
+  /**
+   * Only partners of this type. A doctor with «صرف وصفات» switched on was
+   * listed among the pharmacies, and their card opened a page that is only
+   * ever a pharmacy's.
+   */
+  partnerType?: string;
   channel?: Channel;
   title: string;
   subtitle: string;
-  searchPlaceholder: string;
-  emptyTitle: string;
   /**
    * Route prefix for a provider's own page, when it has one — `/pharmacies`.
    * That page existed but was reachable from nowhere in the app, so a list of
    * real pharmacies had no way to open one. Labs, nursing and physiotherapy
-   * have no detail route, so they pass nothing and the card keeps its single
-   * call button.
+   * have no detail route, so they pass nothing and the card books and opens
+   * its details in a drawer.
    *
    * A string, not a `(provider) => string`: both list pages are SERVER
    * components, and a function prop cannot cross into a client one — the
@@ -78,6 +92,9 @@ export function ProviderBrowse({
   detailBasePath?: string;
 }) {
   const { ensureSignedIn } = useAuthGuard();
+  const [booking, setBooking] = useState<Provider | null>(null);
+  const [viewing, setViewing] = useState<Provider | null>(null);
+  const [section, setSection] = useSection(sections);
 
   // Cities come from the same table the admin edits, so a governorate switched
   // off in إعدادات النظام stops being offered here without a deploy.
@@ -98,11 +115,12 @@ export function ProviderBrowse({
   );
 
   const browse = useBrowseState(facets);
+  const servicesOf = (p: Provider) => bookableServices(section.serviceType, p.services);
 
   const { items, isLoading, isLoadingMore, hasMore, error, sentinelRef, refetch } =
     useInfiniteList<Provider>({
       url: '/api/public/partners',
-      params: { ...browse.params, service: serviceType, channel },
+      params: { ...browse.params, service: section.serviceType, type: partnerType, channel },
     });
 
   return (
@@ -110,7 +128,25 @@ export function ProviderBrowse({
       <FlexibleHeader title={title} subtitle={subtitle} showBackButton />
 
       <main className="mt-5 space-y-5">
-        <BrowseToolbar placeholder={searchPlaceholder} facets={facets} state={browse} />
+        {sections.length > 1 ? (
+          <div role="tablist" aria-label={title} className="mx-4 flex gap-1 rounded-2xl bg-gray-100 p-1">
+            {sections.map((s) => (
+              <button
+                key={s.serviceType}
+                type="button"
+                role="tab"
+                aria-selected={s === section}
+                onClick={() => setSection(s)}
+                className={`flex-1 rounded-xl py-2.5 text-sm font-bold transition-colors ${
+                  s === section ? 'bg-white text-primary shadow-sm' : 'text-gray-500'
+                }`}
+              >
+                {s.label}
+              </button>
+            ))}
+          </div>
+        ) : null}
+        <BrowseToolbar placeholder={section.searchPlaceholder} facets={facets} state={browse} />
 
         <section className="px-4">
           <InfiniteList
@@ -122,7 +158,7 @@ export function ProviderBrowse({
             sentinelRef={sentinelRef}
             onRetry={refetch}
             isFiltered={browse.activeCount > 0}
-            emptyTitle={emptyTitle}
+            emptyTitle={section.emptyTitle}
             emptyHint="لا يوجد مزوّدون لهذه الخدمة في الوقت الحالي"
             renderItem={(p) => (
               <article
@@ -162,13 +198,37 @@ export function ProviderBrowse({
                 </div>
 
                 <div className="mt-4 flex gap-2">
+                  {servicesOf(p).length > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => ensureSignedIn(() => setBooking(p))}
+                      className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-primary py-3 text-sm font-bold text-white transition-colors hover:bg-primary/90 active:scale-[0.98]"
+                    >
+                      <CalendarPlus className="h-4 w-4" aria-hidden="true" />
+                      احجز الآن
+                    </button>
+                  ) : null}
+                  {!detailBasePath ? (
+                    <button
+                      type="button"
+                      onClick={() => setViewing(p)}
+                      className="flex-1 rounded-xl border border-primary/20 bg-primary/5 py-3 text-sm font-bold text-primary transition-colors hover:bg-primary/10 active:scale-[0.98]"
+                    >
+                      التفاصيل والأسعار
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     onClick={() => ensureSignedIn(() => window.open(`tel:${p.phone}`, '_self'))}
-                    className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-primary py-3 text-sm font-bold text-white transition-colors hover:bg-primary/90 active:scale-[0.98]"
+                    aria-label={`اتصال بـ ${p.name}`}
+                    className={
+                      detailBasePath
+                        ? 'flex flex-1 items-center justify-center gap-2 rounded-xl bg-primary py-3 text-sm font-bold text-white transition-colors hover:bg-primary/90 active:scale-[0.98]'
+                        : 'flex w-12 shrink-0 items-center justify-center rounded-xl border border-gray-200 text-gray-600 transition-colors hover:border-primary/40 hover:text-primary active:scale-[0.98]'
+                    }
                   >
                     <Phone className="h-4 w-4" aria-hidden="true" />
-                    اتصل الآن
+                    {detailBasePath ? 'اتصل الآن' : null}
                   </button>
                   {detailBasePath ? (
                     <Link
@@ -185,8 +245,59 @@ export function ProviderBrowse({
           />
         </section>
       </main>
+
+      {viewing ? (
+        <ProviderDetailsDrawer
+          provider={viewing}
+          channel={channel}
+          onClose={() => setViewing(null)}
+          onBook={
+            servicesOf(viewing).length > 0
+              ? () =>
+                  ensureSignedIn(() => {
+                    setBooking(viewing);
+                    setViewing(null);
+                  })
+              : undefined
+          }
+        />
+      ) : null}
+      {booking ? (
+        <ProviderBookingDrawer
+          provider={booking}
+          services={servicesOf(booking)}
+          channel={channel}
+          onClose={() => setBooking(null)}
+        />
+      ) : null}
     </div>
   );
+}
+
+/**
+ * The open tab, kept in the URL as `?service=` so going back — or returning
+ * from sign-in — lands on the radiology list and not on the labs.
+ */
+function useSection(sections: BrowseSection[]) {
+  const [open, setOpen] = useState(sections[0].serviceType);
+
+  useEffect(() => {
+    const wanted = new URLSearchParams(window.location.search).get('service');
+    if (wanted && sections.some((s) => s.serviceType === wanted)) setOpen(wanted);
+    // Read once: from here the tabs own it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const select = (s: BrowseSection) => {
+    setOpen(s.serviceType);
+    const sp = new URLSearchParams(window.location.search);
+    if (s === sections[0]) sp.delete('service');
+    else sp.set('service', s.serviceType);
+    const qs = sp.toString();
+    window.history.replaceState(null, '', qs ? `?${qs}` : window.location.pathname);
+  };
+
+  return [sections.find((s) => s.serviceType === open) ?? sections[0], select] as const;
 }
 
 function Tag({ children }: { children: React.ReactNode }) {

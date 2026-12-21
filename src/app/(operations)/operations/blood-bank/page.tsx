@@ -69,6 +69,8 @@ type BloodRequest = {
   age: number | null;
   gender: string | null;
   residence: string | null;
+  /** المنطقة — what the public donor list shows beside the governorate. */
+  area: string | null;
   landmark: string | null;
   bloodType: string;
   operationType: string | null;
@@ -194,12 +196,12 @@ export default function BloodBankPage() {
       },
       {
         key: "governorate",
-        header: "المحافظة",
+        header: "الموقع",
         secondary: true,
         // `.name`, not the object — this is the crash.
         render: (r) => (
           <span className="text-xs text-muted-foreground">
-            {[r.governorate?.name, r.residence].filter(Boolean).join(" - ") || "—"}
+            {[r.governorate?.name, r.area, r.residence].filter(Boolean).join(" - ") || "—"}
           </span>
         ),
         sortValue: (r) => r.governorate?.name ?? "",
@@ -259,7 +261,7 @@ export default function BloodBankPage() {
         error={error}
         onRetry={refetch}
         searchable={(r) =>
-          `${r.fullName} ${r.phone} ${r.donorName ?? ""} ${r.governorate?.name ?? ""} ${
+          `${r.fullName} ${r.phone} ${r.donorName ?? ""} ${r.governorate?.name ?? ""} ${r.area ?? ""} ${
             r.operationType ?? ""
           }`
         }

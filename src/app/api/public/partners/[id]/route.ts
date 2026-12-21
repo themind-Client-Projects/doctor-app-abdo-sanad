@@ -4,6 +4,8 @@ import { providerMedia } from "@/server/services/stored-files";
 import { withPublic } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { parseQuery } from "@/lib/validation";
+import { PARTNER_NOT_FOUND } from "@/lib/partner-not-found";
+import { sellsIn } from "@/server/services/channel-pool";
 import { readPartnerRating } from "@/server/services/partner-rating";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -42,7 +44,7 @@ export const GET = withPublic<Ctx>(async (req, { params }) => {
       ...(type ? { type } : {}),
       status: "ACTIVE",
       deletedAt: null,
-      channels: { some: { channel, status: { not: "SUSPENDED" } } },
+      AND: [sellsIn(channel)],
     },
     select: {
       id: true,
@@ -65,7 +67,7 @@ export const GET = withPublic<Ctx>(async (req, { params }) => {
   });
 
   if (!p) {
-    return fail(ErrorCode.NOT_FOUND, 404, "لم يتم العثور على الجهة", { requestId });
+    return fail(ErrorCode.NOT_FOUND, 404, PARTNER_NOT_FOUND, { requestId });
   }
 
   // How many people actually rated them. The list endpoints cannot afford a

@@ -3,7 +3,7 @@
 import { useState, useMemo, Suspense } from 'react';
 import { 
   Search, Filter, MapPin, Star, Stethoscope, 
-  Briefcase, Phone, Share2, Award, ChevronLeft, ShieldCheck, 
+  Briefcase, Phone, Award, ShieldCheck, 
   Clock, X, PhoneCall, Copy, Check, Wallet
 } from 'lucide-react';
 import Image from 'next/image';
@@ -17,6 +17,10 @@ import { useDashboardData } from '@/hooks/use-dashboard-data';
 import { STALE_TIME } from '@/lib/request-cache';
 import { formatCurrency } from '@/lib/format';
 import { LoadError, loadFailed } from '@/components/shared/load-error';
+import { LoadingSkeleton } from '@/components/shared/loading-skeleton';
+import { WeeklyHours } from '@/components/features/patient/weekly-hours';
+import { matchesArabic } from '@/lib/arabic-search';
+import type { DayHours } from '@/lib/doctor-hours';
 
 // AREAS removed. Eight Baghdad districts written into the source, matched
 // against `doctor.location` with `.includes()`. `Governorate.areas` is a JSON
@@ -52,7 +56,19 @@ function DoctorsDirectoryContent() {
   const [copiedDoctorId, setCopiedDoctorId] = useState<string | null>(null);
   const [showFilterDrawer, setShowFilterDrawer] = useState(false);
 
-  const { allDoctors, error, refetch } = useDoctors();
+  // This screen has its own search, specialty and area controls, so neither
+  // the header's city nor filters left in the URL may narrow it unseen.
+  const { allDoctors, isLoading, error, refetch } = useDoctors({ ignoreCity: true, ignoreFilters: true });
+  // The opened doctor's real hours. «٤:٠٠ م - ٨:٣٠ م» was typed into this page
+  // and shown for every doctor on the platform.
+  const {
+    data: details,
+    error: detailsError,
+    refetch: refetchDetails,
+  } = useDashboardData<{ schedules: DayHours[] }>({
+    url: selectedDoctor ? `/api/public/doctors/${selectedDoctor.id}` : '',
+    enabled: detailDrawerOpen && Boolean(selectedDoctor),
+  });
   // #50 — the owner's twelve, from the database, in his order.
   const { storefront } = useStorefront('DIRECT');
   const specialties = useMemo(() => storefront.specialties.map(withSpecialtyStyle), [storefront.specialties]);
@@ -62,11 +78,10 @@ function DoctorsDirectoryContent() {
   const filteredDoctors = useMemo(() => {
     return allDoctors.filter(doctor => {
       // 1. Search Query (name, specialty, clinic, location)
-      const matchesSearch = searchQuery === '' || 
-        doctor.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        doctor.specialty.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        doctor.clinic.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        doctor.location.toLowerCase().includes(searchQuery.toLowerCase());
+      const matchesSearch = matchesArabic(
+        [doctor.name, doctor.specialty, doctor.clinic, doctor.location],
+        searchQuery
+      );
       
       // 2. Specialty
       const matchesSpecialty = activeSpecialty === 'all' || doctor.specialtyId === activeSpecialty;
@@ -75,7 +90,9 @@ function DoctorsDirectoryContent() {
       const matchesGender = selectedGender === 'all' || doctor.gender === selectedGender;
       
       // 4. Area
-      const matchesArea = selectedArea === 'all' || doctor.location.includes(selectedArea);
+      // A district lives in the clinic's ADDRESS; `location` is the governorate,
+      // so «الكرخ» was compared with «بغداد» and emptied the list every time.
+      const matchesArea = selectedArea === 'all' || matchesArabic([doctor.clinic, doctor.location], selectedArea);
       
       // 5. Experience
       let matchesExperience = true;
@@ -241,12 +258,14 @@ function DoctorsDirectoryContent() {
           <div className="flex justify-between items-center mb-2">
             <h2 className="text-base font-bold text-gray-800">الأطباء المدرجين</h2>
             <span className="text-xs text-gray-500 font-medium">
-              {failed ? '' : `${filteredDoctors.length} طبيب`}
+              {failed || isLoading ? '' : `${filteredDoctors.length} طبيب`}
             </span>
           </div>
 
           {failed ? (
             <LoadError message="تعذّر تحميل دليل الأطباء" onRetry={() => void refetch()} />
+          ) : isLoading ? (
+            <LoadingSkeleton variant="card" count={3} />
           ) : filteredDoctors.length === 0 ? (
             <div className="bg-white rounded-3xl p-10 border border-dashed border-gray-200 flex flex-col items-center justify-center text-center">
               <div className="w-16 h-16 bg-gray-50 rounded-2xl flex items-center justify-center mb-4">
@@ -316,15 +335,17 @@ function DoctorsDirectoryContent() {
                     
                     <p className="text-xs text-primary font-bold mb-2.5">{doctor.specialty}</p>
                     
-                    <div className="grid grid-cols-2 gap-y-1.5 gap-x-2">
+                    <div className="space-y-1.5">
                       <div className="flex items-center gap-1.5 text-xs text-gray-500">
                         <MapPin className="w-3.5 h-3.5 text-gray-400" />
-                        <span className="truncate">{doctor.location.split(' - ')[1]}</span>
+                        <span className="truncate">{[doctor.location, doctor.clinic].filter(Boolean).join(' - ') || '—'}</span>
                       </div>
-                      <div className="flex items-center gap-1.5 text-xs text-gray-500">
-                        <Briefcase className="w-3.5 h-3.5 text-gray-400" />
-                        <span className="truncate">خبرة {doctor.experience}</span>
-                      </div>
+                      {doctor.experience ? (
+                        <div className="flex items-center gap-1.5 text-xs text-gray-500">
+                          <Briefcase className="w-3.5 h-3.5 text-gray-400" />
+                          <span className="truncate">خبرة {doctor.experience} سنة</span>
+                        </div>
+                      ) : null}
                     </div>
                   </div>
                 </div>
@@ -336,15 +357,17 @@ function DoctorsDirectoryContent() {
                     <span className="text-sm font-extrabold text-gray-900">{formatCurrency(doctor.price)}</span>
                   </div>
                   
-                  <div className="flex gap-2 flex-1 justify-end">
-                    <button
-                      onClick={(e) => handleOpenCall(doctor, e)}
-                      className="px-3 py-2.5 rounded-xl border border-gray-200 text-gray-600 hover:border-primary/30 hover:text-primary transition-colors flex items-center justify-center bg-gray-50/50 active:scale-95 shrink-0"
-                      title="اتصال بالعيادة"
-                    >
-                      <Phone className="w-4 h-4" />
-                    </button>
-                  </div>
+                  {doctor.phone ? (
+                    <div className="flex gap-2 flex-1 justify-end">
+                      <button
+                        onClick={(e) => handleOpenCall(doctor, e)}
+                        className="px-3 py-2.5 rounded-xl border border-gray-200 text-gray-600 hover:border-primary/30 hover:text-primary transition-colors flex items-center justify-center bg-gray-50/50 active:scale-95 shrink-0"
+                        title="اتصال بالعيادة"
+                      >
+                        <Phone className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ) : null}
                 </div>
               </div>
             ))
@@ -384,32 +407,34 @@ function DoctorsDirectoryContent() {
                   <div>
                     <h3 className="text-lg font-black text-gray-900 mb-1">{selectedDoctor.name}</h3>
                     <p className="text-sm text-primary font-bold mb-2">{selectedDoctor.specialty}</p>
-                    <div className="flex items-center gap-1.5 text-sm font-medium text-gray-500">
-                      {/* No «(N مراجعة)»: that number was `Partner.totalTasks`,
-                          a completed-task counter. Nothing counts reviews, so
-                          the parenthetical invented a review history. */}
-                      <Star className="w-4 h-4 text-amber-500 fill-amber-500" />
-                      <span className="text-gray-900 font-bold">{selectedDoctor.rating.toFixed(1)}</span>
-                    </div>
+                    {/* No «(N مراجعة)»: that number was `Partner.totalTasks`,
+                        a completed-task counter. Nothing counts reviews, so
+                        the parenthetical invented a review history. */}
+                    {selectedDoctor.rating > 0 ? (
+                      <div className="flex items-center gap-1.5 text-sm font-medium text-gray-500">
+                        <Star className="w-4 h-4 text-amber-500 fill-amber-500" />
+                        <span className="text-gray-900 font-bold">{selectedDoctor.rating.toFixed(1)}</span>
+                      </div>
+                    ) : null}
                   </div>
                 </div>
 
                 {/* Info List */}
                 <div className="space-y-5">
-                  {/* Experience */}
-                  <div className="flex items-start gap-4">
-                    <div className="w-10 h-10 rounded-full bg-gray-50 flex items-center justify-center text-gray-500 shrink-0">
-                      <Award className="w-5 h-5" />
-                    </div>
-                    <div className="pt-2">
-                      <p className="text-sm font-bold text-gray-900 mb-1">خبرة {selectedDoctor.experience}</p>
-                      <p className="text-xs text-gray-500 leading-relaxed font-medium">
-                        استشاري معتمد، متخصص في تقديم الرعاية الطبية والتشخيص الدقيق.
-                      </p>
-                    </div>
-                  </div>
+                  {/* Experience — the years on record, and nothing more. The
+                      sentence beneath called every doctor «استشاري معتمد». */}
+                  {selectedDoctor.experience ? (
+                    <>
+                      <div className="flex items-center gap-4">
+                        <div className="w-10 h-10 rounded-full bg-gray-50 flex items-center justify-center text-gray-500 shrink-0">
+                          <Award className="w-5 h-5" />
+                        </div>
+                        <p className="text-sm font-bold text-gray-900">خبرة {selectedDoctor.experience} سنة</p>
+                      </div>
 
-                  <div className="h-px w-full bg-gray-100 ms-14" />
+                      <div className="h-px w-full bg-gray-100 ms-14" />
+                    </>
+                  ) : null}
 
                   {/* Clinic */}
                   <div className="flex items-start gap-4">
@@ -417,8 +442,12 @@ function DoctorsDirectoryContent() {
                       <MapPin className="w-5 h-5" />
                     </div>
                     <div className="pt-2">
-                      <p className="text-sm font-bold text-gray-900 mb-1">{selectedDoctor.clinic}</p>
-                      <p className="text-xs text-gray-500 font-medium">{selectedDoctor.location}</p>
+                      <p className="text-sm font-bold text-gray-900 mb-1">
+                        {selectedDoctor.clinic || selectedDoctor.location || '—'}
+                      </p>
+                      {selectedDoctor.clinic && selectedDoctor.location ? (
+                        <p className="text-xs text-gray-500 font-medium">{selectedDoctor.location}</p>
+                      ) : null}
                     </div>
                   </div>
 
@@ -438,13 +467,25 @@ function DoctorsDirectoryContent() {
                   <div className="h-px w-full bg-gray-100 ms-14" />
 
                   {/* Hours */}
-                  <div className="flex items-center gap-4">
+                  <div className="flex items-start gap-4">
                     <div className="w-10 h-10 rounded-full bg-gray-50 flex items-center justify-center text-gray-500 shrink-0">
                       <Clock className="w-5 h-5" />
                     </div>
-                    <div className="flex-1 flex justify-between items-center pt-1">
-                      <span className="text-sm font-bold text-gray-900">أوقات الدوام</span>
-                      <span className="text-sm font-bold text-gray-600">٤:٠٠ م - ٨:٣٠ م</span>
+                    <div className="flex-1 pt-2">
+                      <p className="mb-2 text-sm font-bold text-gray-900">أوقات الدوام</p>
+                      {details ? (
+                        <WeeklyHours schedules={details.schedules} />
+                      ) : detailsError ? (
+                        <button
+                          type="button"
+                          onClick={() => void refetchDetails()}
+                          className="text-sm font-bold text-primary"
+                        >
+                          تعذّر تحميل الأوقات — إعادة المحاولة
+                        </button>
+                      ) : (
+                        <div className="h-16 animate-pulse rounded-xl bg-gray-50" />
+                      )}
                     </div>
                   </div>
                 </div>
@@ -452,7 +493,7 @@ function DoctorsDirectoryContent() {
             )}
 
             {/* Bottom Sticky Action Bar inside Details Drawer */}
-            {selectedDoctor && (
+            {selectedDoctor?.phone && (
               <div className="absolute bottom-0 left-0 right-0 bg-white border-t border-gray-100 p-5 pt-4 z-10 shadow-[0_-10px_40px_rgba(0,0,0,0.05)]">
                 <div className="flex gap-3">
                   <button

@@ -2,7 +2,7 @@
 
 import { useAuthGuard } from '@/hooks/use-auth-guard';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
@@ -20,6 +20,9 @@ import { Input } from '@/components/shared/forms/input';
 import { Textarea } from '@/components/shared/forms/textarea';
 import { Select } from '@/components/shared/forms/select';
 import { apiFetch, useMutation } from '@/hooks/use-mutation';
+import { clearHomecareDraft, readHomecareDraft, saveHomecareDraft } from '@/lib/homecare-draft';
+import { normalizePhone } from '@/lib/phone';
+import { baghdadDayKey } from '@/lib/time';
 
 /** The form's service choice → the order's service type. */
 const SERVICE_FOR: Record<string, string> = {
@@ -49,11 +52,24 @@ const SERVICE_LABELS: Record<string, string> = {
   neuro: 'طبيب جملة عصبية',
 };
 
+/**
+ * Asked for by name only. They carried prices written into this file — 5,000,
+ * 3,000 and 2,000 — that no admin could change and nobody was ever charged.
+ */
+const EXTRAS = ['فحص سكر الدم', 'قياس ضغط الدم', 'قياس نسبة الأوكسجين'];
+
 const homecareSchema = z.object({
   fullName: z.string().min(3, { message: 'الاسم يجب أن يحتوي على 3 أحرف على الأقل' }),
-  phone: z.string().regex(/^07[0-9]{8}$/, { message: 'رقم الهاتف غير صالح، يجب أن يتكون من 10 أرقام ويبدأ بـ 07' }),
+  phone: z
+    .string()
+    // The rule sign-in uses. The pattern here wanted 10 digits, and an Iraqi
+    // mobile has 11: it refused every real number.
+    .refine((v) => normalizePhone(v) !== null, { message: 'رقم الهاتف غير صالح — مثال: 07701234567' }),
   serviceType: z.string().min(1, { message: 'يرجى اختيار نوع الخدمة' }),
-  date: z.string().min(1, { message: 'يرجى تحديد التاريخ' }),
+  date: z
+    .string()
+    .min(1, { message: 'يرجى تحديد التاريخ' })
+    .refine((v) => v >= baghdadDayKey(new Date()), { message: 'اختر اليوم أو يوماً قادماً' }),
   address: z.string().min(5, { message: 'يرجى كتابة العنوان بالتفصيل' }),
   // #47 — «استمارة بيانات وتقييم حالة المريض (تتضمن الحالة الصحية، الاحتياجات
   // التمريضية/الطبية، العنوان، والملاحظات)» so the call centre can choose
@@ -91,7 +107,15 @@ export function HomecareReservationForm({ centerName, type = 'nursing', onSucces
     },
   });
 
-  const { ensureSignedIn } = useAuthGuard();
+  const { ensureSignedIn, isSignedIn, isLoading: checkingSession } = useAuthGuard();
+
+  // Back from sign-in: the form as the guest left it.
+  useEffect(() => {
+    const draft = readHomecareDraft();
+    if (draft?.type === type) form.reset({ ...form.getValues(), ...draft.values });
+    // On mount only — the form owns its values from here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // The submit was `setTimeout(1500)` and a success panel: nothing was saved,
   // so every home-care request a patient sent went nowhere. It now reaches the
@@ -110,7 +134,7 @@ export function HomecareReservationForm({ centerName, type = 'nursing', onSucces
             preferredDate: data.date,
             service: SERVICE_LABELS[data.serviceType] ?? data.serviceType,
             contactName: data.fullName,
-            contactPhone: data.phone,
+            contactPhone: normalizePhone(data.phone) ?? data.phone,
             ...(data.additionalServices?.length ? { additionalServices: data.additionalServices } : {}),
           },
         }),
@@ -122,11 +146,13 @@ export function HomecareReservationForm({ centerName, type = 'nursing', onSucces
     // This form is rendered by BOTH /homecare and the /nursing drawer, so the
     // gate lives here as well as at the drawer — /homecare renders it inline
     // with no drawer to gate.
+    if (!isSignedIn && !checkingSession) saveHomecareDraft({ type, values: data });
     if (!ensureSignedIn()) return;
     setIsSubmitting(true);
     const sent = await send(data);
     setIsSubmitting(false);
     if (sent === undefined) return; // the error toast has already said why
+    clearHomecareDraft();
     setIsSuccess(true);
     
     setTimeout(() => {
@@ -148,7 +174,7 @@ export function HomecareReservationForm({ centerName, type = 'nursing', onSucces
 
   return (
     <Form {...form}>
-      <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-5 text-right">
+      <form noValidate onSubmit={form.handleSubmit(onSubmit)} className="space-y-5 text-right">
         
         <FormField
           control={form.control}
@@ -220,7 +246,7 @@ export function HomecareReservationForm({ centerName, type = 'nursing', onSucces
             <FormItem>
               <FormLabel>تاريخ الزيارة المطلوب</FormLabel>
               <FormControl>
-                <Input type="date" icon={<Calendar className="w-5 h-5" />} {...field} />
+                <Input type="date" min={baghdadDayKey(new Date())} icon={<Calendar className="w-5 h-5" />} {...field} />
               </FormControl>
               <FormMessage />
             </FormItem>
@@ -286,37 +312,29 @@ export function HomecareReservationForm({ centerName, type = 'nursing', onSucces
         {/* Additional Services */}
         <div className="space-y-3 pt-2">
           <FormLabel>خدمات إضافية (اختياري)</FormLabel>
+          <p className="text-xs text-gray-500">يخبرك مركز الاتصال بسعرها عند تأكيد الزيارة.</p>
           <div className="space-y-2">
-            {[
-              { id: 'blood_sugar', name: 'فحص سكر الدم', price: 5000 },
-              { id: 'blood_pressure', name: 'قياس ضغط الدم', price: 3000 },
-              { id: 'oxygen', name: 'قياس نسبة الأوكسجين', price: 2000 },
-            ].map(service => {
-              const currentServices = form.watch('additionalServices') || [];
-              const isSelected = currentServices.includes(service.id);
-              
+            {EXTRAS.map((name) => {
+              const current = form.watch('additionalServices') ?? [];
+              const isSelected = current.includes(name);
+
               return (
-                <label key={service.id} className={`flex items-center justify-between p-3.5 rounded-xl border cursor-pointer transition-colors active:scale-[0.98] ${isSelected ? 'border-primary bg-primary/5' : 'border-gray-200 hover:border-gray-300'}`}>
-                  <div className="flex items-center gap-3">
-                    <div className={`w-5 h-5 rounded flex items-center justify-center border transition-colors ${isSelected ? 'bg-primary border-primary' : 'border-gray-300'}`}>
-                      {isSelected && <CheckCircle2 className="w-3.5 h-3.5 text-white" />}
-                    </div>
-                    <span className="text-sm font-medium text-gray-700">{service.name}</span>
-                  </div>
-                  <span className="text-sm font-bold text-primary">+{service.price.toLocaleString()} د.ع</span>
-                  <input 
-                    type="checkbox" 
-                    className="hidden" 
+                <label key={name} className={`flex items-center gap-3 p-3.5 rounded-xl border cursor-pointer transition-colors active:scale-[0.98] ${isSelected ? 'border-primary bg-primary/5' : 'border-gray-200 hover:border-gray-300'}`}>
+                  <input
+                    type="checkbox"
+                    className="peer sr-only"
                     checked={isSelected}
-                    onChange={(e) => {
-                      const current = form.getValues('additionalServices') || [];
-                      if (e.target.checked) {
-                        form.setValue('additionalServices', [...current, service.id]);
-                      } else {
-                        form.setValue('additionalServices', current.filter(id => id !== service.id));
-                      }
-                    }}
+                    onChange={(e) =>
+                      form.setValue(
+                        'additionalServices',
+                        e.target.checked ? [...current, name] : current.filter((n) => n !== name)
+                      )
+                    }
                   />
+                  <span className={`w-5 h-5 rounded flex items-center justify-center border transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-primary/40 ${isSelected ? 'bg-primary border-primary' : 'border-gray-300'}`}>
+                    {isSelected && <CheckCircle2 className="w-3.5 h-3.5 text-white" />}
+                  </span>
+                  <span className="text-sm font-medium text-gray-700">{name}</span>
                 </label>
               );
             })}

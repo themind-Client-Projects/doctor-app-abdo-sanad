@@ -1,6 +1,7 @@
 import Link from 'next/link';
-import { Info, MessageCircle } from 'lucide-react';
+import { Info } from 'lucide-react';
 import { FlexibleHeader } from '@/components/shared/flexible-header';
+import { SupportButton } from '@/components/features/patient/support-button';
 import pkg from '../../../../package.json';
 
 /**
@@ -12,10 +13,12 @@ import pkg from '../../../../package.json';
 const SECTIONS: { title: string; href: string }[] = [
   { title: 'حجز الأطباء والمراكز والمجمعات المشتركة', href: '/doctors' },
   { title: 'الاستشارات عن بُعد', href: '/teleconsultation' },
-  { title: 'المختبرات والأشعة والصيدليات', href: '/services' },
+  { title: 'المختبرات والأشعة', href: '/labs' },
+  { title: 'الصيدليات', href: '/pharmacies' },
   { title: 'الرعاية المنزلية', href: '/homecare' },
   { title: 'بنك الدم', href: '/services/blood-bank' },
-  { title: 'العروض الطبية والعضويات', href: '/services/offers' },
+  { title: 'العروض الطبية', href: '/services/offers' },
+  { title: 'العضويات', href: '/memberships' },
 ];
 
 export default function AboutPage() {
@@ -44,14 +47,7 @@ export default function AboutPage() {
           </ul>
         </div>
 
-        <a
-          href="https://wa.me/9647701234567"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="flex items-center justify-center gap-2 rounded-2xl bg-emerald-600 py-3 font-bold text-white"
-        >
-          <MessageCircle className="h-5 w-5" /> تواصل مع مركز المساعدة
-        </a>
+        <SupportButton />
       </div>
     </div>
   );

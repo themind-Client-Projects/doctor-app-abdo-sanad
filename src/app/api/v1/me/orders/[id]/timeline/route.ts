@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { AuthError, withAuth } from "@/lib/api-auth";
+import { AuthError, isPlatformRole, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { getTimeline } from "@/server/services/orders";
 
@@ -24,8 +24,9 @@ export const GET = withAuth<Ctx>({}, async (req, { params }, identity) => {
     return fail(ErrorCode.NOT_FOUND, 404, "الطلب غير موجود", { requestId });
   }
 
-  // Ownership: a patient may only track their own order. Staff may track any.
-  if (identity.role === "PATIENT" && order.patientId !== identity.userId) {
+  // The caller's own order, or the platform's staff. It checked patients only,
+  // so any nurse, driver or lab could follow anyone's order by id.
+  if (order.patientId !== identity.userId && !isPlatformRole(identity.role)) {
     throw new AuthError(403, "ليس لديك صلاحية لتتبع هذا الطلب");
   }
 

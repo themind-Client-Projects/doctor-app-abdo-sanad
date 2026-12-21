@@ -12,6 +12,7 @@ import {
   Truck,
 } from "lucide-react";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
+import { OrderRequestDetails } from "@/components/features/orders/order-request-details";
 import { useOrderActions, type AssignTarget } from "@/hooks/use-order-actions";
 import { DataTable, type Column } from "@/components/data/data-table";
 import { PageHeader, Pill, toneForStatus } from "@/components/data/crud-kit";
@@ -70,6 +71,8 @@ type DispatchOrder = {
   area: string | null;
   address: string | null;
   governorate: { name: string } | null;
+  notes: string | null;
+  intake: unknown;
   assignedNurseId: string | null;
   assignedDriverId: string | null;
   assignedLabId: string | null;
@@ -433,6 +436,8 @@ function OrderPicker({
               .filter(Boolean)
               .join(" - ") || "لا يوجد عنوان"}
           </span>
+          {/* Who to send depends on what was asked for. */}
+          <OrderRequestDetails order={selected} className="w-full" />
         </div>
       ) : (
         <p className="mt-2 text-xs text-muted-foreground">

@@ -1,5 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma, TX_OPTIONS } from "@/lib/prisma";
+import { formatCurrency } from "@/lib/format";
+import { notifyPatient } from "./patient-notices";
 
 /**
  * The patient wallet — a prepaid balance the patient spends, distinct from
@@ -96,6 +98,20 @@ async function creditIn(
         description: params.description ?? null,
       },
     });
+
+    // Money arriving is an action on the patient's record. A membership's own
+    // refund (no order on it) is told by the membership notice instead.
+    if (params.reason !== "REFUND" || params.orderId) {
+      await notifyPatient(
+        params.userId,
+        {
+          title: params.reason === "REFUND" ? "استُرجع مبلغ إلى محفظتك" : "أُضيف مبلغ إلى محفظتك",
+          body: [formatCurrency(Number(amount)), params.description].filter(Boolean).join(" — "),
+          type: "wallet",
+        },
+        tx
+      );
+    }
 
     // `increment`, not a computed assignment: two concurrent credits must not
     // both read the same starting balance and write back a total missing one.

@@ -13,6 +13,7 @@ import {
 } from "@/server/services/orders";
 import { settleOrder } from "@/server/services/commission";
 import { orderSender, type IncomingSender } from "@/server/services/incoming-work";
+import { orderChanged } from "./patient-notices";
 
 /**
  * The nurse's and driver's work — owner's answers #33–#38.
@@ -102,6 +103,7 @@ const SELECT = {
   area: true,
   address: true,
   notes: true,
+  intake: true,
   totalAmount: true,
   currency: true,
   paymentStatus: true,
@@ -138,6 +140,8 @@ export type FieldRow = {
   tripType: string | null;
   companionServices: string | null;
   notes: string | null;
+  /** What the patient filled in — the car, the passengers, the care needed. */
+  intake: Prisma.JsonValue;
   amount: number | null;
   currency: string;
   /** Already paid from the wallet — «مكتمل» then asks about no cash. */
@@ -228,6 +232,7 @@ export async function listFieldWork(identity: Identity, tab: FieldTab): Promise<
       tripType: r.tripType ? (TRIP_TYPE_LABELS[r.tripType as keyof typeof TRIP_TYPE_LABELS] ?? r.tripType) : null,
       companionServices: r.companionServices,
       notes: notice ? null : r.notes,
+      intake: notice ? null : r.intake,
       amount: r.totalAmount === null ? null : Number(r.totalAmount),
       currency: r.currency,
       prepaid: r.paymentStatus === "PAID",
@@ -460,6 +465,8 @@ export async function completeByProvider(
       });
     }
   });
+
+  await orderChanged(orderId, "COMPLETED");
 
   try {
     await settleOrder(orderId, identity.userId);

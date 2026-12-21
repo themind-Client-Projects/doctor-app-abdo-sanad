@@ -25,6 +25,11 @@ const updatePartnerSchema = z
     /** Replaces the whole membership set — the admin dropdown sends all of it. */
     channels: z.array(z.enum(["DIRECT", "SANAD", "COMPLEX"])).min(1).optional(),
     complexId: nonEmpty.optional(),
+    // A DOCTOR's own facts — the same fields, with the same limits, that
+    // onboarding takes. They could be set once and never corrected.
+    specialtyId: nonEmpty.optional(),
+    experience: z.number().int().min(0).max(70).optional(),
+    gender: z.enum(["MALE", "FEMALE"], { message: "الجنس غير صالح" }).optional(),
   })
   .strict();
 
@@ -74,6 +79,29 @@ export const PATCH = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params 
     }
   }
 
+  const doctorFields =
+    input.specialtyId !== undefined || input.experience !== undefined || input.gender !== undefined;
+  if (doctorFields) {
+    const target = await prisma.partner.findUnique({ where: { id }, select: { type: true } });
+    if (target && target.type !== "DOCTOR") {
+      return fail(
+        ErrorCode.BUSINESS_RULE_VIOLATION,
+        422,
+        "الاختصاص والخبرة والجنس للأطباء فقط",
+        { requestId }
+      );
+    }
+    if (input.specialtyId) {
+      const specialty = await prisma.specialty.findUnique({
+        where: { id: input.specialtyId },
+        select: { id: true },
+      });
+      if (!specialty) {
+        return fail(ErrorCode.INVALID_REFERENCE, 422, "الاختصاص غير موجود", { requestId });
+      }
+    }
+  }
+
   const partner = await prisma.$transaction(async (tx) => {
     const updated = await tx.partner.update({
       where: { id },
@@ -88,6 +116,28 @@ export const PATCH = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params 
       },
       select: { userId: true, type: true },
     });
+
+    // The name and governorate are stored on the account too, and several
+    // screens read them from there — so an edit here left the patient app
+    // showing the old ones. The PHONE is deliberately not copied: on `User` it
+    // is the login, and changing a contact number must not lock anyone out.
+    if (input.name !== undefined || input.governorateId !== undefined) {
+      await tx.user.update({
+        where: { id: updated.userId },
+        data: { name: input.name, governorateId: input.governorateId },
+      });
+    }
+
+    if (doctorFields) {
+      await tx.doctorProfile.updateMany({
+        where: { userId: updated.userId },
+        data: {
+          specialtyId: input.specialtyId,
+          experience: input.experience,
+          gender: input.gender,
+        },
+      });
+    }
 
     // A doctor's complex is stored TWICE — on `Partner` and on `DoctorProfile`
     // — and only the first was written here. Onboarding sets both, so the two
@@ -106,8 +156,11 @@ export const PATCH = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params 
       // Replace the set rather than diffing it: `deleteMany` + `createMany`
       // inside the transaction is atomic, and dropping a channel must also drop
       // its per-channel status rather than leave an orphan row behind.
+      // COMPLEX is never dropped here. The partner form asks only «داخل سند /
+      // خارجه / الاثنان», so it cannot say anything about COMPLEX — and every
+      // save was silently taking complex members off their complex's page.
       await tx.partnerChannel.deleteMany({
-        where: { partnerId: id, channel: { notIn: input.channels } },
+        where: { partnerId: id, channel: { notIn: [...input.channels, "COMPLEX"] } },
       });
       await tx.partnerChannel.createMany({
         data: input.channels.map((channel) => ({ partnerId: id, channel })),

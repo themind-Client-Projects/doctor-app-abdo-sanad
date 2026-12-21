@@ -6,12 +6,13 @@ import Image from 'next/image';
 import { signOut } from 'next-auth/react';
 import {
   Heart, LogOut, ChevronLeft, ShieldQuestion, UserCog,
-  Wallet, ReceiptText, Info, User, Loader2, FileText,
+  Wallet, ReceiptText, Info, User, Loader2, FileText, TestTubes,
 } from 'lucide-react';
 import { FlexibleHeader } from '@/components/shared/flexible-header';
 import { useMe } from '@/hooks/use-me';
 import { ProfileEditDrawer } from '@/components/features/patient/profile-edit-drawer';
 import { formatNumber } from '@/lib/format';
+import { useSupportLink } from '@/hooks/use-support';
 
 /**
  * حسابي — the signed-in user's account.
@@ -41,6 +42,8 @@ type MenuItem = {
   soon?: boolean;
 };
 
+const HELP_ID = 6;
+
 const MENU: MenuItem[] = [
   { id: 1, title: 'تعديل المعلومات', icon: UserCog, color: 'text-gray-700', bg: 'bg-gray-100', action: 'edit' },
   // No «تغيير كلمة المرور»: a patient signs in with a code sent to their
@@ -53,14 +56,18 @@ const MENU: MenuItem[] = [
   { id: 4, title: 'عضوياتي', icon: ReceiptText, color: 'text-blue-600', bg: 'bg-blue-100', href: '/memberships' },
   // #23 — the patient's copy of every document a doctor sends.
   { id: 8, title: 'وصفاتي', icon: FileText, color: 'text-teal-600', bg: 'bg-teal-100', href: '/prescriptions' },
+  { id: 9, title: 'نتائجي', icon: TestTubes, color: 'text-purple-600', bg: 'bg-purple-100', href: '/results' },
   { id: 5, title: 'المفضلات', icon: Heart, color: 'text-rose-600', bg: 'bg-rose-100', href: '/favorites' },
-  { id: 6, title: 'مركز المساعدة', icon: ShieldQuestion, color: 'text-green-600', bg: 'bg-green-100', href: 'https://wa.me/9647701234567', external: true },
+  // Its link is the number the owner set in إعدادات النظام; no number, no row.
+  { id: HELP_ID, title: 'مركز المساعدة', icon: ShieldQuestion, color: 'text-green-600', bg: 'bg-green-100', external: true },
   { id: 7, title: 'حول التطبيق', icon: Info, color: 'text-amber-600', bg: 'bg-amber-100', href: '/about' },
 ];
 
 export default function ProfilePage() {
   const { user, stats, isSignedIn, isLoading, error, refetch } = useMe();
   const [editing, setEditing] = useState(false);
+  const supportLink = useSupportLink();
+  const menu = MENU.flatMap((m) => (m.id !== HELP_ID ? [m] : supportLink ? [{ ...m, href: supportLink }] : []));
 
   // «—» for an unknown count, a number only for a known one. `?? 0` printed a
   // confident 0/0/0 while /api/v1/me was in flight AND after it failed —
@@ -70,9 +77,9 @@ export default function ProfilePage() {
     () => [
       // `null`, so `formatNumber` falls through to its own «—» fallback
       // (src/lib/format.ts:41-44) rather than this screen inventing one.
-      { value: stats ? stats.completedOrders : null, label: 'حجز مكتمل' },
-      { value: stats ? stats.prescriptions : null, label: 'وصفات طبية' },
-      { value: stats ? stats.labReports : null, label: 'تقارير مختبر' },
+      { value: stats ? stats.completedOrders : null, label: 'حجز مكتمل', href: '/bookings' },
+      { value: stats ? stats.prescriptions : null, label: 'وصفات طبية', href: '/prescriptions' },
+      { value: stats ? stats.labReports : null, label: 'تقارير مختبر', href: '/results' },
     ],
     [stats]
   );
@@ -130,19 +137,19 @@ export default function ProfilePage() {
         {/* Stats Section */}
         <section className="grid grid-cols-3 gap-3">
           {tiles.map((stat) => (
-            <div key={stat.label} className="bg-white p-3.5 rounded-2xl border border-gray-100 text-center shadow-sm">
+            <Link key={stat.label} href={stat.href} className="block bg-white p-3.5 rounded-2xl border border-gray-100 text-center shadow-sm">
               <h4 className="text-2xl font-extrabold text-primary mb-1">
                 {isLoading ? <Loader2 className="w-5 h-5 animate-spin mx-auto" /> : formatNumber(stat.value)}
               </h4>
               <p className="text-[11px] text-gray-500 font-bold">{stat.label}</p>
-            </div>
+            </Link>
           ))}
         </section>
 
         {/* Menu Section */}
         <section className="bg-white rounded-3xl border border-gray-100 shadow-sm overflow-hidden">
           <div className="p-2">
-            {MENU.map((item) => {
+            {menu.map((item) => {
               const Icon = item.icon;
               const content = (
                 <div

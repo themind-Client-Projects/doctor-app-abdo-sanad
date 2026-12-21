@@ -10,13 +10,19 @@ import { ProviderBrowse } from '@/components/features/patient/provider-browse';
 export default function Page() {
   return (
     <ProviderBrowse
-      serviceType="PHARMACY_DISPENSE"
       channel="DIRECT"
       title="الصيدليات"
       subtitle="اطلب أدويتك من أفضل الصيدليات المعتمدة"
-      searchPlaceholder="ابحث عن صيدلية..."
-      emptyTitle="لا توجد صيدليات"
+      partnerType="PHARMACY"
       detailBasePath="/pharmacies"
+      sections={[
+        {
+          serviceType: 'PHARMACY_DISPENSE',
+          label: 'الصيدليات',
+          searchPlaceholder: 'ابحث باسم الصيدلية أو المنطقة...',
+          emptyTitle: 'لا توجد صيدليات',
+        },
+      ]}
     />
   );
 }

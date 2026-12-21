@@ -43,6 +43,8 @@ export const roleRoutes: Record<string, readonly UserRole[]> = {
    * which have their own screens. The admin's view is /admin/incoming.
    */
   "/dashboard/incoming": ["LAB", "PHARMACY", "RADIOLOGY"],
+  /** A pharmacy's own catalogue; the admin may open any pharmacy's. */
+  "/dashboard/products": ["SUPER_ADMIN", "PHARMACY"],
 };
 
 /**
@@ -65,6 +67,8 @@ export const patientPrivateRoutes = [
   "/profile",
   // وصفاتي (#23) — and the printed sheet under it, which checks its own reader.
   "/prescriptions",
+  // نتائجي — lab and radiology results.
+  "/results",
   // Onboarding: reachable only with a session, since it edits one.
   "/complete-profile",
 ] as const;

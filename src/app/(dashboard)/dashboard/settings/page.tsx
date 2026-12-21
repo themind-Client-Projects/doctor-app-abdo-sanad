@@ -6,6 +6,7 @@ import { Building2, KeyRound, Phone, Settings as SettingsIcon, ShieldCheck } fro
 import { useDashboardData } from "@/hooks/use-dashboard-data";
 import { apiFetch, useMutation } from "@/hooks/use-mutation";
 import { DoctorPricesCard } from "@/components/features/settings/doctor-prices-card";
+import { ScheduleEditor } from "@/components/features/settings/schedule-editor";
 import { ProviderMediaCard } from "@/components/features/settings/provider-media-card";
 import { Field, fieldClass } from "@/components/data/form-dialog";
 import { PageHeader, Pill, toneForStatus } from "@/components/data/crud-kit";
@@ -21,7 +22,7 @@ import {
 // ─────────────────────────────────────────────────────────────
 // الإعدادات — linked from every partner role's menu, and the page did not exist.
 //
-// Deliberately READ-ONLY. A partner's name, phone, status, channels, services
+// The account and contract rows are deliberately READ-ONLY. A partner's name, phone, status, channels, services
 // and commission percentages are contract terms: they are agreed with the
 // platform and changed by an administrator, and every one of the endpoints
 // behind them is ADMIN-scoped. A form here would be a form whose every save
@@ -167,6 +168,20 @@ export default function PartnerSettingsPage() {
 
       {/* #44 — the doctor's own consultation prices. */}
       {user?.role === "DOCTOR" ? <DoctorPricesCard /> : null}
+
+      {/* The hours every appointment slot is cut from — the doctor's to set. */}
+      {user?.role === "DOCTOR" ? (
+        <section className="rounded-xl border border-border bg-card p-5">
+          <h2 className="mb-1 text-base font-semibold text-foreground">أوقات دوامي</h2>
+          <p className="mb-4 text-xs text-muted-foreground">
+            المواعيد التي يراها المرضى هي أنصاف الساعات ضمن هذه الأوقات. المواعيد المحجوزة سابقاً لا تتأثر بالتعديل.
+          </p>
+          <ScheduleEditor
+            url="/api/dashboard/schedule"
+            emptyWarning="لم تُحدَّد أوقات دوامك — لا يستطيع المرضى حجز موعد معك."
+          />
+        </section>
+      ) : null}
 
       {/* #41/#54 — the provider's photo, location photos and price list. */}
       <ProviderMediaCard />

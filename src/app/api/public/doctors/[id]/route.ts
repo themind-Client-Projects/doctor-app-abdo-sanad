@@ -2,14 +2,17 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { providerMedia } from "@/server/services/stored-files";
 import { baghdadDayKey, startOfBaghdadDay } from "@/lib/time";
-import { ownPriceOf } from "@/server/services/pricing";
+import { PricingError, quoteService } from "@/server/services/pricing";
+import { sellsIn } from "@/server/services/channel-pool";
 import { withPublic } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
+import { publicPhone } from "@/lib/phone";
 import { parseQuery } from "@/lib/validation";
-import { SERVICE_TYPE_LABELS } from "@/lib/labels";
+import { LIVE_SERVICE_STATUSES, SERVICE_TYPE_LABELS } from "@/lib/labels";
 import { readPartnerRating } from "@/server/services/partner-rating";
 
 type Ctx = { params: Promise<{ id: string }> };
+type Consult = "IN_PERSON_CONSULT" | "ONLINE_CONSULT";
 
 /**
  * GET /api/public/doctors/[id] — one doctor, for the profile screen.
@@ -49,16 +52,13 @@ export const GET = withPublic<Ctx>(async (req, { params }) => {
         partner: {
           status: "ACTIVE",
           deletedAt: null,
-          channels: { some: { channel, status: { not: "SUSPENDED" } } },
+          AND: [sellsIn(channel)],
         },
       },
     },
     select: {
       id: true,
       experience: true,
-      // #44 — the doctor's own consultation prices.
-      inPersonPrice: true,
-      onlinePrice: true,
       gender: true,
       specialty: { select: { slug: true, name: true } },
       schedules: {
@@ -77,11 +77,16 @@ export const GET = withPublic<Ctx>(async (req, { params }) => {
               // `Partner.id` — the booking endpoint's `providerId`. See the
               // list sibling: this payload is keyed by `DoctorProfile.id`.
               id: true,
+              // «إدارة الشركاء» edits these on `Partner`; the account's own
+              // values are only the fallback — as the list sibling reads them.
+              name: true,
+              phone: true,
+              governorate: { select: { name: true } },
               rating: true,
               totalTasks: true,
               address: true,
               serviceConfigs: {
-                where: { status: { in: ["ACTIVE", "REACTIVATED"] } },
+                where: { status: { in: [...LIVE_SERVICE_STATUSES] } },
                 select: { serviceType: true },
               },
             },
@@ -99,25 +104,27 @@ export const GET = withPublic<Ctx>(async (req, { params }) => {
     ? await readPartnerRating(d.user.partner.id)
     : { average: 0, count: 0 };
 
-  const price = await prisma.priceConfig.findUnique({
-    where: { serviceType: service },
-    select: { basePrice: true, sanadPrice: true, complexPrice: true },
-  });
-  // The channel decides the quote, exactly as the list and `quoteService` do —
-  // a profile must not advertise a price the list disagreed with.
-  const quoted = !price
-    ? null
-    : channel === "SANAD"
-      ? Number(price.sanadPrice ?? price.basePrice)
-      : channel === "COMPLEX"
-        ? Number(price.complexPrice ?? price.basePrice)
-        : Number(price.basePrice);
-
-  // #44 — the doctor's own price leads; the platform's applies when none is set.
-  const own = ownPriceOf(d, service);
-  const shown = own ? Number(own) : quoted;
+  // Both consultations, because the profile offers the choice between them, and
+  // both from `quoteService` — what the booking will charge anyone. Reading the
+  // price table here left out what the admin edits beside the price: a standing
+  // discount was never shown, and a switched-off service still had a fee.
+  const partnerId = d.user.partner?.id ?? null;
+  const priceOf = async (type: Consult): Promise<number | null> => {
+    try {
+      const quote = await quoteService({ serviceType: type, source: channel, partnerId });
+      return Number(quote.totalAmount);
+    } catch (error) {
+      if (error instanceof PricingError && error.code === "NO_PRICE") return null;
+      throw error;
+    }
+  };
+  const [inPerson, online] = await Promise.all([priceOf("IN_PERSON_CONSULT"), priceOf("ONLINE_CONSULT")]);
+  const prices: Record<Consult, number | null> = { IN_PERSON_CONSULT: inPerson, ONLINE_CONSULT: online };
+  const shown = prices[service];
 
   const services = d.user.partner?.serviceConfigs ?? [];
+
+  const phone = publicPhone(d.user.partner?.phone || d.user.phone);
 
   // #45 — the slots already taken, so the booking drawer offers only free
   // ones. Day and time only: nothing about WHO booked leaves this route.
@@ -126,7 +133,12 @@ export const GET = withPublic<Ctx>(async (req, { params }) => {
     where: { doctorId: d.id, status: "scheduled", deletedAt: null, date: { gte: startOfBaghdadDay(), lt: horizon } },
     select: { date: true, time: true },
   });
-  const booked = taken.map((a) => ({ day: baghdadDayKey(a.date), time: a.time }));
+  // `time` is free text: a «9:00» typed at the desk is the 09:00 slot, and
+  // unpadded it matched none, so the slot stayed on offer.
+  const booked = taken.map((a) => ({
+    day: baghdadDayKey(a.date),
+    time: a.time.trim().replace(/^(\d):/, "0$1:"),
+  }));
 
   return ok(
     {
@@ -135,7 +147,7 @@ export const GET = withPublic<Ctx>(async (req, { params }) => {
       partnerId: d.user.partner?.id ?? null,
       // #54 — the clinic's photos and price list, once the admin approved them.
       media: d.user.partner?.id ? await providerMedia(d.user.partner.id) : { photos: [], priceList: null },
-      name: d.user.name ?? "",
+      name: d.user.partner?.name || d.user.name || "",
       specialty: d.specialty?.name ?? "",
       specialtyId: d.specialty?.slug ?? "",
       rating: rating.average,
@@ -145,9 +157,9 @@ export const GET = withPublic<Ctx>(async (req, { params }) => {
      *  reviews, and this was served as `reviewCount`, which two screens then
      *  printed as «مراجعة» and «من N زائر». Renamed for what it holds. */
     completedTasks: d.user.partner?.totalTasks ?? 0,
-      location: d.user.governorate?.name ?? "",
+      location: d.user.partner?.governorate?.name ?? d.user.governorate?.name ?? "",
       clinic: d.user.partner?.address ?? "",
-      phone: d.user.phone ?? "",
+      phone,
       price: shown === null ? "" : String(shown),
       isAvailable: services.some((s) => s.serviceType === service),
       experience: d.experience === null ? "" : String(d.experience),
@@ -157,6 +169,11 @@ export const GET = withPublic<Ctx>(async (req, { params }) => {
       services: services.map((s) => ({
         serviceType: s.serviceType,
         name: SERVICE_TYPE_LABELS[s.serviceType] ?? s.serviceType,
+        /** Null for anything not booked by appointment here, or not priced. */
+        price:
+          s.serviceType === "IN_PERSON_CONSULT" || s.serviceType === "ONLINE_CONSULT"
+            ? prices[s.serviceType]
+            : null,
       })),
       schedules: d.schedules,
       booked,

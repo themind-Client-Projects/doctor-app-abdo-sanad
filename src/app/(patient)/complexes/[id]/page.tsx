@@ -2,16 +2,20 @@
 
 import { use, useMemo } from 'react';
 import Link from 'next/link';
-import { Filter, MapPin, Star, User } from 'lucide-react';
+import Image from 'next/image';
+import { useSearchParams } from 'next/navigation';
+import { ChevronLeft, MapPin, Phone, Star, User } from 'lucide-react';
 
 import { DoctorBookingDrawer } from '@/components/shared/doctor-booking-drawer';
-import type { Doctor } from '@/types/patient';
 import { useDoctors } from '@/hooks/use-doctors';
 import { useBookingDrawer } from '@/hooks/use-booking-drawer';
 import { useDashboardData } from '@/hooks/use-dashboard-data';
 import { SearchInput } from '@/components/shared/search-input';
 import { LoadError, loadFailed } from '@/components/shared/load-error';
 import { useFilters } from '@/hooks/use-filters';
+import { matchesArabic } from '@/lib/arabic-search';
+import { channelPath } from '@/lib/channel-routes';
+import { formatCurrency } from '@/lib/format';
 
 // ─────────────────────────────────────────────────────────────
 // صفحة المجمع الطبي.
@@ -39,9 +43,12 @@ import { useFilters } from '@/hooks/use-filters';
 // and in this database every complex member is PAUSED or PENDING — registered
 // but not approved. Saying "none registered" would be its own small untruth.
 //
-// No cover photo: `MedicalComplex` has no image column, so the old
-// `/complexes/real_complex_1.png` could not have been that complex's picture
-// under any circumstances.
+// The cover is `MedicalComplex.imageUrl` (#48) — the picture an administrator
+// set in صور المجمعات, over a gradient that stands alone until one is set.
+//
+// Everyone here is listed, priced and booked in the COMPLEX channel. The list
+// used to ask for the DIRECT pool while the booking asked for COMPLEX, so a
+// member shown on this page had «لا يوجد موعد متاح» on every day.
 // ─────────────────────────────────────────────────────────────
 
 type ComplexOwner = {
@@ -49,13 +56,14 @@ type ComplexOwner = {
   name: string;
   location: string;
   address: string;
-  complex: { id: string; name: string } | null;
+  complex: { id: string; name: string; imageUrl: string | null } | null;
 };
 
 type Member = {
   id: string;
   name: string;
   type: string;
+  phone: string;
   location: string;
   address: string;
   rating: number;
@@ -64,6 +72,9 @@ type Member = {
 export default function ComplexPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const { searchQuery } = useFilters();
+  // The storefront the card was tapped in, which says who can see this complex:
+  // one sold only in سند read «غير متاح» when looked up outside it.
+  const storefront = useSearchParams().get('channel') === 'SANAD' ? 'SANAD' : 'DIRECT';
   const { drawerOpen, setDrawerOpen, selectedDoctor, openBooking } = useBookingDrawer();
 
   // The complex's own identity, from the same endpoint the link came from.
@@ -74,7 +85,7 @@ export default function ComplexPage({ params }: { params: Promise<{ id: string }
     refetch: refetchComplex,
   } = useDashboardData<ComplexOwner[]>({
     url: '/api/public/partners',
-    params: { complexesOnly: 'true', limit: '100' },
+    params: { complexesOnly: 'true', channel: storefront, limit: '100' },
   });
 
   const owner = useMemo(
@@ -83,28 +94,45 @@ export default function ComplexPage({ params }: { params: Promise<{ id: string }
   );
 
   const { allDoctors, isLoading: loadingDoctors, error: doctorsError, refetch: refetchDoctors } =
-    useDoctors({ complexId: id });
+    // The search below covers this page's three lists together, and the header's
+    // city is not shown here, so neither may narrow the doctors on its own.
+    useDoctors({ complexId: id, channel: 'COMPLEX', ignoreCity: true, ignoreFilters: true });
 
-  const { data: members, isLoading: loadingMembers } = useDashboardData<Member[]>({
+  const {
+    data: members,
+    isLoading: loadingMembers,
+    error: membersError,
+    refetch: refetchMembers,
+  } = useDashboardData<Member[]>({
     url: '/api/public/partners',
-    params: { complexId: id, limit: '50' },
+    params: { complexId: id, channel: 'COMPLEX', limit: '100' },
   });
-
-  const pharmacies = useMemo(
-    () => (members ?? []).filter((m) => m.type === 'PHARMACY'),
-    [members]
+  // A pharmacy's own page belongs to a storefront. One that sells only through
+  // the complex has none, and linking to it would open «غير موجودة».
+  const { data: storefrontPharmacies } = useDashboardData<Member[]>({
+    url: '/api/public/partners',
+    params: { complexId: id, type: 'PHARMACY', channel: storefront, limit: '100' },
+  });
+  const hasPage = useMemo(
+    () => new Set((storefrontPharmacies ?? []).map((m) => m.id)),
+    [storefrontPharmacies]
   );
-  const labs = useMemo(() => (members ?? []).filter((m) => m.type === 'LAB'), [members]);
 
-  // The search box writes `?q=` to the URL and the page used to render the
-  // unfiltered list, so typing in «ابحث داخل …» changed nothing on screen.
-  const doctors = useMemo(() => {
-    const q = searchQuery.trim();
-    if (!q) return allDoctors;
-    return allDoctors.filter(
-      (d) => d.name.includes(q) || d.specialty.includes(q)
-    );
-  }, [allDoctors, searchQuery]);
+  // One search box over everything the page lists.
+  const searching = searchQuery.trim() !== '';
+  const doctors = useMemo(
+    () => allDoctors.filter((d) => matchesArabic([d.name, d.specialty], searchQuery)),
+    [allDoctors, searchQuery]
+  );
+  const found = useMemo(
+    () => (members ?? []).filter((m) => matchesArabic([m.name, m.address], searchQuery)),
+    [members, searchQuery]
+  );
+  const sections = [
+    { type: 'PHARMACY', title: 'صيدليات المجمع', empty: 'لا توجد صيدليات متاحة في هذا المجمع حالياً' },
+    { type: 'LAB', title: 'المختبرات والتحاليل', empty: 'لا توجد مختبرات متاحة في هذا المجمع حالياً' },
+    { type: 'RADIOLOGY', title: 'مراكز الأشعة', empty: 'لا توجد مراكز أشعة متاحة في هذا المجمع حالياً' },
+  ];
 
   const complexName = owner?.complex?.name ?? '';
   const complexLocation = [owner?.location, owner?.address].filter(Boolean).join(' - ');
@@ -122,7 +150,7 @@ export default function ComplexPage({ params }: { params: Promise<{ id: string }
               قد يكون المجمع قد توقّف عن العمل أو لم يَعُد معروضاً هنا.
             </p>
             <Link
-              href="/doctors"
+              href={channelPath(storefront, '/doctors')}
               className="mt-5 inline-block rounded-xl bg-primary px-5 py-2.5 text-sm font-bold text-primary-foreground"
             >
               تصفّح الأطباء
@@ -135,17 +163,22 @@ export default function ComplexPage({ params }: { params: Promise<{ id: string }
 
   return (
     <div className="min-h-screen bg-gray-50 pb-20 font-sans">
-      {/* A gradient, not a photograph: there is no image for a complex to show. */}
-      <div className="relative h-44 w-full bg-gradient-to-br from-primary to-primary/70" />
+      {/* The gradient stays beneath, for a complex with no picture yet. */}
+      <div className="relative h-44 w-full overflow-hidden bg-gradient-to-br from-primary to-primary/70">
+        {owner?.complex?.imageUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element -- an admin-supplied URL, not a known host
+          <img src={owner.complex.imageUrl} alt="" className="absolute inset-0 h-full w-full object-cover" />
+        ) : null}
+      </div>
 
       <main className="relative z-10 -mt-8 space-y-8 px-5">
         <div className="flex flex-col items-center rounded-[2rem] border border-gray-100 bg-white p-6 text-center shadow-sm">
-          {loadingComplex ? (
+          {loadingComplex && !owner ? (
             <>
               <div className="mb-2 h-7 w-48 animate-pulse rounded bg-gray-100" />
               <div className="h-4 w-32 animate-pulse rounded bg-gray-100" />
             </>
-          ) : complexError ? (
+          ) : !owner ? (
             <LoadError message="تعذّر تحميل بيانات المجمع" onRetry={() => void refetchComplex()} />
           ) : (
             <>
@@ -160,23 +193,7 @@ export default function ComplexPage({ params }: { params: Promise<{ id: string }
           )}
         </div>
 
-        <div className="flex gap-3">
-          <SearchInput
-            className="flex-1"
-            placeholder={complexName ? `ابحث داخل ${complexName}...` : 'ابحث...'}
-          />
-          {/* The filter button had no handler at all. The search box is the
-              real control; this stays as a disabled affordance rather than a
-              live-looking button that does nothing. */}
-          <button
-            type="button"
-            disabled
-            aria-label="تصفية (غير متاحة)"
-            className="flex h-[52px] w-[56px] flex-shrink-0 items-center justify-center rounded-[1.5rem] bg-white text-gray-300 shadow-sm"
-          >
-            <Filter className="h-5 w-5" />
-          </button>
-        </div>
+        <SearchInput placeholder={complexName ? `ابحث داخل ${complexName}...` : 'ابحث...'} />
 
         {/* ── Doctors ─────────────────────────────────────────────── */}
         <section>
@@ -190,7 +207,9 @@ export default function ComplexPage({ params }: { params: Promise<{ id: string }
               ))}
             </div>
           ) : doctors.length === 0 ? (
-            <EmptySection text="لا يوجد أطباء متاحون في هذا المجمع حالياً" />
+            <EmptySection
+              text={searching ? 'لا طبيب يطابق بحثك' : 'لا يوجد أطباء متاحون في هذا المجمع حالياً'}
+            />
           ) : (
             <div className="-mx-5 flex snap-x gap-4 overflow-x-auto px-5 pb-2 hide-scrollbar">
               {doctors.map((doctor) => (
@@ -200,7 +219,11 @@ export default function ComplexPage({ params }: { params: Promise<{ id: string }
                 >
                   <div className="mb-3 flex items-center gap-3">
                     <div className="relative flex h-14 w-14 flex-shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-primary/10 text-primary">
-                      <User className="h-6 w-6" />
+                      {doctor.image ? (
+                        <Image src={doctor.image} alt={doctor.name} fill className="object-cover" />
+                      ) : (
+                        <User className="h-6 w-6" />
+                      )}
                     </div>
                     <div className="min-w-0">
                       <h3 className="line-clamp-1 text-sm font-bold text-gray-900">{doctor.name}</h3>
@@ -217,9 +240,13 @@ export default function ComplexPage({ params }: { params: Promise<{ id: string }
                       )}
                     </div>
                   </div>
+                  <p className="mb-2 flex items-center justify-between text-[11px] text-gray-500">
+                    سعر الكشفية
+                    <span className="text-xs font-extrabold text-primary">{formatCurrency(doctor.price)}</span>
+                  </p>
                   <button
                     type="button"
-                    onClick={() => openBooking(doctor as Doctor)}
+                    onClick={() => openBooking(doctor)}
                     className="w-full rounded-xl bg-primary/10 py-2 text-xs font-bold text-primary transition-transform hover:bg-primary/20 active:scale-95"
                   >
                     حجز موعد
@@ -230,21 +257,21 @@ export default function ComplexPage({ params }: { params: Promise<{ id: string }
           )}
         </section>
 
-        {/* ── Pharmacies ──────────────────────────────────────────── */}
-        <MemberSection
-          title="صيدليات المجمع"
-          members={pharmacies}
-          isLoading={loadingMembers}
-          emptyText="لا توجد صيدليات متاحة في هذا المجمع حالياً"
-        />
-
-        {/* ── Labs ────────────────────────────────────────────────── */}
-        <MemberSection
-          title="المختبرات والتحاليل"
-          members={labs}
-          isLoading={loadingMembers}
-          emptyText="لا توجد مختبرات متاحة في هذا المجمع حالياً"
-        />
+        {/* ── Pharmacies, labs, radiology ─────────────────────────── */}
+        {loadFailed(membersError, (members ?? []).length) ? (
+          <LoadError message="تعذّر تحميل صيدليات المجمع ومختبراته" onRetry={() => void refetchMembers()} />
+        ) : (
+          sections.map((section) => (
+            <MemberSection
+              key={section.type}
+              title={section.title}
+              members={found.filter((m) => m.type === section.type)}
+              isLoading={loadingMembers}
+              emptyText={searching ? 'لا نتائج تطابق بحثك' : section.empty}
+              hrefOf={(m) => (hasPage.has(m.id) ? channelPath(storefront, `/pharmacies/${m.id}`) : null)}
+            />
+          ))
+        )}
       </main>
 
       <DoctorBookingDrawer
@@ -268,7 +295,8 @@ function EmptySection({ text }: { text: string }) {
 }
 
 /**
- * A complex's member pharmacies or labs — real `Partner` rows.
+ * One kind of member — real `Partner` rows. A pharmacy with a page opens it;
+ * the rest are reached by phone, as labs are everywhere in the app.
  *
  * No opening hours and no «مفتوح الآن» badge: `Partner` has no hours column,
  * and the invented version of this strip showed both.
@@ -278,11 +306,13 @@ function MemberSection({
   members,
   isLoading,
   emptyText,
+  hrefOf,
 }: {
   title: string;
   members: Member[];
   isLoading: boolean;
   emptyText: string;
+  hrefOf: (member: Member) => string | null;
 }) {
   return (
     <section>
@@ -297,12 +327,13 @@ function MemberSection({
         <EmptySection text={emptyText} />
       ) : (
         <div className="-mx-5 flex snap-x gap-4 overflow-x-auto px-5 pb-2 hide-scrollbar">
-          {members.map((m) => (
-            <div
-              key={m.id}
-              className="flex min-w-[220px] snap-center items-center gap-3 rounded-3xl border border-gray-100 bg-white p-3 shadow-sm"
-            >
-              <div className="min-w-0 flex-1">
+          {members.map((m) => {
+            const href = hrefOf(m);
+            return (
+              <div
+                key={m.id}
+                className="min-w-[220px] snap-center rounded-3xl border border-gray-100 bg-white p-4 shadow-sm"
+              >
                 <h3 className="mb-1 line-clamp-1 text-xs font-bold text-gray-900">{m.name}</h3>
                 {m.rating > 0 ? (
                   <div className="flex items-center gap-1">
@@ -312,9 +343,26 @@ function MemberSection({
                 ) : (
                   <p className="text-[10px] font-bold text-gray-400">لا توجد تقييمات بعد</p>
                 )}
+                {href ? (
+                  <Link
+                    href={href}
+                    className="mt-3 flex items-center justify-center gap-1 rounded-xl bg-primary/10 py-2 text-xs font-bold text-primary"
+                  >
+                    عرض المنتجات
+                    <ChevronLeft className="h-3.5 w-3.5" />
+                  </Link>
+                ) : m.phone ? (
+                  <a
+                    href={`tel:${m.phone.replace(/\s+/g, '')}`}
+                    className="mt-3 flex items-center justify-center gap-1.5 rounded-xl bg-primary/10 py-2 text-xs font-bold text-primary"
+                  >
+                    <Phone className="h-3.5 w-3.5" />
+                    <span dir="ltr">{m.phone}</span>
+                  </a>
+                ) : null}
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </section>

@@ -119,7 +119,15 @@ export const GET = withAuth({ roles: ROLES.OPERATIONS }, async (req) => {
   };
 
   const include = {
-    user: { select: { id: true, email: true, phone: true } },
+    user: {
+      select: {
+        id: true,
+        email: true,
+        phone: true,
+        // What the edit form shows for a doctor — PATCH accepts these three.
+        doctorProfile: { select: { specialtyId: true, experience: true, gender: true } },
+      },
+    },
     governorate: { select: { id: true, name: true } },
     complex: { select: { id: true, name: true } },
     // Which partners own a medical complex — `MedicalComplex.partnerId` is

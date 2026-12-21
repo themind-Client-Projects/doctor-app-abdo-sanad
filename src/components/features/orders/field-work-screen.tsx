@@ -7,6 +7,7 @@ import { apiFetch, useMutation } from "@/hooks/use-mutation";
 import { DataTable, type Column } from "@/components/data/data-table";
 import { Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
 import { PageHeader, Pill } from "@/components/data/crud-kit";
+import { OrderRequestDetails, hasRequestDetails } from "@/components/features/orders/order-request-details";
 import { formatCurrency, formatDateTime, formatTime } from "@/lib/format";
 
 // ─────────────────────────────────────────────────────────────
@@ -37,6 +38,8 @@ type Row = {
   tripType: string | null;
   companionServices: string | null;
   notes: string | null;
+  /** What the patient filled in, once the job is accepted. */
+  intake?: unknown;
   amount: number | null;
   prepaid: boolean;
   requestedAt: string;
@@ -154,6 +157,16 @@ export function FieldWorkScreen({ kind }: { kind: "visits" | "trips" }) {
       patient,
       service,
       where,
+      {
+        key: "details",
+        header: "ما كتبه المريض",
+        render: (r) =>
+          hasRequestDetails(r) ? (
+            <OrderRequestDetails order={r} className="min-w-[14rem] max-w-xs" />
+          ) : (
+            <span className="text-xs text-muted-foreground">—</span>
+          ),
+      },
       amount,
       time("موافق", (r) => r.acceptedAt),
       time("وقت الطلب", (r) => r.requestedAt),

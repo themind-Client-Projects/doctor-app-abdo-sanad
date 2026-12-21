@@ -4,6 +4,8 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Home, Calendar, Stethoscope, User, Bell } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { useMe } from '@/hooks/use-me';
+import { useDashboardData } from '@/hooks/use-dashboard-data';
 
 interface NavItem {
   name: string;
@@ -21,6 +23,15 @@ const NAV_ITEMS: NavItem[] = [
 
 export function BottomNavbar() {
   const pathname = usePathname();
+  // The dot on «الإشعارات»: nothing outside that page said there was anything
+  // in it. One row is asked for — only the count is used.
+  const { isSignedIn } = useMe();
+  const { data: inbox } = useDashboardData<{ unread: number }>({
+    url: '/api/v1/me/notifications',
+    params: { limit: '1' },
+    enabled: isSignedIn,
+  });
+  const unread = inbox?.unread ?? 0;
 
   return (
     <nav className="fixed bottom-0 left-0 right-0 z-50 bg-white/95 backdrop-blur-lg border-t border-gray-100 pb-safe shadow-[0_-4px_24px_rgba(0,0,0,0.03)]">
@@ -69,13 +80,21 @@ export function BottomNavbar() {
             >
               <div
                 className={cn(
-                  'p-1.5 rounded-xl transition-colors duration-300',
+                  'relative p-1.5 rounded-xl transition-colors duration-300',
                   isActive
                     ? 'bg-primary/10 text-primary scale-110'
                     : 'text-gray-400 hover:text-gray-600'
                 )}
               >
                 <Icon className="w-5 h-5" strokeWidth={isActive ? 2.5 : 2} />
+                {item.href === '/notifications' && unread > 0 ? (
+                  <span
+                    aria-label={`${unread} غير مقروء`}
+                    className="absolute -top-0.5 -end-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[9px] font-bold text-white"
+                  >
+                    {unread > 9 ? '9+' : unread}
+                  </span>
+                ) : null}
               </div>
               <span
                 className={cn(

@@ -1,9 +1,7 @@
 'use client';
 
 import { useState, useMemo, use } from 'react';
-import { Filter, MapPin, Star, Phone, CalendarClock, Clock, Stethoscope, UserCheck, ChevronLeft, Check, Briefcase } from 'lucide-react';
-import { useRouter } from 'next/navigation';
-import Image from 'next/image';
+import { Star, Stethoscope } from 'lucide-react';
 
 import { specialtyStyle } from '@/lib/constants/specializations';
 import { useAuthGuard } from '@/hooks/use-auth-guard';
@@ -20,8 +18,7 @@ import { LoadError, loadFailed } from '@/components/shared/load-error';
 
 export default function DoctorListingPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
-  const router = useRouter();
-  
+
   // `id` is a Specialty SLUG. The icon still comes from the constant — it is a
   // React component and cannot come over the wire — but the NAME and the doctor
   // list now come from the database, which is what makes this page agree with
@@ -36,41 +33,28 @@ export default function DoctorListingPage({ params }: { params: Promise<{ id: st
 
   const { data: fetchedDoctors, isLoading, error, refetch } = useDashboardData<Doctor[]>({
     url: '/api/public/doctors',
-    params: { specialty: id, channel: 'DIRECT' },
+    // The endpoint's own maximum: sorting twelve of them by rating is not
+    // «الأعلى تقييماً».
+    params: { specialty: id, channel: 'DIRECT', limit: '100' },
   });
   const doctors = useMemo(() => fetchedDoctors ?? [], [fetchedDoctors]);
   // Failed AND nothing cached to show. A background revalidation that fails
   // must not hide rows the patient is already reading.
   const failed = loadFailed(error, doctors.length);
 
-  // ── Filter state ──
-  const [activeFilter, setActiveFilter] = useState<'all' | 'available' | 'nearest'>('all');
+  // «المتاحين» removed. The endpoint lists only doctors who offer the visit, so
+  // every row was «متاح» and the button changed nothing; whether a doctor has a
+  // free hour TODAY is in no list endpoint. The booking drawer answers it.
+  const [sort, setSort] = useState<'all' | 'rating'>('all');
 
   // ── Reservation Drawer state ──
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [selectedDoctor, setSelectedDoctor] = useState<Doctor | null>(null);
 
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-
-  // ── Filter doctors ──
-  const filteredDoctors = (() => {
-    switch (activeFilter) {
-      case 'available':
-        return doctors.filter((d: Doctor) => d.isAvailable);
-      case 'nearest':
-        return [...doctors].sort((a: Doctor, b: Doctor) => b.rating - a.rating);
-      default:
-        return doctors;
-    }
-  })();
-
-  // Filtering is client-side over an already-loaded list, so it is instant —
-  // the old 300ms simulated spinner was there only because filtering a
-  // hardcoded array had no latency to show.
-  const handleFilterChange = (filter: 'all' | 'available' | 'nearest') => {
-    setActiveFilter(filter);
-  };
+  const shown = useMemo(
+    () => (sort === 'rating' ? [...doctors].sort((a, b) => b.rating - a.rating) : doctors),
+    [doctors, sort]
+  );
 
   const { ensureSignedIn } = useAuthGuard();
 
@@ -104,45 +88,34 @@ export default function DoctorListingPage({ params }: { params: Promise<{ id: st
             {specialization?.name || 'الأطباء'}
           </h1>
           <p className="text-primary-foreground/70 text-sm mt-1 font-medium">
-            {doctors.length} طبيب متاح
+            {isLoading || failed ? '' : `${doctors.length} طبيب`}
           </p>
         </div>
       </header>
 
-      {/* Filters */}
+      {/* Order */}
       <div className="px-4 mt-5 flex gap-2">
-        <button
-          onClick={() => handleFilterChange('all')}
-          className={`flex-1 py-2.5 rounded-xl text-sm font-bold transition-colors flex items-center justify-center gap-1.5 ${
-            activeFilter === 'all'
-              ? 'bg-primary text-white shadow-md shadow-primary/20'
-              : 'bg-white border border-gray-200 text-gray-600 hover:border-primary/30'
-          }`}
-        >
-          الكل
-        </button>
-        <button
-          onClick={() => handleFilterChange('available')}
-          className={`flex-1 py-2.5 rounded-xl text-sm font-bold transition-colors flex items-center justify-center gap-1.5 ${
-            activeFilter === 'available'
-              ? 'bg-primary text-white shadow-md shadow-primary/20'
-              : 'bg-white border border-gray-200 text-gray-600 hover:border-primary/30'
-          }`}
-        >
-          <UserCheck className="w-4 h-4" />
-          المتاحين
-        </button>
-        <button
-          onClick={() => handleFilterChange('nearest')}
-          className={`flex-1 py-2.5 rounded-xl text-sm font-bold transition-colors flex items-center justify-center gap-1.5 ${
-            activeFilter === 'nearest'
-              ? 'bg-primary text-white shadow-md shadow-primary/20'
-              : 'bg-white border border-gray-200 text-gray-600 hover:border-primary/30'
-          }`}
-        >
-          <Star className="w-4 h-4" />
-          الأعلى تقييماً
-        </button>
+        {(
+          [
+            ['all', 'الكل'],
+            ['rating', 'الأعلى تقييماً'],
+          ] as const
+        ).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            aria-pressed={sort === key}
+            onClick={() => setSort(key)}
+            className={`flex-1 py-2.5 rounded-xl text-sm font-bold transition-colors flex items-center justify-center gap-1.5 ${
+              sort === key
+                ? 'bg-primary text-white shadow-md shadow-primary/20'
+                : 'bg-white border border-gray-200 text-gray-600 hover:border-primary/30'
+            }`}
+          >
+            {key === 'rating' ? <Star className="w-4 h-4" /> : null}
+            {label}
+          </button>
+        ))}
       </div>
 
       <main className="px-4 mt-5 space-y-4">
@@ -154,17 +127,15 @@ export default function DoctorListingPage({ params }: { params: Promise<{ id: st
         {failed && <LoadError message="تعذّر تحميل قائمة الأطباء" onRetry={() => void refetch()} />}
 
         {/* Doctor Cards */}
-        {!isLoading && !failed && filteredDoctors.length === 0 && (
+        {!isLoading && !failed && shown.length === 0 && (
           <EmptyState
             icon={Stethoscope}
-            title="لا يوجد أطباء متاحين"
-            description="جرّب تغيير عوامل التصفية أو ارجع لاحقاً"
-            actionLabel="عرض الكل"
-            onAction={() => setActiveFilter('all')}
+            title="لا يوجد أطباء في هذا التخصص"
+            description="تصفّح بقية التخصصات أو ارجع لاحقاً"
           />
         )}
 
-        {!isLoading && !failed && filteredDoctors.map((doctor) => (
+        {!isLoading && !failed && shown.map((doctor) => (
           <DoctorCard 
             key={doctor.id} 
             doctor={doctor} 

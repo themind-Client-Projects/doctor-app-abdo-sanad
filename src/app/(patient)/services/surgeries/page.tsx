@@ -1,19 +1,19 @@
 'use client';
 
-import { useState } from 'react';
-import Link from 'next/link';
+import { Suspense, useState } from 'react';
 import Image from 'next/image';
-import { useRouter } from 'next/navigation';
-import { ChevronRight, ChevronDown, Search } from 'lucide-react';
+import { useSearchParams } from 'next/navigation';
+import { ChevronDown } from 'lucide-react';
 import { useLocationStore } from '@/stores/patient/location.store';
 import { CitySelectorDrawer } from '@/components/features/patient/city-selector-drawer';
 import { SurgeryBookingDrawer } from '@/components/features/patient/surgery-booking-drawer';
 import { useAuthGuard } from '@/hooks/use-auth-guard';
 import { Button } from '@/components/ui/button';
 
-export default function SurgeriesPage() {
-  const router = useRouter();
-  const { selectedCity, openCitySelector } = useLocationStore();
+function SurgeriesScreen() {
+  // سند opens this page with `?channel=SANAD` — see `surgeriesPath`.
+  const channel = useSearchParams().get('channel') === 'SANAD' ? 'SANAD' : 'DIRECT';
+  const { selectedCity, hasChosenCity, openCitySelector } = useLocationStore();
   const [isBookingOpen, setIsBookingOpen] = useState(false);
   const { ensureSignedIn } = useAuthGuard();
 
@@ -43,21 +43,12 @@ export default function SurgeriesPage() {
             className="flex items-center gap-1.5 font-bold text-xs text-primary hover:text-primary/80 bg-primary/5 px-2.5 py-1.5 rounded-full transition-colors"
           >
             <ChevronDown className="w-3 h-3" />
-            {selectedCity ? `${selectedCity}، كل الأحياء` : 'اختر مدينة'}
+            {selectedCity ?? (hasChosenCity ? 'كل المدن' : 'اختر مدينة')}
           </button>
         </div>
 
-        {/* Search Bar */}
-        <div className="relative">
-          <div className="absolute inset-y-0 start-0 flex items-center ps-4 pointer-events-none">
-            <Search className="w-5 h-5 text-gray-400" />
-          </div>
-          <input
-            type="text"
-            className="w-full bg-white text-gray-900 rounded-2xl py-3.5 ps-11 pe-4 border border-gray-200 outline-none focus:border-primary focus:ring-1 focus:ring-primary shadow-sm text-sm font-medium placeholder:text-gray-400 transition-colors"
-            placeholder="ابحث عن عملية جراحية..."
-          />
-        </div>
+        {/* The search box is gone: a surgery is described to the call centre in
+            the form, there is no list of operations to search. */}
       </div>
 
       {/* Main Content */}
@@ -125,7 +116,16 @@ export default function SurgeriesPage() {
 
 
       <CitySelectorDrawer />
-      <SurgeryBookingDrawer open={isBookingOpen} onOpenChange={setIsBookingOpen} />
+      <SurgeryBookingDrawer open={isBookingOpen} onOpenChange={setIsBookingOpen} channel={channel} />
     </div>
+  );
+}
+
+export default function SurgeriesPage() {
+  // `useSearchParams` needs a boundary to prerender.
+  return (
+    <Suspense fallback={<div className="flex h-screen items-center justify-center">جاري التحميل...</div>}>
+      <SurgeriesScreen />
+    </Suspense>
   );
 }

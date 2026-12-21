@@ -34,6 +34,13 @@ export const PROVIDER_SLOTS_IN_PRECEDENCE: readonly ProviderSlot[] = [
   "assignedDriverId",
 ];
 
+/**
+ * While an order is still one of these, the patient may cancel it themselves.
+ * After that someone is on their way, and the call centre settles it. The card
+ * reads this too, so it never offers a cancel the server will refuse.
+ */
+export const PATIENT_MAY_CANCEL = ["NEW", "ACCEPTED", "ASSIGNED"] as const;
+
 /** Can a partner of this role be assigned an order at all? */
 export function isProviderRole(role: UserRole): role is ProviderRole {
   return role in PROVIDER_SLOT;

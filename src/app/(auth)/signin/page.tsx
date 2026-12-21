@@ -91,6 +91,11 @@ function SignInFlow() {
           setError("عدد محاولات كثيرة. انتظر قليلاً ثم أعد المحاولة.");
           return;
         }
+        if (res.status >= 500) {
+          // The sender failed; the number may be perfectly right.
+          setError("تعذّر إرسال الرمز الآن. حاول بعد قليل.");
+          return;
+        }
         if (!res.ok) {
           setError("تعذّر إرسال رمز التحقق. تأكد من رقم الهاتف.");
           return;
@@ -301,7 +306,7 @@ function SignInFlow() {
               <span className="font-bold text-gray-900" dir="ltr">
                 {phone}
               </span>
-              . تنتهي صلاحيته خلال 10 دقائق.
+              . تنتهي صلاحيته خلال 5 دقائق.
             </p>
 
             <fieldset className="mt-7" disabled={isVerifying}>

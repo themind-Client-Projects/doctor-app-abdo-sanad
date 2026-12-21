@@ -5,6 +5,7 @@ import { assertPartnerScope, isPlatformRole, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { nonEmpty, parseBody } from "@/lib/validation";
 import { advanceOrderQuietly } from "@/server/services/orders";
+import { resultNotice } from "@/server/services/patient-notices";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -111,6 +112,10 @@ export const PATCH = withAuth<Ctx>({ roles: RADIOLOGY_ROLES }, async (req, { par
           description: "التقرير جاهز في مركز الأشعة",
         })
       : { advanced: false, reason: null };
+
+  if (input.status === "report_ready" && existing.status !== "report_ready" && existing.orderId) {
+    await resultNotice(existing.orderId, "تقرير الأشعة جاهز", data.requestType);
+  }
 
   return ok({ ...data, order }, { requestId });
 });

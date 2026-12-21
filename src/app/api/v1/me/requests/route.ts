@@ -4,6 +4,8 @@ import { prisma } from "@/lib/prisma";
 import { withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { parseBody } from "@/lib/validation";
+import { intakeSchema } from "@/lib/intake";
+import { orderChanged } from "@/server/services/patient-notices";
 
 /**
  * POST /api/v1/me/requests — a request the patient sends to the CALL CENTRE,
@@ -31,24 +33,10 @@ const schema = z
     area: z.string().trim().max(120).optional(),
     address: z.string().trim().max(240).optional(),
     notes: z.string().trim().max(1000).optional(),
+    /** The storefront it was sent from: the order is priced by it later. */
+    source: z.enum(["DIRECT", "SANAD", "COMPLEX"]).default("DIRECT"),
     /** The patient's own words, kept whole for the call centre — #47's form. */
-    intake: z
-      .object({
-        healthStatus: z.string().trim().max(1000).optional(),
-        careNeeds: z.string().trim().max(1000).optional(),
-        specialty: z.string().trim().max(120).optional(),
-        doctorName: z.string().trim().max(160).optional(),
-        preferredDate: z.string().trim().max(40).optional(),
-        /** The service picked on the form, in the patient's words. */
-        service: z.string().trim().max(120).optional(),
-        /** Who to call — #47's form is often filled for a parent or a child. */
-        contactName: z.string().trim().max(120).optional(),
-        contactPhone: z.string().trim().max(20).optional(),
-        additionalServices: z.array(z.string().trim().max(60)).max(10).optional(),
-        notes: z.string().trim().max(1000).optional(),
-      })
-      .strict()
-      .optional(),
+    intake: intakeSchema.optional(),
   })
   .strict();
 
@@ -77,7 +65,7 @@ export const POST = withAuth({}, async (req, _ctx, identity) => {
       patientPhone: patient.phone,
       serviceType: input.serviceType,
       status: "NEW",
-      source: "DIRECT",
+      source: input.source,
       governorateId: input.governorateId ?? patient.governorateId,
       area: input.area ?? patient.area,
       address: input.address ?? null,
@@ -90,6 +78,8 @@ export const POST = withAuth({}, async (req, _ctx, identity) => {
     },
     select: { id: true, orderNumber: true },
   });
+
+  await orderChanged(order.id, "PLACED");
 
   return ok(order, { status: 201, requestId });
 });

@@ -69,7 +69,13 @@ type Partner = {
   channels: { channel: string; status: string }[];
   governorateId: string | null;
   complexId: string | null;
-  user: { id: string; email: string | null; phone: string | null } | null;
+  user: {
+    id: string;
+    email: string | null;
+    phone: string | null;
+    /** A doctor's own facts, editable here. Null for every other partner. */
+    doctorProfile?: { specialtyId: string | null; experience: number | null; gender: string | null } | null;
+  } | null;
   governorate: { id: string; name: string } | null;
   complex: { id: string; name: string } | null;
   ownedComplex: { id: string; name: string } | null;
@@ -151,6 +157,13 @@ function channelsToReach(channels: { channel: string }[]): Reach {
  *  a non-empty string is expected, and `undefined` means "not provided". */
 const opt = (v: string) => (v.trim() === "" ? undefined : v.trim());
 
+/** The three facts the patient app filters doctors by. */
+const doctorFields = (form: FormState) => ({
+  specialtyId: opt(form.specialtyId),
+  experience: form.experience.trim() === "" ? undefined : Number(form.experience),
+  gender: opt(form.gender),
+});
+
 export default function PartnersPage() {
   const { data, isLoading, error, refetch } = useDashboardData<Partner[]>({
     url: "/api/partners",
@@ -206,8 +219,21 @@ export default function PartnersPage() {
             governorateId: opt(form.governorateId),
             address: opt(form.address),
             status: form.status,
-            channels: reachToChannels(form.reach),
+            // Only when the admin changed it, and with whatever this form does
+            // not show: `channels` replaces the whole set, so saving a new
+            // phone number took a complex member off their complex's page.
+            ...(form.reach !== channelsToReach(editing.channels ?? [])
+              ? {
+                  channels: [
+                    ...reachToChannels(form.reach),
+                    ...(editing.channels ?? [])
+                      .map((c) => c.channel)
+                      .filter((c) => c !== "DIRECT" && c !== "SANAD"),
+                  ],
+                }
+              : {}),
             complexId: opt(form.complexId),
+            ...(editing.type === "DOCTOR" ? doctorFields(form) : {}),
           }),
         });
       }
@@ -224,13 +250,7 @@ export default function PartnersPage() {
           address: opt(form.address),
           complexId: opt(form.complexId),
           channels: reachToChannels(form.reach),
-          ...(form.type === "DOCTOR"
-            ? {
-                specialtyId: opt(form.specialtyId),
-                experience: form.experience.trim() === "" ? undefined : Number(form.experience),
-                gender: opt(form.gender),
-              }
-            : {}),
+          ...(form.type === "DOCTOR" ? doctorFields(form) : {}),
           partnerShare: Number(form.partnerShare),
           services: form.services,
           ...(form.ownsComplex && form.complexName.trim()
@@ -268,9 +288,14 @@ export default function PartnersPage() {
       address: p.address ?? "",
       complexId: p.complexId ?? "",
       reach: channelsToReach(p.channels ?? []),
-      specialtyId: "",
-      experience: "",
-      gender: "",
+      specialtyId: p.user?.doctorProfile?.specialtyId ?? "",
+      experience: p.user?.doctorProfile?.experience?.toString() ?? "",
+      // Older rows hold other spellings; the API takes these two.
+      gender: ["FEMALE", "أنثى"].includes(p.user?.doctorProfile?.gender ?? "")
+        ? "FEMALE"
+        : ["MALE", "ذكر"].includes(p.user?.doctorProfile?.gender ?? "")
+          ? "MALE"
+          : "",
       ownsComplex: false,
       complexName: "",
       // Not edited here: the contract's percentages are versioned, so they are
@@ -681,7 +706,7 @@ export default function PartnersPage() {
           </>
         ) : null}
 
-        {form.type === "DOCTOR" && !editing ? (
+        {form.type === "DOCTOR" ? (
           <div className="grid grid-cols-3 gap-3">
             <Field label="التخصص" htmlFor="p-specialty">
               <select
@@ -691,6 +716,12 @@ export default function PartnersPage() {
                 onChange={(e) => setForm((f) => ({ ...f, specialtyId: e.target.value }))}
               >
                 <option value="">— اختر —</option>
+                {/* The list is the ACTIVE specialties. A doctor on one since
+                    switched off is not in it, and the select read «اختر» as if
+                    they had none — while no chip in the app could find them. */}
+                {form.specialtyId && specialties && !specialties.some((s) => s.id === form.specialtyId) ? (
+                  <option value={form.specialtyId}>تخصص غير مفعّل — اختر بديلاً</option>
+                ) : null}
                 {(specialties ?? []).map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.name}

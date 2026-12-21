@@ -10,6 +10,8 @@ import { apiFetch, useMutation } from '@/hooks/use-mutation';
 import { useAuthGuard } from '@/hooks/use-auth-guard';
 import { invalidate } from '@/lib/request-cache';
 import { formatNumber } from '@/lib/format';
+import { useLocationStore } from '@/stores/patient/location.store';
+import type { Channel } from '@/hooks/use-storefront';
 
 // ─────────────────────────────────────────────────────────────────────────
 // حجز العمليات — a request, not a fictional booking wizard.
@@ -40,26 +42,33 @@ import { formatNumber } from '@/lib/format';
 interface SurgeryBookingDrawerProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** The storefront it was opened from: decides the estimate and the order. */
+  channel?: Channel;
 }
 
-export function SurgeryBookingDrawer({ open, onOpenChange }: SurgeryBookingDrawerProps) {
+export function SurgeryBookingDrawer({ open, onOpenChange, channel = 'DIRECT' }: SurgeryBookingDrawerProps) {
   const [notes, setNotes] = useState('');
   // #51 — «حقل نصي يحدد فيه المريض (المحافظة والمنطقة) لتوجيهه إلى أقرب مستشفى أو
   // مركز جراحي متعاقد». Text, never a map; "nearest" is the call centre's
   // judgement from it.
-  const [governorateId, setGovernorateId] = useState('');
+  // Null until the patient picks one here: the city they already chose in the
+  // header stands in until then.
+  const [pickedGovernorate, setPickedGovernorate] = useState<string | null>(null);
+  const { selectedCity } = useLocationStore();
   const [area, setArea] = useState('');
   const { data: governorates } = useDashboardData<{ id: string; name: string }[]>({
     url: '/api/public/governorates',
     staleTime: 10 * 60_000,
     enabled: open,
   });
+  const governorateId =
+    pickedGovernorate ?? (governorates ?? []).find((g) => g.name === selectedCity)?.id ?? '';
   const [reference, setReference] = useState<string | null>(null);
   const { ensureSignedIn } = useAuthGuard();
 
   const { data: priceRow } = useDashboardData<{ price: number | null }>({
     url: '/api/public/prices',
-    params: { service: 'SURGERY', channel: 'DIRECT' },
+    params: { service: 'SURGERY', channel },
     enabled: open,
   });
   const price = priceRow?.price ?? null;
@@ -73,6 +82,9 @@ export function SurgeryBookingDrawer({ open, onOpenChange }: SurgeryBookingDrawe
         method: 'POST',
         body: JSON.stringify({
           serviceType: 'SURGERY',
+          // The order is priced by its storefront later, so it has to say the
+          // one whose estimate the patient was just shown.
+          source: channel,
           governorateId,
           area: area.trim(),
           notes: notes.trim() || undefined,
@@ -150,7 +162,7 @@ export function SurgeryBookingDrawer({ open, onOpenChange }: SurgeryBookingDrawe
                     <select
                       id="surgery-gov"
                       value={governorateId}
-                      onChange={(e) => setGovernorateId(e.target.value)}
+                      onChange={(e) => setPickedGovernorate(e.target.value)}
                       className="h-11 w-full rounded-2xl border border-gray-200 bg-white px-3 text-sm"
                     >
                       <option value="">— اختر —</option>

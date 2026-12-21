@@ -10,6 +10,7 @@ import { Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
 import { PageHeader, Pill, RowActions } from "@/components/data/crud-kit";
 import { CHANNEL_LABELS, labelOf, optionsOf } from "@/lib/labels";
 import { formatDate, formatNumber } from "@/lib/format";
+import { dayInputOf, windowEndIso, windowStartIso } from "@/lib/date-window";
 
 // ─────────────────────────────────────────────────────────────
 // الإعلانات
@@ -60,8 +61,9 @@ const EMPTY: FormState = {
   endsAt: "",
 };
 
-const toDateInput = (iso: string | null) => (iso ? iso.slice(0, 10) : "");
-const toIso = (v: string) => (v.trim() === "" ? null : new Date(v).toISOString());
+/** An empty bound means "no bound"; a set one covers its whole Baghdad day. */
+const boundIso = (day: string, toIso: (dayKey: string) => string) =>
+  day.trim() === "" ? null : toIso(day);
 
 /** Live = active AND inside its flight window (a null bound means unbounded). */
 function isLive(b: Banner, now: number): boolean {
@@ -102,8 +104,8 @@ export default function BannersPage() {
         placement: form.placement,
         isActive: form.isActive,
         sortOrder: Number(form.sortOrder || 0),
-        startsAt: toIso(form.startsAt),
-        endsAt: toIso(form.endsAt),
+        startsAt: boundIso(form.startsAt, windowStartIso),
+        endsAt: boundIso(form.endsAt, windowEndIso),
       };
       return editing
         ? apiFetch(`/api/banners/${editing.id}`, { method: "PATCH", body: JSON.stringify(body) })
@@ -235,8 +237,8 @@ export default function BannersPage() {
                 placement: r.placement ?? "HOME",
                 isActive: r.isActive,
                 sortOrder: String(r.sortOrder),
-                startsAt: toDateInput(r.startsAt),
-                endsAt: toDateInput(r.endsAt),
+                startsAt: dayInputOf(r.startsAt),
+                endsAt: dayInputOf(r.endsAt),
               });
             }}
             onDelete={() => setDeleting(r)}

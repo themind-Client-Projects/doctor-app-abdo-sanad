@@ -85,7 +85,8 @@ export const POST = withAuth<Ctx>({}, async (req, { params }, identity) => {
     },
     update: {
       rating: input.rating,
-      comment: input.comment || null,
+      // Changing the stars alone must not erase what the patient wrote.
+      ...(input.comment === undefined ? {} : { comment: input.comment || null }),
     },
     select: { rating: true, comment: true, createdAt: true, updatedAt: true },
   });

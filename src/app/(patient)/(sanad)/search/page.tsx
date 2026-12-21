@@ -9,7 +9,13 @@ import { EmptyState } from '@/components/shared/empty-state';
 import { LoadError, loadFailed } from '@/components/shared/load-error';
 import { useDashboardData } from '@/hooks/use-dashboard-data';
 import { useStorefront } from '@/hooks/use-storefront';
-import { doctorProfilePath, storefrontCategories, type StorefrontChannel } from '@/lib/channel-routes';
+import {
+  browseListFor,
+  doctorProfilePath,
+  pharmacyPath,
+  storefrontCategories,
+  type StorefrontChannel,
+} from '@/lib/channel-routes';
 import type { SearchResult, SearchCategory } from '@/types/patient';
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -22,8 +28,8 @@ import type { SearchResult, SearchCategory } from '@/types/patient';
 // could not be found by name, and a result that was tapped went to
 // `/doctors/{specialtySlug}`, a specialty listing, never to the doctor.
 //
-// Three real reads replace it, one per category, each skipped when its tab is
-// not showing. The 400ms `setTimeout` that used to "simulate network delay"
+// Real reads replace it, one per category, each skipped when its tab is not
+// showing. The 400ms `setTimeout` that used to "simulate network delay"
 // is gone; there is a network now.
 //
 // «عمليات البحث الأخيرة» was five hardcoded phrases presented as the reader's
@@ -56,7 +62,13 @@ const CATEGORY_TABS: CategoryTab[] = [
   { id: 'doctors', label: 'أطباء', icon: <Stethoscope className="w-4 h-4" /> },
   { id: 'labs', label: 'مختبرات', icon: <Microscope className="w-4 h-4" /> },
   { id: 'pharmacies', label: 'صيدليات', icon: <Pill className="w-4 h-4" /> },
+  { id: 'nursing', label: 'تمريض', icon: <Syringe className="w-4 h-4" /> },
+  { id: 'physiotherapy', label: 'علاج طبيعي', icon: <Activity className="w-4 h-4" /> },
 ];
+
+/** Rows asked for per category, and the longest text the endpoints accept. */
+const PER_CATEGORY = '20';
+const MAX_QUERY = 80;
 
 /** Built per render, because the channel decides where each one goes. */
 function browseCategories(routes: ReturnType<typeof storefrontCategories>) {
@@ -70,17 +82,19 @@ function browseCategories(routes: ReturnType<typeof storefrontCategories>) {
 };
 
 // The four hardcoded phrases are gone. «تحليل دم شامل» matched nothing —
-// search covers doctors, labs and pharmacies by name, specialty, governorate
-// and address, never lab TESTS — and «طبيب أطفال» / «طبيب عيون» only matched
+// search covers doctors and providers by name, specialty, governorate and
+// address, never lab TESTS — and «طبيب أطفال» / «طبيب عيون» only matched
 // because a specialty happens to be worded that way. Suggestions now come from
-// the specialties the search actually queries, so tapping one cannot return
-// «لا توجد نتائج».
+// the specialties that have a doctor in this storefront, so tapping one cannot
+// return «لا توجد نتائج».
 
 function getCategoryIcon(category: SearchCategory) {
   switch (category) {
     case 'doctors': return <Stethoscope className="w-5 h-5" />;
     case 'labs': return <Microscope className="w-5 h-5" />;
     case 'pharmacies': return <Pill className="w-5 h-5" />;
+    case 'nursing': return <Syringe className="w-5 h-5" />;
+    case 'physiotherapy': return <Activity className="w-5 h-5" />;
     default: return <Search className="w-5 h-5" />;
   }
 }
@@ -90,6 +104,8 @@ function getCategoryColor(category: SearchCategory) {
     case 'doctors': return 'bg-blue-50 text-blue-600';
     case 'labs': return 'bg-purple-50 text-purple-600';
     case 'pharmacies': return 'bg-emerald-50 text-emerald-600';
+    case 'nursing': return 'bg-rose-50 text-rose-600';
+    case 'physiotherapy': return 'bg-amber-50 text-amber-600';
     default: return 'bg-gray-50 text-gray-600';
   }
 }
@@ -99,6 +115,8 @@ function getCategoryLabel(category: SearchCategory) {
     case 'doctors': return 'طبيب';
     case 'labs': return 'مختبر';
     case 'pharmacies': return 'صيدلية';
+    case 'nursing': return 'تمريض';
+    case 'physiotherapy': return 'علاج طبيعي';
     default: return '';
   }
 }
@@ -120,17 +138,29 @@ type PartnerRow = {
   address: string;
 };
 
+/**
+ * One category of provider, asked for by the SERVICE its browse page lists, so
+ * a result cannot lead to a list that does not contain it.
+ */
+function useProviderSearch(channel: StorefrontChannel, service: string, q: string, enabled: boolean) {
+  return useDashboardData<PartnerRow[]>({
+    url: '/api/public/partners',
+    params: { channel, service, q, limit: PER_CATEGORY },
+    enabled,
+  });
+}
+
 function SearchScreen() {
   // Arriving from a home-screen search box, which passes `?q=` and, inside
   // سند, `?channel=SANAD`.
   const params = useSearchParams();
-  const seedQuery = params.get('q') ?? '';
+  const seedQuery = (params.get('q') ?? '').slice(0, MAX_QUERY);
   const CHANNEL = readChannel(params.get('channel'));
   // Specialty names, which `q` matches against — see the widened filter in
   // /api/public/doctors.
   const { storefront } = useStorefront(CHANNEL);
   const suggestions = useMemo(
-    () => storefront.specialties.slice(0, 6).map((sp) => sp.name),
+    () => storefront.specialties.filter((sp) => sp.doctorCount > 0).slice(0, 6).map((sp) => sp.name),
     [storefront.specialties]
   );
   const ROUTES = useMemo(() => storefrontCategories(CHANNEL), [CHANNEL]);
@@ -151,16 +181,17 @@ function SearchScreen() {
   // on access rather than returning null.
   useEffect(() => {
     try {
-      const raw = window.localStorage.getItem(RECENT_KEY);
-      if (!raw) return;
-      const parsed: unknown = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
-        setRecentSearches(parsed.filter((t): t is string => typeof t === 'string').slice(0, RECENT_LIMIT));
-      }
+      const parsed: unknown = JSON.parse(window.localStorage.getItem(RECENT_KEY) ?? '[]');
+      const saved = Array.isArray(parsed) ? parsed.filter((t): t is string => typeof t === 'string') : [];
+      // A search typed on a home screen is a search too.
+      const term = seedQuery.trim();
+      const next = (term ? [term, ...saved.filter((t) => t !== term)] : saved).slice(0, RECENT_LIMIT);
+      setRecentSearches(next);
+      if (term) window.localStorage.setItem(RECENT_KEY, JSON.stringify(next));
     } catch {
       // No history available — the section simply does not render.
     }
-  }, []);
+  }, [seedQuery]);
 
   const persistRecent = useCallback((next: string[]) => {
     setRecentSearches(next);
@@ -175,22 +206,18 @@ function SearchScreen() {
   const wantsDoctors = activeCategory === 'all' || activeCategory === 'doctors';
   const wantsLabs = activeCategory === 'all' || activeCategory === 'labs';
   const wantsPharmacies = activeCategory === 'all' || activeCategory === 'pharmacies';
+  const wantsNursing = activeCategory === 'all' || activeCategory === 'nursing';
+  const wantsPhysio = activeCategory === 'all' || activeCategory === 'physiotherapy';
 
   const doctors = useDashboardData<DoctorRow[]>({
     url: '/api/public/doctors',
-    params: { channel: CHANNEL, q: settled, limit: '20' },
+    params: { channel: CHANNEL, q: settled, limit: PER_CATEGORY },
     enabled: hasQuery && wantsDoctors,
   });
-  const labs = useDashboardData<PartnerRow[]>({
-    url: '/api/public/partners',
-    params: { channel: CHANNEL, type: 'LAB', q: settled, limit: '20' },
-    enabled: hasQuery && wantsLabs,
-  });
-  const pharmacies = useDashboardData<PartnerRow[]>({
-    url: '/api/public/partners',
-    params: { channel: CHANNEL, type: 'PHARMACY', q: settled, limit: '20' },
-    enabled: hasQuery && wantsPharmacies,
-  });
+  const labs = useProviderSearch(CHANNEL, 'LAB_TEST', settled, hasQuery && wantsLabs);
+  const pharmacies = useProviderSearch(CHANNEL, 'PHARMACY_DISPENSE', settled, hasQuery && wantsPharmacies);
+  const nursing = useProviderSearch(CHANNEL, 'NURSING', settled, hasQuery && wantsNursing);
+  const physio = useProviderSearch(CHANNEL, 'PHYSIOTHERAPY', settled, hasQuery && wantsPhysio);
 
   const results = useMemo<SearchResult[]>(() => {
     if (!hasQuery) return [];
@@ -211,47 +238,47 @@ function SearchScreen() {
         });
       }
     }
-    // Neither labs nor pharmacies have a detail route, so the browse list is
-    // the honest destination rather than a link that 404s.
-    if (wantsLabs) {
-      for (const l of labs.data ?? []) {
+    const addProviders = (
+      rows: PartnerRow[] | null,
+      category: Exclude<SearchCategory, 'all' | 'doctors'>,
+      href: (p: PartnerRow) => string
+    ) => {
+      for (const p of rows ?? []) {
         out.push({
-          id: `lab-${l.id}`,
-          name: l.name,
+          id: `${category}-${p.id}`,
+          name: p.name,
           // Was «مختبر معتمد» — "accredited lab". Nothing in the schema
           // records accreditation, so a lab with no address was given a
           // credential instead of a blank. Falls back to what the row has.
-          subtitle: l.address || l.location || '',
-          category: 'labs',
-          rating: l.rating,
-          location: l.location,
-          href: ROUTES.labs,
-        });
-      }
-    }
-    if (wantsPharmacies) {
-      for (const p of pharmacies.data ?? []) {
-        out.push({
-          id: `pharmacy-${p.id}`,
-          name: p.name,
           subtitle: p.address || p.location || '',
-          category: 'pharmacies',
+          category,
           rating: p.rating,
           location: p.location,
-          href: ROUTES.pharmacies,
+          href: href(p),
         });
       }
-    }
+    };
+    // A pharmacy has its own page. The others have none, so their browse list
+    // is opened on the provider that was tapped, not on everyone.
+    if (wantsLabs) addProviders(labs.data, 'labs', (p) => browseListFor(ROUTES.labs, p.name));
+    if (wantsPharmacies) addProviders(pharmacies.data, 'pharmacies', (p) => pharmacyPath(CHANNEL, p.id));
+    if (wantsNursing) addProviders(nursing.data, 'nursing', (p) => browseListFor(ROUTES.nursing, p.name));
+    if (wantsPhysio) addProviders(physio.data, 'physiotherapy', (p) => browseListFor(ROUTES.physiotherapy, p.name));
     return out;
     // CHANNEL and ROUTES belong here now that they are derived per render from
     // `?channel=` rather than being module constants — without them a channel
     // switch would keep serving the previous storefront's hrefs.
-  }, [hasQuery, wantsDoctors, wantsLabs, wantsPharmacies, doctors.data, labs.data, pharmacies.data, CHANNEL, ROUTES]);
+  }, [
+    hasQuery, wantsDoctors, wantsLabs, wantsPharmacies, wantsNursing, wantsPhysio,
+    doctors.data, labs.data, pharmacies.data, nursing.data, physio.data, CHANNEL, ROUTES,
+  ]);
 
   const active = [
     ...(wantsDoctors ? [doctors] : []),
     ...(wantsLabs ? [labs] : []),
     ...(wantsPharmacies ? [pharmacies] : []),
+    ...(wantsNursing ? [nursing] : []),
+    ...(wantsPhysio ? [physio] : []),
   ];
   const isLoading = hasQuery && active.some((s) => s.isLoading);
   // A failed read must not be reported as "no results" — that is a claim about
@@ -259,14 +286,16 @@ function SearchScreen() {
   // `loadFailed` takes the row count on purpose: the cache keeps serving the
   // previous rows while it revalidates, so an error alongside results is a
   // background refresh that failed, not a screen that has nothing to show.
-  const failed = hasQuery && !isLoading && active.some((s) => loadFailed(s.error, results.length));
+  const someFailed =
+    hasQuery && !isLoading && active.some((s) => loadFailed(s.error, s.data?.length ?? 0));
+  const failed = someFailed && results.length === 0;
+  // A category that filled its page has more behind it; the count must not
+  // present twenty as all there are.
+  const hasMore = hasQuery && active.some((s) => s.meta?.page?.hasMore);
 
-  const retryAll = useCallback(() => {
+  const retryAll = () => {
     for (const s of active) void s.refetch();
-    // `active` is rebuilt every render; depending on it would re-create the
-    // callback each time for no benefit.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [doctors.refetch, labs.refetch, pharmacies.refetch, wantsDoctors, wantsLabs, wantsPharmacies]);
+  };
 
   const addToRecent = (searchTerm: string) => {
     const term = searchTerm.trim();
@@ -300,10 +329,11 @@ function SearchScreen() {
             <input
               type="text"
               value={query}
+              maxLength={MAX_QUERY}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && addToRecent(query)}
               className="w-full bg-white text-gray-900 rounded-2xl py-3.5 ps-11 pe-10 outline-none border border-gray-200 focus:border-primary focus:ring-1 focus:ring-primary shadow-sm text-sm font-medium placeholder:text-gray-400 transition-colors"
-              placeholder="ابحث عن طبيب، تخصص، مختبر..."
+              placeholder="ابحث عن طبيب، تخصص، مختبر، صيدلية..."
             />
             {query && (
               <button
@@ -352,8 +382,16 @@ function SearchScreen() {
         {!isLoading && !failed && hasQuery && results.length > 0 && (
           <section>
             <p className="text-xs text-gray-500 font-medium mb-3 px-1">
-              {results.length} نتيجة
+              {hasMore ? `أول ${results.length} نتيجة — اكتب اسماً أدق لتضييقها` : `${results.length} نتيجة`}
             </p>
+            {someFailed ? (
+              <p className="mb-3 px-1 text-xs text-gray-500">
+                تعذّر تحميل بعض الأقسام.{' '}
+                <button type="button" onClick={retryAll} className="font-bold text-primary">
+                  إعادة المحاولة
+                </button>
+              </p>
+            ) : null}
             <div className="space-y-3">
               {results.map((result) => (
                 <Link
@@ -444,7 +482,8 @@ function SearchScreen() {
                         type="button"
                         onClick={(e) => { e.stopPropagation(); removeFromRecent(term); }}
                         aria-label={`إزالة ${term}`}
-                        className="opacity-0 group-hover:opacity-100 transition-opacity"
+                        // Always visible: a phone has no hover to reveal it.
+                        className="p-0.5"
                       >
                         <X className="w-3 h-3 text-gray-400 hover:text-red-500" />
                       </button>

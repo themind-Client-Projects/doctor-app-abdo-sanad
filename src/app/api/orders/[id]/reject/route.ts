@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
+import { orderChanged } from "@/server/services/patient-notices";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { parseBody } from "@/lib/validation";
@@ -83,6 +84,8 @@ export const POST = withAuth<Ctx>(
       orderId: id,
       description: reason ? `استرجاع رسوم طلب مرفوض — ${reason}` : "استرجاع رسوم طلب مرفوض",
     });
+
+    await orderChanged(id, "CANCELLED", reason);
 
     return ok({ ...order, refund }, { requestId });
   }

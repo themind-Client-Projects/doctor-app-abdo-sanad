@@ -7,6 +7,7 @@ import { useDashboardData } from '@/hooks/use-dashboard-data';
 import { useLocationStore } from '@/stores/patient/location.store';
 import { LoadError } from '@/components/shared/load-error';
 import { STALE_TIME } from '@/lib/request-cache';
+import { matchesArabic } from '@/lib/arabic-search';
 
 /**
  * The city list comes from the governorates table, not from a constant.
@@ -18,16 +19,14 @@ import { STALE_TIME } from '@/lib/request-cache';
  * a city is chosen, so eight governorates were locked out of the service entry
  * points entirely.
  *
- * This stays a NAME, deliberately. The store persists a string and
- * `useDoctors` matches it with `doctor.location.includes(selectedCity)`
- * against the governorate's name — so switching to `Governorate.id` here would
- * silently break every filter that reads the store. Changing that is a wider
- * refactor than this defect needs.
+ * This stays a NAME, deliberately. The store persists a string and the public
+ * endpoints filter by governorate name — switching to `Governorate.id` here
+ * would silently break every filter that reads the store.
  */
 type Governorate = { id: string; name: string };
 
 export function CitySelectorDrawer() {
-  const { selectedCity, isCitySelectorOpen, setCity, closeCitySelector } = useLocationStore();
+  const { selectedCity, hasChosenCity, isCitySelectorOpen, setCity, closeCitySelector } = useLocationStore();
   const [searchQuery, setSearchQuery] = useState('');
 
   const { data, isLoading, error, refetch } = useDashboardData<Governorate[]>({
@@ -37,7 +36,7 @@ export function CitySelectorDrawer() {
 
   const cities = useMemo(() => (data ?? []).map((g) => g.name), [data]);
   const filteredCities = useMemo(
-    () => cities.filter((city) => city.includes(searchQuery)),
+    () => cities.filter((city) => matchesArabic(city, searchQuery)),
     [cities, searchQuery]
   );
   // Distinct from "no match": without this a failed fetch reads as
@@ -73,6 +72,24 @@ export function CitySelectorDrawer() {
 
           <div className="flex-1 overflow-y-auto hide-scrollbar px-5 py-4 pb-safe">
             <div className="space-y-2">
+              {/* First, and always there: without it a city could be chosen but
+                  never un-chosen. Hidden while searching for a name. */}
+              {searchQuery.trim() === '' && (
+                <button
+                  type="button"
+                  onClick={() => setCity(null)}
+                  className={`w-full flex items-center justify-between p-4 rounded-2xl transition-colors active:scale-95 ${
+                    hasChosenCity && !selectedCity
+                      ? 'bg-primary/10 border-2 border-primary/20 text-primary shadow-sm'
+                      : 'bg-white border border-gray-100 text-gray-700 hover:border-primary/30 hover:shadow-sm'
+                  }`}
+                >
+                  <span className={`text-sm ${hasChosenCity && !selectedCity ? 'font-bold' : 'font-medium'}`}>
+                    كل المدن
+                  </span>
+                  {hasChosenCity && !selectedCity && <CheckCircle2 className="w-5 h-5 text-primary" />}
+                </button>
+              )}
               {filteredCities.map((city) => (
                 <button
                   key={city}

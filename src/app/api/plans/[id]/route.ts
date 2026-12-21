@@ -2,13 +2,13 @@ import { Prisma } from "@prisma/client";
 import { TX_OPTIONS, prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
-import { parseBody } from "@/lib/validation";
+import { parseBody, patchOf } from "@/lib/validation";
 import { PLAN_INCLUDE } from "@/server/services/membership";
 import { duplicateServiceType, planFields } from "../route";
 
 type Ctx = { params: Promise<{ id: string }> };
 
-const updateSchema = planFields.partial().strict();
+const updateSchema = patchOf(planFields);
 
 export const GET = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params }) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;

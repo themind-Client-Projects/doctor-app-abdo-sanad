@@ -6,7 +6,11 @@ import { ErrorCode, fail, keysetArgs, ok, okList, toPage } from "@/lib/api-respo
 import { nonEmpty, paginationSchema, parseBody, parseQuery } from "@/lib/validation";
 import { withPatients } from "@/server/services/patient-contacts";
 import { appointmentFee } from "@/server/services/appointment-quote";
-import { startOfBaghdadDay } from "@/lib/time";
+import { slotInstant } from "@/lib/doctor-slots";
+import { SLOT_TAKEN, SlotError, assertBookable, lockDoctor, slotTaken } from "@/server/services/appointments";
+import { appointmentChanged } from "@/server/services/patient-notices";
+import { consumeEntitlement } from "@/server/services/membership";
+import { SERVICE_FOR_APPOINTMENT_TYPE } from "@/server/services/appointment-quote";
 
 // Appointment.status is a free-text `String` column; `type` is a real enum
 // (`AppointmentType` in prisma/schema.prisma).
@@ -148,6 +152,30 @@ export const POST = withAuth(
     });
     if (!doctor) return fail(ErrorCode.NOT_FOUND, 404, "الطبيب غير موجود", { requestId });
 
+    // A patient books inside the doctor's hours, with a doctor who is live and
+    // sells this here. None of that was checked: the drawer hides those slots,
+    // but the request itself took a suspended doctor, or last Tuesday at 03:00.
+    const patientBooking = identity.role === "PATIENT";
+    if (patientBooking) {
+      try {
+        await assertBookable({
+          doctorId: input.doctorId,
+          type: input.type,
+          source: input.source ?? "DIRECT",
+          date: input.date,
+          time: input.time,
+        });
+      } catch (error) {
+        if (!(error instanceof SlotError)) throw error;
+        return fail(
+          error.status === 404 ? ErrorCode.NOT_FOUND : ErrorCode.BUSINESS_RULE_VIOLATION,
+          error.status,
+          error.message,
+          { requestId }
+        );
+      }
+    }
+
     // The fee, quoted server-side exactly as an order would be (#43/#44): the
     // doctor's own price when they set one, the platform's otherwise, with the
     // patient's membership discount. `price` was never written — every
@@ -167,7 +195,6 @@ export const POST = withAuth(
     }
 
     // #43 — the patient acknowledges the fee before booking.
-    const patientBooking = identity.role === "PATIENT";
     if (patientBooking && price !== null && input.acceptFee !== true) {
       return fail(ErrorCode.BUSINESS_RULE_VIOLATION, 422, "وافق على سعر الكشفية أولاً", { requestId });
     }
@@ -176,21 +203,9 @@ export const POST = withAuth(
     // belongs here: two patients choosing the same time a second apart both
     // saw it free. A per-doctor advisory lock serialises the check and the
     // insert, so the second is told the slot is gone instead of both landing.
-    const dayStart = startOfBaghdadDay(input.date);
-    const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000);
     const appointment = await prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"appointment:" + input.doctorId}))`;
-      const taken = await tx.appointment.findFirst({
-        where: {
-          doctorId: input.doctorId,
-          time: input.time,
-          date: { gte: dayStart, lt: dayEnd },
-          status: "scheduled",
-          deletedAt: null,
-        },
-        select: { id: true },
-      });
-      if (taken) return null;
+      await lockDoctor(tx, input.doctorId);
+      if (await slotTaken(tx, input)) return null;
       return tx.appointment.create({
         // Explicit allow-list. `price` never comes from the client.
         data: {
@@ -198,9 +213,13 @@ export const POST = withAuth(
           patientId: resolvedPatientId,
           complexId: input.complexId ?? null,
           type: input.type,
-          date: input.date,
+          // The visit's own instant. It was whatever o'clock the patient
+          // happened to tap at, which no list could sort or compare by.
+          date: slotInstant(input.date, input.time) ?? input.date,
           time: input.time,
-          status: input.status,
+          // A patient books; only the clinic says a visit happened.
+          status: patientBooking ? "scheduled" : input.status,
+          source: input.source ?? (patientBooking ? "DIRECT" : null),
           notes: input.notes ?? null,
           price,
           feeAcceptedAt: patientBooking && price !== null ? new Date() : null,
@@ -208,8 +227,25 @@ export const POST = withAuth(
       });
     });
     if (!appointment) {
-      return fail(ErrorCode.DUPLICATE_RESOURCE, 409, "هذا الموعد محجوز — اختر وقتاً آخر", { requestId });
+      return fail(ErrorCode.DUPLICATE_RESOURCE, 409, SLOT_TAKEN, { requestId });
     }
+
+    // One membership use, as an order spends one: the card counts «حجز الأطباء»
+    // down, and an in-person visit stopped being an order when it began holding
+    // a slot — so the count stopped moving.
+    if (patientBooking) {
+      const use = await consumeEntitlement({
+        userId: resolvedPatientId,
+        serviceType: SERVICE_FOR_APPOINTMENT_TYPE[input.type],
+      });
+      if (use.consumed) {
+        await prisma.appointment.update({
+          where: { id: appointment.id },
+          data: { entitlementId: use.entitlementId },
+        });
+      }
+    }
+    await appointmentChanged(appointment.id, "BOOKED");
 
     return ok(appointment, { status: 201, requestId });
   }

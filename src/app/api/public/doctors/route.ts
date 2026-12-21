@@ -1,12 +1,16 @@
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { ownPriceOf } from "@/server/services/pricing";
-import { startOfBaghdadDay } from "@/lib/time";
+import { listedPrice, ownPriceOf } from "@/server/services/pricing";
+import { publicPhone } from "@/lib/phone";
+import { baghdadDayKey, startOfBaghdadDay, startOfBaghdadDayOffset } from "@/lib/time";
+import { SLOT_MINUTES, freeSlots, minutesOf, weekdayOfKey } from "@/lib/doctor-slots";
 import { withPublic } from "@/lib/api-auth";
 import { keysetArgs, okList, toPage } from "@/lib/api-response";
 import { parseQuery } from "@/lib/validation";
 import { isServiceLive } from "@/lib/labels";
+import { bookableDoctor } from "@/server/services/channel-pool";
+import { searchDoctorIds } from "@/server/services/search-ids";
 
 /**
  * GET /api/public/doctors — the directory a visitor browses before signing in.
@@ -46,18 +50,51 @@ const listQuerySchema = z.object({
   complexId: z.string().trim().min(1).optional(),
   /**
    * #45 — «بعرض الأطباء المتاحين في الاختصاص والوقت المطلوب». An instant; only
-   * doctors whose schedule covers that half-hour, and who have no appointment
-   * in it, are returned.
+   * doctors with a free slot containing it are returned.
    */
   at: z.coerce.date().optional(),
 });
 
-/** Baghdad wall-clock weekday and "HH:MM" for an instant (UTC+3, no DST). */
-function baghdadSlot(at: Date) {
-  const local = new Date(at.getTime() + 3 * 60 * 60 * 1000);
-  const minutes = local.getUTCHours() * 60 + local.getUTCMinutes();
-  const hhmm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
-  return { dayOfWeek: local.getUTCDay(), time: hhmm(minutes), endsBy: hhmm(minutes + 30) };
+/**
+ * #45 — the doctors with a free slot containing `at`.
+ *
+ * Decided by `freeSlots`, the same half-hours the booking drawer offers, so a
+ * doctor listed as free at a time can actually be booked at it: «10:17» asks
+ * for the 10:00 slot, a booking at 10:15 holds it, and a slot already begun —
+ * or a day already gone — is nobody's.
+ */
+async function doctorsFreeAt(at: Date): Promise<string[]> {
+  const day = startOfBaghdadDay(at);
+  const dayKey = baghdadDayKey(at);
+  const asked = Math.floor((at.getTime() - day.getTime()) / 60_000);
+
+  const hours = await prisma.doctorSchedule.findMany({
+    where: { isActive: true, dayOfWeek: weekdayOfKey(dayKey) },
+    select: { doctorId: true, dayOfWeek: true, startTime: true, endTime: true },
+  });
+  if (hours.length === 0) return [];
+  const taken = await prisma.appointment.findMany({
+    where: {
+      doctorId: { in: hours.map((h) => h.doctorId) },
+      status: "scheduled",
+      deletedAt: null,
+      date: { gte: day, lt: startOfBaghdadDayOffset(-1, at) },
+    },
+    select: { doctorId: true, time: true },
+  });
+
+  return hours
+    .filter((h) => {
+      const booked = taken
+        .filter((t) => t.doctorId === h.doctorId)
+        // Free text: «9:00» typed at the desk is the 09:00 slot.
+        .map((t) => ({ day: dayKey, time: t.time.trim().replace(/^(\d):/, "0$1:") }));
+      return freeSlots([h], booked, dayKey).some((slot) => {
+        const start = minutesOf(slot);
+        return start !== null && start <= asked && asked < start + SLOT_MINUTES;
+      });
+    })
+    .map((h) => h.doctorId);
 }
 
 /** `DoctorProfile.gender` is a free String; the UI type is a strict union. */
@@ -72,50 +109,22 @@ export const GET = withPublic(async (req) => {
     listQuerySchema
   );
 
+  // Folded for أ/ا, ة/ه, ى/ي and matched word by word — see `search-ids`.
+  const matching = await searchDoctorIds(q);
+  const free = at ? await doctorsFreeAt(at) : null;
+
   const where: Prisma.DoctorProfileWhereInput = {
-    // Only a doctor with a live partner record can actually be booked. Showing
-    // a suspended one produces a booking that dispatch will reject.
-    user: {
-      isActive: true,
-      deletedAt: null,
-      partner: {
-        status: "ACTIVE",
-        deletedAt: null,
-        // /doctors and /sanad/doctors are the same page against different pools.
-        channels: { some: { channel, status: { not: "SUSPENDED" } } },
-        // Only doctors who actually offer THIS consultation. Listing a doctor
-        // who does not take calls on مكالمة أطباء produces a booking the
-        // provider cannot serve.
-        serviceConfigs: {
-          some: { serviceType: service, status: { in: ["ACTIVE", "REACTIVATED"] as const } },
-        },
-      },
-      ...(governorate ? { governorate: { name: governorate } } : {}),
-    },
+    // Only a doctor who can actually be booked: a live partner, sold in this
+    // storefront (/doctors and /sanad/doctors are the same page against
+    // different pools), offering THIS consultation. Anyone else produces a
+    // booking that dispatch rejects or the provider cannot serve.
+    ...bookableDoctor(channel, service),
+    ...(matching ? { id: { in: matching } } : {}),
     ...(specialty ? { specialty: { slug: specialty } } : {}),
-    // #45 — free at the requested time: working then, and not already booked.
-    ...(at
-      ? (() => {
-          const slot = baghdadSlot(at);
-          const dayStart = startOfBaghdadDay(at);
-          return {
-            schedules: {
-              some: { isActive: true, dayOfWeek: slot.dayOfWeek, startTime: { lte: slot.time }, endTime: { gte: slot.endsBy } },
-            },
-            appointments: {
-              none: {
-                status: "scheduled",
-                deletedAt: null,
-                time: slot.time,
-                date: { gte: dayStart, lt: new Date(dayStart.getTime() + 24 * 60 * 60 * 1000) },
-              },
-            },
-          };
-        })()
-      : {}),
     // Two OR groups at one level would overwrite each other, so both live
     // inside AND. An empty AND is a no-op.
     AND: [
+      ...(free ? [{ id: { in: free } }] : []),
       // EITHER column. `DoctorProfile.complexId` is the one the requirement
       // names, but `Partner.complexId` is the one the onboarding screens
       // actually write — matching only the first returns nothing for every
@@ -124,18 +133,14 @@ export const GET = withPublic(async (req) => {
       ...(complexId
         ? [{ OR: [{ complexId }, { user: { partner: { complexId } } }] }]
         : []),
-      // `q` matched the doctor's NAME alone, so the search screen found nobody
-      // for «قلب» or «المنصور» — both of which the card puts on screen next to
-      // the name. A search that cannot find what it displays reads as an empty
-      // directory. Every field here is one the result card renders.
-      ...(q
+      // The admin's governorate lives on `Partner`; the account's is only the
+      // fallback for a partner that has none — the same order the card reads.
+      ...(governorate
         ? [
             {
               OR: [
-                { user: { name: { contains: q, mode: "insensitive" as const } } },
-                { specialty: { name: { contains: q, mode: "insensitive" as const } } },
-                { user: { governorate: { name: { contains: q, mode: "insensitive" as const } } } },
-                { user: { partner: { address: { contains: q, mode: "insensitive" as const } } } },
+                { user: { partner: { governorate: { name: governorate } } } },
+                { user: { governorate: { name: governorate }, partner: { governorateId: null } } },
               ],
             },
           ]
@@ -174,6 +179,12 @@ export const GET = withPublic(async (req) => {
               // showed — the same id-space confusion that has produced three
               // shipped defects in this codebase.
               id: true,
+              // «إدارة الشركاء» edits these on `Partner`. Reading them from the
+              // account meant a doctor renamed or moved to another governorate
+              // stayed as they were in the patient app.
+              name: true,
+              phone: true,
+              governorate: { select: { name: true } },
               rating: true,
               totalTasks: true,
               address: true,
@@ -195,26 +206,15 @@ export const GET = withPublic(async (req) => {
   // One lookup for the platform base price, rather than a join per doctor.
   const priceRow = await prisma.priceConfig.findUnique({
     where: { serviceType: service },
-    select: { basePrice: true, sanadPrice: true, complexPrice: true },
+    select: { basePrice: true, sanadPrice: true, complexPrice: true, discountPercent: true, isActive: true },
   });
-  // The channel decides the price the patient is quoted — the same precedence
-  // `quoteService()` applies when the order is actually placed, so the browse
-  // page cannot advertise a number the checkout then contradicts.
-  const channelPrice = !priceRow
-    ? null
-    : channel === "SANAD"
-      ? Number(priceRow.sanadPrice ?? priceRow.basePrice)
-      : channel === "COMPLEX"
-        ? Number(priceRow.complexPrice ?? priceRow.basePrice)
-        : Number(priceRow.basePrice);
-
   const { items, page } = toPage(rows, limit);
 
   const data = items.map((d) => ({
     id: d.id,
     /** `Partner.id` — what POST /api/v1/me/bookings needs as `providerId`. */
     partnerId: d.user.partner?.id ?? null,
-    name: d.user.name ?? "",
+    name: d.user.partner?.name || d.user.name || "",
     specialty: d.specialty?.name ?? "",
     specialtyId: d.specialty?.slug ?? "",
     rating: d.user.partner?.rating ?? 0,
@@ -222,14 +222,12 @@ export const GET = withPublic(async (req) => {
      *  reviews, and this was served as `reviewCount`, which two screens then
      *  printed as «مراجعة» and «من N زائر». Renamed for what it holds. */
     completedTasks: d.user.partner?.totalTasks ?? 0,
-    location: d.user.governorate?.name ?? "",
+    location: d.user.partner?.governorate?.name ?? d.user.governorate?.name ?? "",
     clinic: d.user.partner?.address ?? "",
-    phone: d.user.phone ?? "",
-    // #44 — the doctor's own price first; the platform's only when they set none.
-    price: (() => {
-      const own = ownPriceOf(d, service);
-      return own ? String(Number(own)) : channelPrice === null ? "" : String(channelPrice);
-    })(),
+    phone: publicPhone(d.user.partner?.phone || d.user.phone),
+    // The channel's price, or the doctor's own (#44), less the admin's standing
+    // discount — which this list never showed, though the booking applied it.
+    price: listedPrice(priceRow, channel, ownPriceOf(d, service))?.toString() ?? "",
     // "Available" means the REQUESTED consultation service is switched on —
     // the same flag the admin toggles on إدارة الخدمات. REACTIVATED counts:
     // "إعادة التفعيل" never writes ACTIVE back, so testing for ACTIVE alone

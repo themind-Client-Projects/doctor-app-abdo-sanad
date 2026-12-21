@@ -70,7 +70,8 @@ export function DoctorCard({ doctor, onBook, buttonText = 'احجز موعد', b
         <div className="flex flex-col gap-1.5 mt-4">
           <div className="flex items-center gap-1.5 text-xs text-gray-600">
             <MapPin className="w-3.5 h-3.5 text-primary/60" />
-            <span className="truncate">{doctor.location} - {doctor.clinic}</span>
+            {/* Either can be blank, which printed «بغداد - » with nothing after it. */}
+            <span className="truncate">{[doctor.location, doctor.clinic].filter(Boolean).join(' - ') || '—'}</span>
           </div>
           {/* `experience` is "" for a doctor whose years are unrecorded, which
               printed a dangling «خبرة » with no value. */}

@@ -6,12 +6,14 @@ import { MapPin, Clock, Star, ShoppingBag, Phone, Pill } from 'lucide-react';
 
 import { ProductCard } from '@/components/shared/ecommerce/product-card';
 import { CartDrawer } from '@/components/shared/ecommerce/cart-drawer';
-import { useCartStore } from '@/stores/ecommerce/cart.store';
+import { atTodaysPrices, basketCount, useBasket } from '@/stores/ecommerce/cart.store';
 import { SearchInput } from '@/components/shared/search-input';
 import { CategoryFilters } from '@/components/shared/category-filters';
 import { useFilters } from '@/hooks/use-filters';
 import { useDashboardData } from '@/hooks/use-dashboard-data';
 import { LoadError, loadFailed } from '@/components/shared/load-error';
+import { PARTNER_NOT_FOUND } from '@/lib/partner-not-found';
+import { matchesArabic } from '@/lib/arabic-search';
 import type { Product } from '@/types/patient';
 import type { Channel } from '@/hooks/use-storefront';
 
@@ -53,7 +55,7 @@ type Pharmacy = {
 function PharmacyContent({ pharmacyId, channel }: { pharmacyId: string; channel: Channel }) {
   const { searchQuery, category: activeCategory } = useFilters();
   const [cartOpen, setCartOpen] = useState(false);
-  const { getTotalItems } = useCartStore();
+  const kept = useBasket(pharmacyId);
 
   const pharmacyReq = useDashboardData<Pharmacy>({
     url: `/api/public/partners/${pharmacyId}`,
@@ -63,11 +65,18 @@ function PharmacyContent({ pharmacyId, channel }: { pharmacyId: string; channel:
   });
   const productsReq = useDashboardData<Product[]>({
     url: '/api/public/products',
-    params: { pharmacyId, channel, limit: '100' },
+    params: { pharmacyId, channel, limit: '500' },
   });
 
   const pharmacy = pharmacyReq.data ?? null;
   const products = useMemo(() => productsReq.data ?? [], [productsReq.data]);
+  // Only a complete catalogue can say an item is no longer sold.
+  const partial = Boolean(productsReq.meta?.page?.hasMore);
+  const basket = useMemo(
+    () => atTodaysPrices(kept, productsReq.data && !partial ? productsReq.data : null),
+    [kept, productsReq.data, partial]
+  );
+  const basketSize = basketCount(basket);
 
   // The category row is built from what this pharmacy actually stocks, so it
   // can no longer offer a filter that returns nothing. The old list was five
@@ -81,18 +90,17 @@ function PharmacyContent({ pharmacyId, channel }: { pharmacyId: string; channel:
   }, [products]);
 
   const filteredProducts = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return products.filter((product) => {
-      const matchesCategory = activeCategory === 'all' || product.category === activeCategory;
-      const matchesSearch =
-        !q ||
-        product.name.toLowerCase().includes(q) ||
-        product.category.toLowerCase().includes(q);
-      return matchesCategory && matchesSearch;
-    });
+    return products.filter(
+      (product) =>
+        (activeCategory === 'all' || product.category === activeCategory) &&
+        matchesArabic([product.name, product.category], searchQuery)
+    );
   }, [products, activeCategory, searchQuery]);
 
-  if (loadFailed(pharmacyReq.error, pharmacy ? 1 : 0)) {
+  // Not listed is an answer, not a failure: there is nothing to retry.
+  const notFound = pharmacyReq.error === PARTNER_NOT_FOUND;
+
+  if (!notFound && loadFailed(pharmacyReq.error, pharmacy ? 1 : 0)) {
     return (
       <div className="min-h-screen bg-gray-50/50 flex items-center justify-center px-4">
         <LoadError message="تعذّر تحميل بيانات الصيدلية" onRetry={() => void pharmacyReq.refetch()} />
@@ -116,7 +124,7 @@ function PharmacyContent({ pharmacyId, channel }: { pharmacyId: string; channel:
   // Resolved, and there is no such pharmacy — or it is not ACTIVE, which the
   // endpoint treats identically on purpose: an unlisted pharmacy must not have
   // a reachable page.
-  if (!pharmacy) {
+  if (!pharmacy || notFound) {
     return (
       <div className="min-h-screen bg-gray-50/50 flex flex-col items-center justify-center px-4 text-center gap-3">
         <Pill className="w-10 h-10 text-gray-300" aria-hidden />
@@ -127,7 +135,7 @@ function PharmacyContent({ pharmacyId, channel }: { pharmacyId: string; channel:
   }
 
   return (
-    <div className="flex flex-col min-h-screen bg-gray-50/50 pb-24 font-sans">
+    <div className="flex flex-col min-h-screen bg-gray-50/50 pb-44 font-sans">
       {/* ── Header ── */}
       {/* A gradient, not a photo: `Partner` carries no image, and the old page
           filled the gap with `/complexes/real_complex_1.png` — a picture of a
@@ -246,8 +254,10 @@ function PharmacyContent({ pharmacyId, channel }: { pharmacyId: string; channel:
       </main>
 
       {/* ── Floating Cart Button ── */}
-      {getTotalItems() > 0 && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 w-[90%] max-w-sm">
+      {/* Above the bottom bar (68px, plus the raised «سند» tile): it sat under
+          it, and a tap on the basket opened سند. */}
+      {basketSize > 0 && (
+        <div className="fixed bottom-[calc(6.25rem+env(safe-area-inset-bottom,0px))] left-1/2 -translate-x-1/2 z-40 w-[90%] max-w-sm">
           <button
             type="button"
             onClick={() => setCartOpen(true)}
@@ -257,7 +267,7 @@ function PharmacyContent({ pharmacyId, channel }: { pharmacyId: string; channel:
               <div className="relative">
                 <ShoppingBag className="w-6 h-6" />
                 <span className="absolute -top-2 -right-2 bg-rose-500 text-white text-[10px] font-bold w-5 h-5 rounded-full flex items-center justify-center shadow-sm border-2 border-emerald-600">
-                  {getTotalItems()}
+                  {basketSize}
                 </span>
               </div>
               <span className="font-extrabold text-sm sm:text-base">عرض سلة المشتريات</span>
@@ -273,6 +283,8 @@ function PharmacyContent({ pharmacyId, channel }: { pharmacyId: string; channel:
       <CartDrawer
         open={cartOpen}
         onOpenChange={setCartOpen}
+        pharmacyId={pharmacyId}
+        items={basket}
         pharmacyName={pharmacy.name}
         pharmacyPhone={pharmacy.phone}
       />

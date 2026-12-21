@@ -25,6 +25,8 @@ export default defineConfig({
     // the import that needs it.
     server: { deps: { inline: [/next-auth/, /@auth\//] } },
     environment: "node",
+    // Removes the patient notices a test causes on real seeded accounts.
+    setupFiles: ["tests/setup-notices.ts"],
     // Money tests share rows; running files in parallel makes them flaky.
     fileParallelism: false,
     // Generous because these tests talk to a REMOTE database, not a local one.

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
+import { orderChanged } from "@/server/services/patient-notices";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { parseBody } from "@/lib/validation";
@@ -23,7 +24,7 @@ export const POST = withAuth<Ctx>(
 
     const existing = await prisma.order.findUnique({
       where: { id },
-      select: { id: true },
+      select: { id: true, status: true },
     });
     if (!existing) {
       return fail(ErrorCode.NOT_FOUND, 404, "الطلب غير موجود", { requestId });
@@ -37,6 +38,7 @@ export const POST = withAuth<Ctx>(
       },
     });
 
+    if (existing.status !== "DELAYED") await orderChanged(id, "DELAYED");
     return ok(order, { requestId });
   }
 );

@@ -4,10 +4,12 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { Heart, Star } from 'lucide-react';
 import { FlexibleHeader } from '@/components/shared/flexible-header';
-import { LoadError } from '@/components/shared/load-error';
+import { LoadError, loadFailed } from '@/components/shared/load-error';
 import { useDashboardData } from '@/hooks/use-dashboard-data';
 import { useAuthGuard } from '@/hooks/use-auth-guard';
 import { apiFetch, useMutation } from '@/hooks/use-mutation';
+import type { Channel } from '@/hooks/use-storefront';
+import { channelPath, doctorProfilePath } from '@/lib/channel-routes';
 
 /**
  * المفضلات — the providers the patient saved with the heart on their page.
@@ -20,16 +22,25 @@ type Favorite = {
   type: string;
   rating: number;
   available: boolean;
+  /** The storefront that sells them, or null when none does. */
+  channel: Channel | null;
+  complexId: string | null;
   governorate: string | null;
   image: string | null;
   doctorProfileId: string | null;
   specialty: string | null;
 };
 
-/** Where a saved provider's card leads — their own page in the patient app. */
+/**
+ * Where a saved provider's card leads — their own page, in the storefront that
+ * sells them. One sold only through a complex has no page outside it, and one
+ * no longer available has none at all: linking there opened «غير موجود».
+ */
 function hrefOf(f: Favorite): string | null {
-  if (f.doctorProfileId) return `/doctors/profile/${f.doctorProfileId}`;
-  if (f.type === 'PHARMACY') return `/pharmacies/${f.partnerId}`;
+  if (!f.channel) return null;
+  if (f.channel === 'COMPLEX') return f.complexId ? `/complexes/${f.complexId}` : null;
+  if (f.doctorProfileId) return doctorProfilePath(f.channel, f.doctorProfileId);
+  if (f.type === 'PHARMACY') return channelPath(f.channel, `/pharmacies/${f.partnerId}`);
   return null;
 }
 
@@ -53,7 +64,7 @@ export default function FavoritesPage() {
           <button type="button" onClick={() => ensureSignedIn()} className="w-full rounded-2xl bg-primary py-3 font-bold text-white">
             سجّل الدخول لعرض مفضلاتك
           </button>
-        ) : error ? (
+        ) : loadFailed(error, (data ?? []).length) ? (
           <LoadError message="تعذّر تحميل المفضلات" onRetry={() => void refetch()} />
         ) : isLoading ? (
           [1, 2, 3].map((i) => <div key={i} className="h-24 animate-pulse rounded-3xl border border-gray-100 bg-white" />)

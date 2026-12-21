@@ -1,14 +1,18 @@
 'use client';
 
-import { useState, useMemo } from 'react';
+import { useState } from 'react';
+import Link from 'next/link';
 import { ProviderGallery, type ProviderMedia } from '@/components/shared/provider-gallery';
 import { apiFetch } from '@/hooks/use-mutation';
 import { useRouter } from 'next/navigation';
 import Image from 'next/image';
-import { ArrowRight, Share2, Heart, Star, Plus, Check } from 'lucide-react';
+import { Briefcase, Check, ChevronLeft, Clock, Heart, MapPin, Star } from 'lucide-react';
 import { DoctorBookingDrawer } from '@/components/shared/doctor-booking-drawer';
 import { useAuthGuard } from '@/hooks/use-auth-guard';
 import { useDashboardData } from '@/hooks/use-dashboard-data';
+import { WeeklyHours } from '@/components/features/patient/weekly-hours';
+import { formatCurrency } from '@/lib/format';
+import type { DayHours } from '@/lib/doctor-hours';
 import type { Doctor } from '@/types/patient';
 import type { StorefrontChannel } from '@/lib/channel-routes';
 
@@ -16,8 +20,22 @@ import type { StorefrontChannel } from '@/lib/channel-routes';
 type DoctorDetail = Doctor & {
   /** #54 — the clinic's approved photos and price list. */
   media?: ProviderMedia;
-  services: { serviceType: string; name: string }[];
-  schedules: { dayOfWeek: number; startTime: string; endTime: string }[];
+  services: { serviceType: string; name: string; price: number | null }[];
+  schedules: DayHours[];
+};
+
+/** The services booked here, at a time, with this doctor. */
+type Consult = 'IN_PERSON_CONSULT' | 'ONLINE_CONSULT';
+const isConsult = (type: string): type is Consult =>
+  type === 'IN_PERSON_CONSULT' || type === 'ONLINE_CONSULT';
+
+/**
+ * The rest are requests the call centre arranges, each on its own screen. A
+ * service with no such screen is listed as information only.
+ */
+const REQUEST_PAGES: Record<string, string> = {
+  HOME_VISIT: '/homecare',
+  SURGERY: '/services/surgeries',
 };
 
 /**
@@ -32,8 +50,8 @@ type DoctorDetail = Doctor & {
 export function DoctorProfile({ id, channel = 'DIRECT' }: { id: string; channel?: StorefrontChannel }) {
   const router = useRouter();
   
-  const [activeTab, setActiveTab] = useState<'services' | 'safety'>('services');
-  const [selectedServices, setSelectedServices] = useState<string[]>([]);
+  /** What the patient tapped; until then, the first consultation offered. */
+  const [chosen, setChosen] = useState<Consult | null>(null);
   const [isBookingOpen, setIsBookingOpen] = useState(false);
   // This page opens the booking drawer directly, so the shared hook's gate
   // does not reach it.
@@ -51,7 +69,7 @@ export function DoctorProfile({ id, channel = 'DIRECT' }: { id: string; channel?
   // The id is a real `DoctorProfile.id` from the listing. This page used to
   // look it up in `demo-data.ts`, so every link from the wired list resolved to
   // nothing and rendered "لم يتم العثور على الطبيب".
-  const { data: doctor, isLoading, error } = useDashboardData<DoctorDetail>({
+  const { data: doctor, isLoading, error, refetch } = useDashboardData<DoctorDetail>({
     url: `/api/public/doctors/${id}`,
     // The endpoint prices by channel — the list already did this, the profile
     // did not.
@@ -68,14 +86,21 @@ export function DoctorProfile({ id, channel = 'DIRECT' }: { id: string; channel?
     );
   }
 
-  // A genuine 404 and a network failure read differently, so they say so.
-  if (error || !doctor) {
+  // The server's own sentence: «الطبيب غير موجود» is an answer, a dropped
+  // connection is not, and both read «تعذّر تحميل بيانات الطبيب». Only when
+  // there is nothing to show — a failed revalidation keeps the page.
+  if (!doctor) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gray-50 flex-col gap-4 px-6 text-center">
-        <h1 className="font-bold text-gray-800">
-          {error ? 'تعذّر تحميل بيانات الطبيب' : 'لم يتم العثور على الطبيب'}
-        </h1>
-        <button onClick={() => router.back()} className="px-6 py-2 bg-primary text-white rounded-xl">العودة</button>
+        <h1 className="font-bold text-gray-800">{error ?? 'لم يتم العثور على الطبيب'}</h1>
+        <div className="flex gap-2">
+          <button onClick={() => void refetch()} className="px-6 py-2 bg-primary text-white rounded-xl">
+            إعادة المحاولة
+          </button>
+          <button onClick={() => router.back()} className="px-6 py-2 border border-gray-200 bg-white text-gray-700 rounded-xl">
+            العودة
+          </button>
+        </div>
       </div>
     );
   }
@@ -99,16 +124,14 @@ export function DoctorProfile({ id, channel = 'DIRECT' }: { id: string; channel?
       }
     });
 
-  const toggleService = (serviceId: string) => {
-    setSelectedServices(prev => 
-      prev.includes(serviceId) ? prev.filter(sId => sId !== serviceId) : [...prev, serviceId]
-    );
-  };
+  const consults = doctor.services.flatMap((s) =>
+    isConsult(s.serviceType) ? [{ ...s, serviceType: s.serviceType }] : []
+  );
+  const others = doctor.services.filter((s) => !isConsult(s.serviceType));
+  const selected = consults.find((s) => s.serviceType === chosen) ?? consults[0] ?? null;
 
   return (
     <div className="min-h-screen bg-gray-50 flex flex-col font-sans">
-
-
       {/* ── Doctor Info ── */}
       <div className="bg-white px-5 py-6 mb-2 border-b border-gray-100">
         <div className="flex items-center gap-4">
@@ -158,94 +181,124 @@ export function DoctorProfile({ id, channel = 'DIRECT' }: { id: string; channel?
             <p className="text-sm text-gray-600 font-medium">{doctor.specialty}</p>
           </div>
         </div>
+
+        {/* Where and how long — both edited in إدارة الشركاء, and neither was
+            ever shown here. */}
+        <div className="mt-4 space-y-2 text-sm text-gray-600">
+          {doctor.location || doctor.clinic ? (
+            <p className="flex items-start gap-2">
+              <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-gray-400" />
+              {[doctor.location, doctor.clinic].filter(Boolean).join(' - ')}
+            </p>
+          ) : null}
+          {doctor.experience ? (
+            <p className="flex items-center gap-2">
+              <Briefcase className="h-4 w-4 shrink-0 text-gray-400" />
+              خبرة {doctor.experience} سنة
+            </p>
+          ) : null}
+        </div>
       </div>
 
       {/* #54 — the clinic's photos and price list, once approved. */}
       <ProviderGallery media={doctor.media} />
 
-      {/* ── Tabs ── */}
-      <div className="bg-white flex border-b border-gray-200 px-5">
-        <button 
-          onClick={() => setActiveTab('services')}
-          className={`flex-1 py-4 text-center font-bold text-[15px] transition-colors relative ${
-            activeTab === 'services' ? 'text-[#10b981] border-b-[3px] border-[#10b981]' : 'text-gray-500'
-          }`}
-        >
-          الخدمات
-        </button>
-        <button 
-          onClick={() => setActiveTab('safety')}
-          className={`flex-1 py-4 text-center font-bold text-[15px] transition-colors ${
-            activeTab === 'safety' ? 'text-[#10b981] border-b-[3px] border-[#10b981]' : 'text-gray-500'
-          }`}
-        >
-          السلامة
-        </button>
-      </div>
+      {/* ── Services ──
+          One consultation at a time. The rows were checkboxes: ticking three
+          offered «تأكيد واختيار موعد (3 خدمات)» and booked one clinic visit,
+          whichever they were. */}
+      <section className="mb-2 bg-white px-5 py-5">
+        <h3 className="mb-3 font-extrabold text-gray-900">الخدمات</h3>
+        {doctor.services.length === 0 ? (
+          <p className="py-8 text-center text-sm text-gray-500">لا توجد خدمات مفعّلة لهذا الطبيب حالياً</p>
+        ) : null}
 
-      {/* ── Tab Content ── */}
-      <div className="bg-white flex-1 flex flex-col">
-        {activeTab === 'services' ? (
-          <div className="flex flex-col h-full">
-            <div className="flex-1 overflow-y-auto px-4 py-2">
-              {doctor.services.length === 0 ? (
-                <p className="py-12 text-center text-sm text-gray-500">
-                  لا توجد خدمات مفعّلة لهذا الطبيب حالياً
-                </p>
-              ) : null}
-              {doctor.services.map((service, idx) => {
-                const isSelected = selectedServices.includes(service.serviceType);
-                return (
-                  <div 
-                    key={service.serviceType} 
-                    className={`flex items-center justify-between py-5 cursor-pointer group ${
-                      idx !== doctor.services.length - 1 ? 'border-b border-gray-100' : ''
-                    }`}
-                    onClick={() => toggleService(service.serviceType)}
-                  >
-                    <span className="font-bold text-gray-800 text-[15px] text-right flex-1 ml-4 leading-relaxed group-hover:text-[#10b981] transition-colors">{service.name}</span>
-                    <button 
-                      className={`w-12 h-12 rounded-[1.25rem] flex items-center justify-center transition-colors flex-shrink-0 ${
-                        isSelected 
-                          ? 'bg-[#10b981] text-white shadow-md shadow-[#10b981]/20 scale-105' 
-                          : 'bg-[#eaf6ef] text-[#10b981] hover:bg-[#10b981]/20'
-                      }`}
-                    >
-                      {isSelected ? <Check className="w-6 h-6" /> : <Plus className="w-6 h-6" />}
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-            
-            <div className="p-5 pb-8 mt-auto space-y-3">
-              {/* No «عرض المزيد»: it had no handler, and the endpoint returns
-                  the doctor's whole service set, so there was never a second
-                  page to open. It implied services were being withheld. */}
-              {/* Optional Checkout Action if items are selected */}
-              {selectedServices.length > 0 && (
-                <button 
-                  onClick={() => ensureSignedIn(() => setIsBookingOpen(true))}
-                  className="w-full bg-[#10b981] text-white font-bold py-4 rounded-2xl shadow-lg shadow-[#10b981]/30 transition-transform active:scale-95 animate-in slide-in-from-bottom-2 fade-in"
+        {consults.length > 0 ? (
+          <div role="radiogroup" aria-label="نوع الاستشارة" className="space-y-2">
+            {consults.map((service) => {
+              const isSelected = service.serviceType === selected?.serviceType;
+              return (
+                <button
+                  key={service.serviceType}
+                  type="button"
+                  role="radio"
+                  aria-checked={isSelected}
+                  onClick={() => setChosen(service.serviceType)}
+                  className={`flex w-full items-center gap-3 rounded-2xl border-2 p-4 text-right transition-colors ${
+                    isSelected ? 'border-[#10b981] bg-[#eaf6ef]' : 'border-gray-100 hover:border-[#10b981]/30'
+                  }`}
                 >
-                  تأكيد واختيار موعد ({selectedServices.length} خدمات)
+                  <span
+                    className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 ${
+                      isSelected ? 'border-[#10b981] bg-[#10b981] text-white' : 'border-gray-300'
+                    }`}
+                  >
+                    {isSelected ? <Check className="h-3.5 w-3.5" /> : null}
+                  </span>
+                  <span className="flex-1 text-[15px] font-bold text-gray-800">{service.name}</span>
+                  <span className="text-sm font-extrabold text-[#10b981]">{formatCurrency(service.price)}</span>
                 </button>
-              )}
-            </div>
+              );
+            })}
           </div>
-        ) : (
-          <div className="p-8 text-center text-gray-500 text-sm font-medium">
-            لا توجد معلومات سلامة حالياً.
-          </div>
-        )}
-      </div>
+        ) : null}
+
+        {others.length > 0 ? (
+          <ul className="mt-3 divide-y divide-gray-100">
+            {others.map((service) => {
+              const href = REQUEST_PAGES[service.serviceType];
+              return (
+                <li key={service.serviceType}>
+                  {href ? (
+                    <Link href={href} className="flex items-center justify-between py-3 text-sm">
+                      <span>
+                        <span className="block font-bold text-gray-800">{service.name}</span>
+                        <span className="text-xs text-gray-500">بطلب يرتّبه مركز الاتصال</span>
+                      </span>
+                      <ChevronLeft className="h-5 w-5 text-gray-400" />
+                    </Link>
+                  ) : (
+                    <p className="py-3 text-sm font-medium text-gray-600">{service.name}</p>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        ) : null}
+      </section>
+
+      {/* ── Working hours ── */}
+      <section className="flex-1 bg-white px-5 py-5">
+        <h3 className="mb-3 flex items-center gap-2 font-extrabold text-gray-900">
+          <Clock className="h-4 w-4 text-[#10b981]" />
+          أوقات الدوام
+        </h3>
+        <WeeklyHours schedules={doctor.schedules} />
+      </section>
+
+      {/* The button names exactly what will be booked. */}
+      {selected ? (
+        <div className="bg-white p-5 pb-28">
+          <button
+            type="button"
+            onClick={() => ensureSignedIn(() => setIsBookingOpen(true))}
+            className="w-full bg-[#10b981] text-white font-bold py-4 rounded-2xl shadow-lg shadow-[#10b981]/30 transition-transform active:scale-95"
+          >
+            احجز {selected.name}
+            {selected.price !== null ? ` — ${formatCurrency(selected.price)}` : ''}
+          </button>
+        </div>
+      ) : null}
 
       {/* Booking Drawer */}
-      <DoctorBookingDrawer 
+      <DoctorBookingDrawer
         open={isBookingOpen}
         onOpenChange={setIsBookingOpen}
-        doctor={doctor}
+        // The price beside the chosen service, not the in-person one `price`
+        // holds.
+        doctor={selected ? { ...doctor, price: selected.price === null ? '' : String(selected.price) } : doctor}
         channel={channel}
+        serviceType={selected?.serviceType ?? 'IN_PERSON_CONSULT'}
       />
     </div>
   );

@@ -62,6 +62,9 @@ type Request = {
   age: number | null;
   gender: string | null;
   residence: string | null;
+  area: string | null;
+  approvedAt: string | null;
+  available: boolean;
   landmark: string | null;
   bloodType: string;
   governorateId: string | null;
@@ -85,6 +88,7 @@ type FormState = {
   age: string;
   gender: string;
   residence: string;
+  area: string;
   landmark: string;
   bloodType: string;
   governorateId: string;
@@ -102,6 +106,7 @@ const EMPTY_FORM: FormState = {
   age: "",
   gender: "",
   residence: "",
+  area: "",
   landmark: "",
   bloodType: "O_POS",
   governorateId: "",
@@ -146,6 +151,14 @@ export default function BloodBankPage() {
     { successMessage: "تم تحديث الحالة", onSuccess: refresh }
   );
 
+  // #53 — a donor shows on the public list only once the admin approves the
+  // form, and the admin's own screen had no button for it.
+  const { mutate: approve, isPending: approving } = useMutation(
+    async (id: string, approved: boolean) =>
+      apiFetch(`/api/blood-bank/${id}`, { method: "PATCH", body: JSON.stringify({ approved }) }),
+    { successMessage: "تم تحديث اعتماد المتبرع", onSuccess: refresh }
+  );
+
   const { mutate: save, isPending: saving } = useMutation(
     async () => {
       const f = crud.form;
@@ -160,6 +173,7 @@ export default function BloodBankPage() {
         age: f.age === "" ? null : Number(f.age),
         gender: f.gender,
         residence: f.residence,
+        area: f.area,
         landmark: f.landmark,
         bloodType: f.bloodType,
         governorateId: f.governorateId,
@@ -227,6 +241,7 @@ export default function BloodBankPage() {
         age: row.age?.toString() ?? "",
         gender: row.gender ?? "",
         residence: row.residence ?? "",
+        area: row.area ?? "",
         landmark: row.landmark ?? "",
         bloodType: row.bloodType,
         governorateId: row.governorateId ?? "",
@@ -267,7 +282,12 @@ export default function BloodBankPage() {
           r.requestType === "REQUESTER" ? (
             <Pill tone="danger">طالب دم</Pill>
           ) : r.requestType === "DONOR" ? (
-            <Pill tone="positive">متبرع</Pill>
+            <div className="flex flex-wrap gap-1">
+              <Pill tone="positive">متبرع</Pill>
+              <Pill tone={r.approvedAt ? "positive" : "warning"}>
+                {r.approvedAt ? (r.available ? "معتمد · متاح" : "معتمد · غير متاح") : "بانتظار الاعتماد"}
+              </Pill>
+            </div>
           ) : (
             <Pill tone="warning">{r.requestType}</Pill>
           ),
@@ -307,7 +327,7 @@ export default function BloodBankPage() {
         secondary: true,
         render: (r) => (
           <span className="text-xs text-muted-foreground">
-            {[r.governorate?.name, r.residence].filter(Boolean).join(" - ") || "—"}
+            {[r.governorate?.name, r.area, r.residence].filter(Boolean).join(" - ") || "—"}
           </span>
         ),
       },
@@ -398,6 +418,17 @@ export default function BloodBankPage() {
         emptyMessage={filters.isActive ? "لا نتائج مطابقة" : "لا توجد طلبات بعد"}
         actions={(r) => (
           <div className="flex items-center justify-end gap-1">
+            {r.requestType === "DONOR" ? (
+              <button
+                type="button"
+                disabled={approving}
+                onClick={() => void approve(r.id, !r.approvedAt)}
+                aria-label={`${r.approvedAt ? "إلغاء اعتماد" : "اعتماد"} المتبرع ${r.fullName}`}
+                className="whitespace-nowrap rounded-lg bg-emerald-500/10 px-2.5 py-1.5 text-xs font-medium text-emerald-700 transition-colors hover:bg-emerald-500/20 disabled:opacity-40 dark:text-emerald-400"
+              >
+                {r.approvedAt ? "إلغاء الاعتماد" : "اعتماد"}
+              </button>
+            ) : null}
             {/* The two steps the spec describes: broadcast the case, then match
                 a donor to it. Only offered where they make sense. */}
             {r.requestType === "REQUESTER" && r.status === "new" ? (
@@ -548,6 +579,16 @@ export default function BloodBankPage() {
             />
           </Field>
         </div>
+
+        <Field label="المنطقة" htmlFor="bb-area" hint="تظهر في قائمة المتبرعين بجانب المحافظة">
+          <input
+            id="bb-area"
+            className={fieldClass}
+            value={crud.form.area}
+            onChange={(e) => crud.setField("area", e.target.value)}
+            maxLength={120}
+          />
+        </Field>
 
         <Field label="السكن" htmlFor="bb-residence">
           <input

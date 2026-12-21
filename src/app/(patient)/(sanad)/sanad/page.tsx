@@ -4,7 +4,9 @@ import Image from 'next/image';
 import { MapPin, Calendar, Stethoscope, Microscope, Pill, Syringe, Activity, CalendarX } from 'lucide-react';
 import Link from 'next/link';
 import { FlexibleHeader } from '@/components/shared/flexible-header';
-import { storefrontCategories } from '@/lib/channel-routes';
+import { offersPath, storefrontCategories, surgeriesPath } from '@/lib/channel-routes';
+import { isOwnImage } from '@/lib/image-src';
+import { LoadError, loadFailed } from '@/components/shared/load-error';
 import { HomeSearchBox } from '@/components/features/patient/home-search-box';
 import { getBookingStatusConfig, type BookingStatus } from '@/components/features/patient/booking-status';
 import { useStorefront } from '@/hooks/use-storefront';
@@ -41,20 +43,31 @@ type BookingCard = {
   providerName: string;
   subtitle: string;
   date: string;
+  /** True when `date` is when the order was placed, not when it happens. */
+  dateIsBooking: boolean;
   time: string | null;
   location: string;
   status: BookingStatus;
+  statusLabel: string;
 };
 
 export default function HomePage() {
-  const { storefront } = useStorefront('SANAD');
-  const { isSignedIn } = useAuthGuard();
+  const {
+    storefront,
+    isLoading: storefrontLoading,
+    error: storefrontError,
+    refetch: refetchStorefront,
+  } = useStorefront('SANAD');
+  const { isSignedIn, isLoading: sessionLoading } = useAuthGuard();
 
   // A visitor has no bookings to show and no token to ask with, so the request
   // is not made at all rather than fired and 401'd.
-  const { data: bookings, isLoading: bookingsLoading } = useDashboardData<{
-    upcoming: BookingCard[];
-  }>({ url: '/api/v1/me/bookings', enabled: isSignedIn });
+  const {
+    data: bookings,
+    isLoading: bookingsLoading,
+    error: bookingsError,
+    refetch: refetchBookings,
+  } = useDashboardData<{ upcoming: BookingCard[] }>({ url: '/api/v1/me/bookings', enabled: isSignedIn });
 
   const nextBooking = bookings?.upcoming?.[0] ?? null;
 
@@ -68,17 +81,21 @@ export default function HomePage() {
 
       <main className="px-4 mt-4 space-y-8">
         {/* Search */}
-        <HomeSearchBox placeholder="ابحث عن طبيب، تخصص، مستشفى..." channel="SANAD" />
+        <HomeSearchBox placeholder="ابحث عن طبيب، تخصص، مختبر، صيدلية..." channel="SANAD" />
         {/* Billboard / Announcements — `Banner` rows scoped to سند. With no
             live campaign the section is absent, rather than showing a
             standing offer that was never granted. */}
+        {loadFailed(storefrontError, storefront.banners.length) ? (
+          <LoadError message="تعذّر تحميل إعلانات سند" onRetry={() => void refetchStorefront()} />
+        ) : null}
+        {storefrontLoading ? <div className="h-36 animate-pulse rounded-2xl bg-gray-100" /> : null}
         {storefront.banners.length > 0 && (
           <section>
             <div className="flex gap-4 overflow-x-auto hide-scrollbar snap-x pb-2">
               {storefront.banners.map((banner) => {
                 const face = (
                   <>
-                    <Image src={banner.imageUrl} alt={banner.title} fill className="object-cover" />
+                    <Image src={banner.imageUrl} alt={banner.title} fill unoptimized={!isOwnImage(banner.imageUrl)} className="object-cover" />
                     <div className="absolute inset-0 bg-gradient-to-l from-teal-900/80 via-emerald-800/55 to-transparent" />
                     <div className="relative z-10 w-2/3">
                       <h2 className="text-lg font-bold mb-1 drop-shadow-md">{banner.title}</h2>
@@ -131,6 +148,23 @@ export default function HomePage() {
           </div>
         </section>
 
+        {/* عروض سند — its own offers, at its own prices */}
+        <section>
+          <h3 className="text-lg font-bold text-gray-800 mb-4">العروض</h3>
+          <div className="bg-white rounded-2xl p-4 shadow-sm border border-border flex items-center justify-between">
+            <div>
+              <h4 className="font-bold text-gray-800 mb-1">عروض سند</h4>
+              <p className="text-sm text-gray-500">الخصومات السارية على خدمات سند</p>
+            </div>
+            <Link
+              href={offersPath('SANAD')}
+              className="bg-primary/10 text-primary px-4 py-2 rounded-xl text-sm font-bold whitespace-nowrap"
+            >
+              عرض الكل
+            </Link>
+          </div>
+        </section>
+
         {/* Surgeries Section */}
         <section>
           <h3 className="text-lg font-bold text-gray-800 mb-4">العمليات الجراحية</h3>
@@ -140,7 +174,7 @@ export default function HomePage() {
               <p className="text-sm text-gray-500">نوفر لك أفضل المستشفيات بأسعار مناسبة</p>
             </div>
             <Link
-              href="/services/surgeries"
+              href={surgeriesPath('SANAD')}
               className="bg-primary/10 text-primary px-4 py-2 rounded-xl text-sm font-bold whitespace-nowrap"
             >
               التفاصيل
@@ -157,7 +191,11 @@ export default function HomePage() {
             </Link>
           </div>
 
-          {!isSignedIn ? (
+          {/* Three questions in order: is the session known, is there one, and
+              did the read work. Asked out of order this told a signed-in
+              patient to sign in on every visit, and called a failed request
+              «لا حجوزات قادمة». */}
+          {!sessionLoading && !isSignedIn ? (
             <Link
               href="/bookings"
               className="bg-white rounded-2xl p-5 shadow-sm border border-border flex flex-col items-center gap-2 text-center"
@@ -165,7 +203,9 @@ export default function HomePage() {
               <Calendar className="w-7 h-7 text-gray-300" />
               <p className="text-sm font-bold text-gray-700">سجّل الدخول لعرض حجوزاتك</p>
             </Link>
-          ) : bookingsLoading && !nextBooking ? (
+          ) : loadFailed(bookingsError, nextBooking ? 1 : 0) ? (
+            <LoadError message="تعذّر تحميل حجوزاتك" onRetry={() => void refetchBookings()} />
+          ) : sessionLoading || bookingsLoading ? (
             <div className="bg-white rounded-2xl p-4 shadow-sm border border-border animate-pulse space-y-3">
               <div className="flex gap-3">
                 <div className="w-12 h-12 rounded-xl bg-gray-100" />
@@ -200,7 +240,7 @@ export default function HomePage() {
                   </div>
                 </div>
                 {(() => {
-                  const cfg = getBookingStatusConfig(nextBooking.status);
+                  const cfg = getBookingStatusConfig(nextBooking.status, nextBooking.statusLabel);
                   return (
                     <span
                       className={`${cfg.bg} ${cfg.text} text-xs px-2 py-1 rounded-md font-medium whitespace-nowrap flex-shrink-0`}
@@ -214,6 +254,8 @@ export default function HomePage() {
                 <div className="flex items-center gap-1.5">
                   <Calendar className="w-4 h-4 text-primary flex-shrink-0" />
                   <span>
+                    {/* An order has no visit day, only the day it was placed. */}
+                    {nextBooking.dateIsBooking ? 'طُلب في ' : ''}
                     {formatDate(nextBooking.date)}
                     {nextBooking.time ? `، ${nextBooking.time}` : ''}
                   </span>

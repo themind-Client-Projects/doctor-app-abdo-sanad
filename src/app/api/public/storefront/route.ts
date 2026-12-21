@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { withPublic } from "@/lib/api-auth";
 import { ok } from "@/lib/api-response";
 import { parseQuery } from "@/lib/validation";
+import { bookableDoctor } from "@/server/services/channel-pool";
 
 const querySchema = z.object({
   /** Which storefront is asking: / is DIRECT, /sanad is SANAD. */
@@ -32,7 +33,7 @@ export const GET = withPublic(async (req) => {
   // channel OR the unscoped rows — not one or the other.
   const inChannel = { OR: [{ channel }, { channel: null }] };
 
-  const [banners, plans, offers, specialties] = await Promise.all([
+  const [banners, plans, offers, specialtyRows, doctorCounts] = await Promise.all([
     prisma.banner.findMany({
       where: {
         isActive: true,
@@ -98,7 +99,19 @@ export const GET = withPublic(async (req) => {
       orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
       select: { id: true, slug: true, name: true, icon: true, color: true },
     }),
+
+    prisma.doctorProfile.groupBy({
+      by: ["specialtyId"],
+      where: bookableDoctor(channel),
+      _count: { _all: true },
+    }),
   ]);
+
+  // How many doctors a patient would find under each specialty HERE. The search
+  // screen suggests only those with one: four of its six suggestions used to
+  // answer «لا توجد نتائج».
+  const countOf = new Map(doctorCounts.map((g) => [g.specialtyId, g._count._all]));
+  const specialties = specialtyRows.map((s) => ({ ...s, doctorCount: countOf.get(s.id) ?? 0 }));
 
   return ok({ banners, plans, offers, specialties }, { requestId });
 });

@@ -3,6 +3,7 @@ import { prisma, TX_OPTIONS } from "@/lib/prisma";
 import { OFFER_SERVICES_BY_ROLE } from "@/lib/offer-services";
 import { CASH_DUE_DAYS, TIMELINE_STEPS, priceOrder } from "@/server/services/orders";
 import { settleOrder } from "@/server/services/commission";
+import { orderChanged } from "./patient-notices";
 
 /**
  * #28 — «نحتاج تفعيل نسبة داخلية (مثال: طبيب أحال مريضاً إلى مختبر أو أشعة نفس
@@ -227,6 +228,8 @@ export async function completeReferralOrder(referralId: string, actorUserId: str
       });
     }
   }, TX_OPTIONS);
+
+  await orderChanged(orderId, "COMPLETED");
 
   try {
     await settleOrder(orderId, actorUserId);

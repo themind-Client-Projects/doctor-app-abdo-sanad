@@ -15,6 +15,7 @@ import {
   optionsOf,
 } from "@/lib/labels";
 import { formatCurrency, formatDate, formatNumber } from "@/lib/format";
+import { dayInputFromNow, dayInputOf, windowEndIso, windowStartIso } from "@/lib/date-window";
 
 // ─────────────────────────────────────────────────────────────
 // العروض والحملات (req L237)
@@ -73,8 +74,6 @@ type FormState = {
   imageUrl: string;
 };
 
-const today = () => new Date().toISOString().slice(0, 10);
-
 const EMPTY: FormState = {
   name: "",
   description: "",
@@ -88,8 +87,6 @@ const EMPTY: FormState = {
   partnerId: "",
   imageUrl: "",
 };
-
-const toDateInput = (iso: string) => iso.slice(0, 10);
 
 /** Running = approved, active AND today falls inside the window. */
 function isRunning(c: Campaign, now: number): boolean {
@@ -142,8 +139,9 @@ export default function OffersPage() {
         description: form.description.trim() || undefined,
         discountType: form.discountType,
         discountValue: Number(form.discountValue),
-        startDate: new Date(form.startDate).toISOString(),
-        endDate: new Date(form.endDate).toISOString(),
+        // Whole Baghdad days, the last one included.
+        startDate: windowStartIso(form.startDate),
+        endDate: windowEndIso(form.endDate),
         targetServices: form.targetServices,
         channel: form.channel === "" ? null : form.channel,
         isActive: form.isActive,
@@ -290,7 +288,9 @@ export default function OffersPage() {
         action={{
           label: "عرض جديد",
           onClick: () => {
-            setForm({ ...EMPTY, startDate: today(), endDate: today() });
+            // A month, for the admin to change: «today → today» was over as
+            // soon as it was saved.
+            setForm({ ...EMPTY, startDate: dayInputFromNow(), endDate: dayInputFromNow(30) });
             setCreating(true);
           },
         }}
@@ -372,8 +372,8 @@ export default function OffersPage() {
                   description: r.description ?? "",
                   discountType: r.discountType,
                   discountValue: String(r.discountValue),
-                  startDate: toDateInput(r.startDate),
-                  endDate: toDateInput(r.endDate),
+                  startDate: dayInputOf(r.startDate),
+                  endDate: dayInputOf(r.endDate),
                   targetServices: r.targetServices ?? [],
                   channel: r.channel ?? "",
                   isActive: r.isActive,
@@ -396,6 +396,7 @@ export default function OffersPage() {
         onClose={close}
         onSubmit={() => void save()}
         isPending={saving}
+        submitDisabled={!form.startDate || !form.endDate || form.endDate < form.startDate}
       >
         <Field label="اسم العرض" htmlFor="o-name">
           <input
@@ -464,6 +465,7 @@ export default function OffersPage() {
               type="date"
               dir="ltr"
               className={fieldClass}
+              min={form.startDate}
               value={form.endDate}
               onChange={(e) =>
                 setForm((f) => ({ ...f, endDate: e.target.value }))

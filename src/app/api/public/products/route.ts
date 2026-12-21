@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { withPublic } from "@/lib/api-auth";
 import { keysetArgs, okList, toPage } from "@/lib/api-response";
 import { parseQuery } from "@/lib/validation";
+import { sellsIn } from "@/server/services/channel-pool";
 
 /**
  * GET /api/public/products — a pharmacy's catalogue (المنتجات).
@@ -24,7 +25,7 @@ const listQuerySchema = z.object({
   channel: z.enum(["DIRECT", "SANAD", "COMPLEX"]).default("DIRECT"),
   category: z.string().trim().min(1).max(60).optional(),
   q: z.string().trim().min(1).max(80).optional(),
-  limit: z.coerce.number().int().min(1).max(100).default(60),
+  limit: z.coerce.number().int().min(1).max(500).default(60),
   cursor: z.string().optional(),
 });
 
@@ -43,7 +44,7 @@ export const GET = withPublic(async (req) => {
     pharmacy: {
       status: "ACTIVE",
       deletedAt: null,
-      channels: { some: { channel, status: { not: "SUSPENDED" } } },
+      AND: [sellsIn(channel)],
     },
     ...(category ? { category } : {}),
     ...(q

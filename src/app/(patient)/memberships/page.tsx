@@ -16,6 +16,7 @@ import {
 import { FlexibleHeader } from '@/components/shared/flexible-header';
 import { useStorefront, type StorefrontPlan, type StorefrontPlanBenefit } from '@/hooks/use-storefront';
 import { useDashboardData } from '@/hooks/use-dashboard-data';
+import { useAuthGuard } from '@/hooks/use-auth-guard';
 import { apiFetch, useMutation } from '@/hooks/use-mutation';
 import { formatDate, formatNumber } from '@/lib/format';
 import { LoadError, loadFailed } from '@/components/shared/load-error';
@@ -113,15 +114,20 @@ function durationLabel(days: number): string {
 }
 
 export default function MembershipsPage() {
+  const { isSignedIn, ensureSignedIn } = useAuthGuard();
   const { storefront, isLoading, error: storefrontError, refetch: refetchStorefront } = useStorefront();
   const plansFailed = loadFailed(storefrontError, storefront.plans.length);
   const {
     data: membership,
+    error: membershipError,
     refetch: refetchMembership,
-  } = useDashboardData<Membership | null>({ url: '/api/v1/me/membership' });
-  const { data: wallet, refetch: refetchWallet } = useDashboardData<Wallet>({
+  } = useDashboardData<Membership | null>({ url: '/api/v1/me/membership', enabled: isSignedIn });
+  const { data: wallet, error: walletError, refetch: refetchWallet } = useDashboardData<Wallet>({
     url: '/api/v1/me/wallet',
+    enabled: isSignedIn,
   });
+  // A failed read is not «no membership» and not «رصيد 0».
+  const accountFailed = isSignedIn && Boolean(membershipError || walletError) && !wallet;
 
   const [pendingPlanId, setPendingPlanId] = useState<string | null>(null);
 
@@ -165,7 +171,9 @@ export default function MembershipsPage() {
     [subscribe]
   );
 
-  const balance = wallet?.balance ?? 0;
+  // null while unknown. A patient whose wallet was never topped up has 0.
+  const balance = !isSignedIn || !wallet ? null : (wallet.balance ?? 0);
+  const renewalPlan = membership ? storefront.plans.find((p) => p.id === membership.planId) : undefined;
 
   return (
     <div className="min-h-screen bg-gray-50 pb-24 font-sans">
@@ -181,12 +189,32 @@ export default function MembershipsPage() {
         {membership ? (
           <ActiveMembershipCard
             membership={membership}
+            price={renewalPlan?.price ?? null}
+            balance={balance}
             isPending={pendingPlanId === membership.planId}
             onRenew={() => void handleSubscribe(membership.planId)}
           />
         ) : null}
 
-        <WalletStrip balance={balance} />
+        {accountFailed ? (
+          <LoadError
+            message="تعذّر تحميل عضويتك ورصيدك"
+            onRetry={() => {
+              void refetchMembership();
+              void refetchWallet();
+            }}
+          />
+        ) : isSignedIn ? (
+          <WalletStrip balance={balance} />
+        ) : (
+          <button
+            type="button"
+            onClick={() => ensureSignedIn()}
+            className="w-full rounded-2xl bg-primary py-3 text-sm font-bold text-white"
+          >
+            سجّل الدخول للاشتراك ومعرفة رصيدك
+          </button>
+        )}
 
         {/* The client's "ملاحظة مهمة" — stated before the prices, because it is
             the condition under which every number below is true. */}
@@ -231,7 +259,7 @@ export default function MembershipsPage() {
               // already on.
               isCurrent={membership?.planId === plan.id}
               isPending={pendingPlanId === plan.id}
-              onSubscribe={handleSubscribe}
+              onSubscribe={(id) => ensureSignedIn(() => void handleSubscribe(id))}
             />
           ))
         )}
@@ -247,10 +275,15 @@ export default function MembershipsPage() {
 
 function ActiveMembershipCard({
   membership,
+  price,
+  balance,
   isPending,
   onRenew,
 }: {
   membership: Membership;
+  /** Today's price of the same package; null when it is no longer sold here. */
+  price: number | null;
+  balance: number | null;
   isPending: boolean;
   onRenew: () => void;
 }) {
@@ -302,6 +335,12 @@ function ActiveMembershipCard({
         </div>
       ) : null}
 
+      {entitlements.some((e) => e.state === 'LOCKED') ? (
+        <p className="mt-3 text-[10px] leading-relaxed text-emerald-100">
+          غير مشمول بالخصم: {entitlements.filter((e) => e.state === 'LOCKED').map((e) => e.label).join('، ')}
+        </p>
+      ) : null}
+
       {/* Renewing the SAME plan is the one purchase the server allows while a
           membership is live — it skips the ALREADY_MEMBER guard and extends
           the period. The control belongs here as well as on the plan card,
@@ -311,18 +350,24 @@ function ActiveMembershipCard({
       <button
         type="button"
         onClick={onRenew}
-        disabled={isPending}
+        disabled={isPending || (price !== null && balance !== null && balance < price)}
         className="mt-4 w-full rounded-2xl bg-white/15 py-3 text-sm font-bold text-white transition-colors hover:bg-white/25 disabled:cursor-not-allowed disabled:opacity-60"
       >
-        {isPending ? 'جارٍ التنفيذ…' : 'تجديد العضوية'}
+        {isPending ? 'جارٍ التنفيذ…' : `تجديد العضوية${price === null ? '' : ` — ${formatNumber(price)} د.ع`}`}
       </button>
+      {/* What the server does: a longer period on the terms already held. */}
+      <p className="mt-2 text-center text-[10px] leading-relaxed text-emerald-100">
+        {price !== null && balance !== null && balance < price
+          ? `ينقصك ${formatNumber(price - balance)} د.ع للتجديد`
+          : 'التجديد يمدّد مدة عضويتك بنفس خصمها ومزاياها الحالية'}
+      </p>
     </section>
   );
 }
 
 /* --------------------------------- wallet --------------------------------- */
 
-function WalletStrip({ balance }: { balance: number }) {
+function WalletStrip({ balance }: { balance: number | null }) {
   return (
     <div className="flex items-center justify-between rounded-2xl border border-gray-100 bg-white px-4 py-3">
       <span className="flex items-center gap-2 text-xs font-medium text-gray-600">
@@ -330,7 +375,7 @@ function WalletStrip({ balance }: { balance: number }) {
         رصيد محفظتك
       </span>
       <span className="text-sm font-extrabold text-gray-900">
-        {formatNumber(balance)} <span className="text-[10px] font-normal text-gray-400">د.ع</span>
+        {balance === null ? '—' : formatNumber(balance)} <span className="text-[10px] font-normal text-gray-400">د.ع</span>
       </span>
     </div>
   );
@@ -347,7 +392,8 @@ function PlanCard({
   onSubscribe,
 }: {
   plan: StorefrontPlan;
-  balance: number;
+  /** null = a visitor, or not known yet. */
+  balance: number | null;
   /** The membership the patient already holds, if any. */
   held: { planId: string; planName: string; expiresAt: string } | null;
   isCurrent: boolean;
@@ -355,7 +401,7 @@ function PlanCard({
   onSubscribe: (planId: string) => void;
 }) {
   const accent = accentOf(plan.accent);
-  const shortfall = plan.price - balance;
+  const shortfall = balance === null ? 0 : plan.price - balance;
   const affordable = shortfall <= 0;
   // Holding one membership blocks buying a DIFFERENT one: the server refuses
   // it outright (`ALREADY_MEMBER`), because switching would forfeit days the
@@ -459,7 +505,7 @@ function BenefitRow({ benefit }: { benefit: StorefrontPlanBenefit }) {
   return (
     <li className="flex items-center justify-between gap-3 py-2.5">
       <span
-        className={`truncate text-xs ${locked ? 'text-gray-300' : suspended ? 'text-gray-400' : 'text-gray-700'}`}
+        className={`truncate text-xs ${locked ? 'text-gray-400' : suspended ? 'text-gray-400' : 'text-gray-700'}`}
       >
         {benefit.label}
       </span>
@@ -474,7 +520,11 @@ function BenefitRow({ benefit }: { benefit: StorefrontPlanBenefit }) {
             deliberately, and a reader must be able to tell a benefit that is
             live from one that is announced. */}
         {locked ? (
-          <Lock className="h-3.5 w-3.5 text-gray-300" />
+          // In words: the package's discount is not applied to this line, and a
+          // padlock alone did not say so.
+          <span className="flex items-center gap-1 text-[10px] font-medium text-gray-400">
+            <Lock className="h-3 w-3" /> غير مشمول
+          </span>
         ) : suspended ? (
           <span className="rounded-md bg-gray-100 px-2 py-0.5 text-[10px] font-medium text-gray-500">
             معلق
@@ -520,7 +570,9 @@ const TERMS = [
   'تطبق الخصومات على الخدمات المتاحة لدى مقدمي الخدمة المشتركين في برنامج وريد وسند.',
   'الأسعار قابلة للتغيير من قبل مقدم الخدمة.',
   'العضويات شخصية وغير قابلة للمشاركة.',
-  'يمكنك إلغاء التجديد في أي وقت.',
+  'لا تُجمع الخصومات: يُطبَّق أكبر خصم واحد فقط على كل حجز.',
+  'لا يُطبَّق خصم العضوية على الخدمات المكتوب عليها «غير مشمول».',
+  'لا تتجدد العضوية تلقائياً — تُجدَّد متى شئت من رصيد محفظتك.',
 ];
 
 function Terms() {

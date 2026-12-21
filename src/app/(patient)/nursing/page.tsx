@@ -10,12 +10,17 @@ import { ProviderBrowse } from '@/components/features/patient/provider-browse';
 export default function Page() {
   return (
     <ProviderBrowse
-      serviceType="NURSING"
       channel="DIRECT"
       title="خدمات التمريض"
       subtitle="ممرضون محترفون لرعايتك في منزلك"
-      searchPlaceholder="ابحث عن مركز تمريض..."
-      emptyTitle="لا توجد مراكز تمريض"
+      sections={[
+        {
+          serviceType: 'NURSING',
+          label: 'التمريض',
+          searchPlaceholder: 'ابحث باسم المركز أو المنطقة...',
+          emptyTitle: 'لا توجد مراكز تمريض',
+        },
+      ]}
     />
   );
 }

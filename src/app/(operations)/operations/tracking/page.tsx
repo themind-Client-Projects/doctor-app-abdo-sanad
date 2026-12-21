@@ -4,6 +4,7 @@ import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { BadgeDollarSign, CheckCircle2, Loader2, Phone, Route, Search } from "lucide-react";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
+import { OrderRequestDetails, hasRequestDetails } from "@/components/features/orders/order-request-details";
 import { useOrderActions } from "@/hooks/use-order-actions";
 import { Timeline, type LadderStep } from "@/components/shared/timeline";
 import { Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
@@ -46,6 +47,8 @@ type OrderDetail = QueueOrder & {
   area: string | null;
   address: string | null;
   governorate: { name: string } | null;
+  notes: string | null;
+  intake: unknown;
   assignedNurse: Assignee;
   assignedDriver: Assignee;
   assignedLab: Assignee;
@@ -284,6 +287,13 @@ function OrderTrack({ orderId, onChanged }: { orderId: string; onChanged: () => 
           </button>
         ) : null}
       </div>
+
+      {hasRequestDetails(order) ? (
+        <section className="border-b border-border py-4">
+          <h3 className="mb-2 text-xs font-semibold text-foreground">ما كتبه المريض</h3>
+          <OrderRequestDetails order={order} />
+        </section>
+      ) : null}
 
       {assignees.length > 0 ? (
         <dl className="space-y-1.5 border-b border-border py-4">

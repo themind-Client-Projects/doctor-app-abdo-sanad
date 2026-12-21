@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Prisma, UserRole } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { orderChanged } from "@/server/services/patient-notices";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { PROVIDER_SLOT } from "@/lib/order-slots";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
@@ -63,7 +64,7 @@ export const POST = withAuth<Ctx>(
     // the foreign key as a 500 and a pharmacy could be assigned as a driver.
     const partner = await prisma.partner.findUnique({
       where: { id: partnerId },
-      select: { id: true, type: true },
+      select: { id: true, type: true, name: true },
     });
     if (!partner) {
       return fail(ErrorCode.NOT_FOUND, 404, "الشريك غير موجود", { requestId });
@@ -94,6 +95,7 @@ export const POST = withAuth<Ctx>(
       },
     });
 
+    await orderChanged(id, "ASSIGNED", partner.name);
     return ok(updated, { requestId });
   }
 );

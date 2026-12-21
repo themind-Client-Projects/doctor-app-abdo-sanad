@@ -1,9 +1,11 @@
 import { z } from "zod";
-import type { Prisma } from "@prisma/client";
+import type { Prisma, ServiceType } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { withPublic } from "@/lib/api-auth";
 import { keysetArgs, okList, toPage } from "@/lib/api-response";
 import { parseQuery, serviceTypeSchema } from "@/lib/validation";
+import { sellsIn } from "@/server/services/channel-pool";
+import { searchPartnerIds } from "@/server/services/search-ids";
 
 /**
  * GET /api/public/partners — labs, pharmacies, radiology centres and complexes
@@ -45,6 +47,25 @@ const listQuerySchema = z.object({
   cursor: z.string().optional(),
 });
 
+/**
+ * Does this provider serve the governorate?
+ *
+ * «تحديد المحافظات» on إدارة الخدمات says where a service is offered, by name,
+ * and nothing read it: a Baghdad lab the admin had extended to البصرة was never
+ * listed there. Where it is set it decides; left empty, the provider serves the
+ * governorate they are in.
+ */
+function covers(governorate: string, service: ServiceType | undefined): Prisma.PartnerWhereInput {
+  const own: Prisma.PartnerWhereInput = { governorate: { name: governorate } };
+  if (!service) return own;
+  return {
+    OR: [
+      { serviceConfigs: { some: { serviceType: service, governorates: { array_contains: [governorate] } } } },
+      { AND: [own, { serviceConfigs: { some: { serviceType: service, governorates: { equals: [] } } } }] },
+    ],
+  };
+}
+
 export const GET = withPublic(async (req) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
   const { type, governorate, complexesOnly, complexId, channel, service, q, limit, cursor } = parseQuery(
@@ -52,12 +73,15 @@ export const GET = withPublic(async (req) => {
     listQuerySchema
   );
 
+  // Folded for أ/ا, ة/ه, ى/ي and matched word by word — see `search-ids`.
+  const matching = await searchPartnerIds(q);
+
   const where: Prisma.PartnerWhereInput = {
     status: "ACTIVE",
     deletedAt: null,
     // The whole point of the channel model: /labs and /sanad/labs are the same
     // page against different pools.
-    channels: { some: { channel, status: { not: "SUSPENDED" } } },
+    AND: [sellsIn(channel), ...(governorate ? [covers(governorate, service)] : [])],
     ...(type ? { type } : {}),
     ...(complexId ? { complexId } : {}),
     ...(service
@@ -67,19 +91,8 @@ export const GET = withPublic(async (req) => {
           },
         }
       : {}),
-    ...(governorate ? { governorate: { name: governorate } } : {}),
     ...(complexesOnly === "true" ? { ownedComplex: { isNot: null } } : {}),
-    // Name alone missed «المنصور» and «شارع حيفا», which the card prints
-    // under the name — see the same widening in the doctors sibling.
-    ...(q
-      ? {
-          OR: [
-            { name: { contains: q, mode: "insensitive" as const } },
-            { address: { contains: q, mode: "insensitive" as const } },
-            { governorate: { name: { contains: q, mode: "insensitive" as const } } },
-          ],
-        }
-      : {}),
+    ...(matching ? { id: { in: matching } } : {}),
   };
 
   const keyset = keysetArgs(cursor, limit);
@@ -103,6 +116,8 @@ export const GET = withPublic(async (req) => {
       governorate: { select: { name: true } },
       // The card picture (#48), set from the owner's or an employee's dashboard.
       ownedComplex: { select: { id: true, name: true, imageUrl: true } },
+      // A doctor's public page is keyed by `DoctorProfile.id`, not this id.
+      user: { select: { doctorProfile: { select: { id: true } } } },
       // Which services this partner actually offers, so the browse page can
       // say "سحب دم منزلي" only where it is switched on.
       serviceConfigs: {
@@ -125,6 +140,7 @@ export const GET = withPublic(async (req) => {
     longitude: p.longitude,
     rating: p.rating,
     complex: p.ownedComplex,
+    doctorProfileId: p.type === "DOCTOR" ? (p.user.doctorProfile?.id ?? null) : null,
     services: p.serviceConfigs.map((s) => s.serviceType),
     // Scoped to the service this screen SELLS. `.some()` over every config
     // put «خدمة منزلية» on a lab because that partner does home nursing, and

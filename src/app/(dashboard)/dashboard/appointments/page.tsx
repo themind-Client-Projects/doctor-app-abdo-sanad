@@ -95,8 +95,10 @@ export default function AppointmentsPage() {
   const rows = useMemo(() => {
     const all = data ?? [];
     if (!upcomingOnly) return all;
-    const now = Date.now();
-    return all.filter((a) => new Date(a.date).getTime() >= now && a.status === "scheduled");
+    // From the start of today: a visit under way is still on today's list.
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    return all.filter((a) => new Date(a.date).getTime() >= today.getTime() && a.status === "scheduled");
   }, [data, upcomingOnly]);
 
   const columns: Column<Appointment>[] = useMemo(

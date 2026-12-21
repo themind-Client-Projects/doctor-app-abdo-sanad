@@ -2,7 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { X, HelpCircle, User, Hospital, Microscope } from 'lucide-react';
+import { X, User, Hospital, Microscope } from 'lucide-react';
 import { useStorefront } from '@/hooks/use-storefront';
 import { LoadError, loadFailed } from '@/components/shared/load-error';
 import { formatNumber } from '@/lib/format';
@@ -32,18 +32,16 @@ export default function SanadPackagesPage() {
     <div className="flex flex-col min-h-screen bg-gray-50/50 pb-20 font-sans" dir="rtl">
       {/* Custom Top Navigation for this specific flow */}
       <header className="px-5 pt-6 pb-4 flex items-center justify-between bg-white border-b border-gray-100">
-        <button 
-          className="flex items-center gap-1.5 bg-sky-50 text-sky-600 px-3 py-1.5 rounded-full font-bold text-xs active:scale-95 transition-transform"
-        >
-          <HelpCircle className="w-4 h-4" />
-          مساعدة
-        </button>
+        {/* «مساعدة» stood here and did nothing; مركز المساعدة is in the profile.
+            The spacer keeps the title centred. */}
+        <span className="w-8" aria-hidden />
 
         {/* Logo Text */}
         <h1 className="font-extrabold text-2xl tracking-wide text-primary">سند</h1>
 
         <button 
           onClick={() => router.back()}
+          aria-label="إغلاق"
           className="w-8 h-8 flex items-center justify-center text-gray-500 hover:bg-gray-100 rounded-full active:scale-95 transition-colors"
         >
           <X className="w-6 h-6" />
@@ -69,9 +67,12 @@ export default function SanadPackagesPage() {
             <InfoBadge icon={<Hospital className="w-3.5 h-3.5 text-blue-500" />} text="مستشفيات وعيادات" />
           </div>
 
-          <button className="w-full bg-primary hover:bg-primary/90 text-white font-bold py-3.5 rounded-xl shadow-md transition-colors active:scale-[0.98]">
+          <Link
+            href="/memberships"
+            className="block w-full bg-primary hover:bg-primary/90 text-white font-bold py-3.5 rounded-xl shadow-md transition-colors active:scale-[0.98]"
+          >
             اكتشف باقات سند
-          </button>
+          </Link>
         </section>
 
         {/* The "اعرف المزيد عن سند" strip was five empty story circles from a
@@ -98,7 +99,8 @@ export default function SanadPackagesPage() {
               {storefront.plans.map((plan) => (
                 <SubscriptionPackageCard
                   key={plan.id}
-                  title={plan.name}
+                  // The admin's «متوفر قريباً»: shown, and refused at purchase.
+                  title={plan.isComingSoon ? `${plan.name} — قريباً` : plan.name}
                   price={formatNumber(plan.price)}
                   billingCycle={`د.ع / ${
                     plan.durationDays === 1

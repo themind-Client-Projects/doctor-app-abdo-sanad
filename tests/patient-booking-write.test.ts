@@ -2,6 +2,8 @@ import { afterAll, describe, expect, it } from "vitest";
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { signAccessToken } from "@/lib/tokens";
+import { baghdadDayKey } from "@/lib/time";
+import { bookableDoctor } from "./helpers-slot";
 
 /**
  * The patient booking write, through the REAL handlers.
@@ -26,6 +28,7 @@ import { signAccessToken } from "@/lib/tokens";
  */
 
 const created: string[] = [];
+let slot: Awaited<ReturnType<typeof bookableDoctor>> = null;
 
 function req(url: string, init: { method: string; body?: unknown; bearer?: string }) {
   return new NextRequest(`http://localhost${url}`, {
@@ -64,14 +67,13 @@ afterAll(async () => {
 describe("POST /api/appointments — what the booking drawer now sends", () => {
   it("accepts the drawer's exact body and writes a row the patient owns", async () => {
     const auth = await patientToken();
-    const doctor = await prisma.doctorProfile.findFirst({ select: { id: true } });
-    if (!auth || !doctor) {
+    slot = await bookableDoctor("IN_PERSON");
+    if (!auth || !slot) {
       console.warn("SKIP: no patient or doctor fixture");
       return;
     }
 
     const { POST } = await import("@/app/api/appointments/route");
-    const when = new Date(Date.now() + 86_400_000);
 
     // Field for field what `confirmBooking` posts.
     const res = await POST(
@@ -79,10 +81,10 @@ describe("POST /api/appointments — what the booking drawer now sends", () => {
         method: "POST",
         bearer: auth.bearer,
         body: {
-          doctorId: doctor.id,
+          doctorId: slot.doctorId,
           type: "IN_PERSON",
-          date: when.toISOString(),
-          time: "10:30",
+          date: slot.date,
+          time: slot.times[0],
           // #43 — the drawer now sends the patient's «أوافق على سعر الكشفية».
           acceptFee: true,
         },
@@ -98,8 +100,8 @@ describe("POST /api/appointments — what the booking drawer now sends", () => {
 
     // The patient is taken from the verified token, never from the body.
     expect(row.patientId).toBe(auth.id);
-    expect(row.doctorId).toBe(doctor.id);
-    expect(row.time).toBe("10:30");
+    expect(row.doctorId).toBe(slot.doctorId);
+    expect(row.time).toBe(slot.times[0]);
     expect(row.status).toBe("scheduled");
 
     // And it is really in the table — not merely echoed back.
@@ -107,7 +109,7 @@ describe("POST /api/appointments — what the booking drawer now sends", () => {
       where: { id: row.id },
       select: { patientId: true, doctorId: true, time: true },
     });
-    expect(persisted).toEqual({ patientId: auth.id, doctorId: doctor.id, time: "10:30" });
+    expect(persisted).toEqual({ patientId: auth.id, doctorId: slot.doctorId, time: slot.times[0] });
   });
 
   it("appears in the patient's own حجوزاتي feed", async () => {
@@ -134,7 +136,7 @@ describe("POST /api/appointments — what the booking drawer now sends", () => {
 
   it("reschedules through PATCH /api/appointments/[id] and the row really moves", async () => {
     const auth = await patientToken();
-    if (!auth || created.length === 0) {
+    if (!auth || !slot || created.length === 0) {
       console.warn("SKIP: nothing booked to reschedule");
       return;
     }
@@ -152,7 +154,7 @@ describe("POST /api/appointments — what the booking drawer now sends", () => {
       req(`/api/appointments/${id}`, {
         method: "PATCH",
         bearer: auth.bearer,
-        body: { date: "2026-11-03", time: "11:30" },
+        body: { date: slot.date, time: slot.times[2] },
       }),
       { params: Promise.resolve({ id }) } as never
     );
@@ -164,11 +166,12 @@ describe("POST /api/appointments — what the booking drawer now sends", () => {
       where: { id },
       select: { date: true, time: true },
     });
-    expect(after.time).toBe("11:30");
+    expect(after.time).toBe(slot.times[2]);
     expect(after.time).not.toBe(before.time);
     // The date column really moved — the old confirm button closed the drawer
     // and left this untouched.
-    expect(after.date.toISOString().slice(0, 10)).toBe("2026-11-03");
+    expect(baghdadDayKey(after.date)).toBe(slot.day);
+    expect(after.date.getTime()).not.toBe(before.date.getTime());
   });
 
   it("rejects a DoctorProfile id where the booking endpoint wants a Partner id", async () => {

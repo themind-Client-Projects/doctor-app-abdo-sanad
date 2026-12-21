@@ -3,6 +3,10 @@ import { withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { refundOrderToWallet } from "@/server/services/patient-wallet";
 import { releaseCouponOnCancel } from "@/server/services/orders";
+import { appointmentChanged, orderChanged } from "@/server/services/patient-notices";
+import { slotInstant } from "@/lib/doctor-slots";
+import { PATIENT_MAY_CANCEL } from "@/lib/order-slots";
+import type { Identity } from "@/lib/api-auth";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -27,7 +31,7 @@ export const POST = withAuth<Ctx>({}, async (req, { params }, identity) => {
   // unambiguous — and it keeps the client from having to know which it holds.
   const appointment = await prisma.appointment.findUnique({
     where: { id },
-    select: { id: true, patientId: true, status: true, date: true },
+    select: { id: true, patientId: true, status: true, date: true, time: true, orderId: true },
   });
 
   if (appointment) {
@@ -45,14 +49,28 @@ export const POST = withAuth<Ctx>({}, async (req, { params }, identity) => {
       });
     }
 
+    const at = slotInstant(appointment.date, appointment.time) ?? appointment.date;
+    if (at.getTime() <= Date.now()) {
+      return fail(ErrorCode.BUSINESS_RULE_VIOLATION, 422, "انتهى وقت هذا الموعد — لا يمكن إلغاؤه", { requestId });
+    }
+    // An online consultation's money is on its order: cancelling the
+    // appointment alone kept the fee.
+    if (appointment.orderId) return cancelOrder(appointment.orderId, identity, requestId, id);
+
     const updated = await prisma.appointment.update({
       where: { id },
       data: { status: "cancelled" },
       select: { id: true, status: true },
     });
+    await appointmentChanged(id, "CANCELLED");
     return ok(updated, { requestId });
   }
 
+  return cancelOrder(id, identity, requestId, id);
+});
+
+/** `shownId` is the card the patient pressed: the appointment's, or the order's. */
+async function cancelOrder(id: string, identity: Identity, requestId: string | undefined, shownId: string) {
   const order = await prisma.order.findUnique({
     where: { id },
     select: { id: true, patientId: true, status: true, paymentStatus: true },
@@ -61,7 +79,7 @@ export const POST = withAuth<Ctx>({}, async (req, { params }, identity) => {
   if (order.patientId !== identity.userId) {
     return fail(ErrorCode.FORBIDDEN, 403, "ليس لديك صلاحية", { requestId });
   }
-  if (order.status === "CANCELLED") return ok({ id, status: "CANCELLED" }, { requestId });
+  if (order.status === "CANCELLED") return ok({ id: shownId, status: "CANCELLED" }, { requestId });
 
   // Once someone is on their way — or has arrived, or has started — cancelling
   // from the app would strand a provider mid-job. Those need the call centre,
@@ -70,8 +88,7 @@ export const POST = withAuth<Ctx>({}, async (req, { params }, identity) => {
   // An allow-list, not a deny-list: DELAYED is also how a job IN_PROGRESS is
   // paused, and the deny-list let a patient cancel — and be refunded in full
   // for — work already under way.
-  const PATIENT_MAY_CANCEL = ["NEW", "ACCEPTED", "ASSIGNED"];
-  if (!PATIENT_MAY_CANCEL.includes(order.status)) {
+  if (!(PATIENT_MAY_CANCEL as readonly string[]).includes(order.status)) {
     return fail(
       ErrorCode.BUSINESS_RULE_VIOLATION,
       422,
@@ -106,7 +123,7 @@ export const POST = withAuth<Ctx>({}, async (req, { params }, identity) => {
   if (!claimed) {
     return fail(ErrorCode.INVALID_STATE_TRANSITION, 409, "تغيّرت حالة الحجز للتو — حدّث الصفحة", { requestId });
   }
-  const updated = { id, status: "CANCELLED" as const };
+  const updated = { id: shownId, status: "CANCELLED" as const };
 
   // Give the fee back. `payOrderFromWallet` charges the wallet as soon as the
   // order is priced, and cancelling never reversed it — so a patient who
@@ -119,5 +136,7 @@ export const POST = withAuth<Ctx>({}, async (req, { params }, identity) => {
   await releaseCouponOnCancel(id);
   const refund = await refundOrderToWallet({ orderId: id });
 
+  await orderChanged(id, "CANCELLED");
+
   return ok({ ...updated, refund }, { requestId });
-});
+}

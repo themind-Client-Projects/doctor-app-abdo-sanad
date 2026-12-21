@@ -774,6 +774,9 @@ model Order {
   /// التمريضية/الطبية، الملاحظات), a surgery's governorate and area, the
   /// specialty and day for a doctor nobody was free for.
   intake                   Json?
+  /// The membership use this order spent — `MembershipEntitlement.id`. Given
+  /// back, and cleared, when the order is cancelled.
+  entitlementId            String?
   // ── Cash collected in the field (#38) ───────────────────────────────────
   /// The nurse or driver who confirmed «تم استلام المبلغ النقدي من المريض»
   /// when pressing «مكتمل», and when. The cash is then theirs to hand back:
@@ -815,6 +818,8 @@ model Order {
   assignedDoctor      Partner?             @relation("AssignedDoctor", fields: [assignedDoctorId], references: [id])
   referringPartner    Partner?             @relation("ReferringPartner", fields: [referringPartnerId], references: [id])
   timeline            OrderTimeline[]
+  /// The doctor's time an online consultation holds.
+  appointment         Appointment?
   transactions        Transaction[]
   callLogs            CallLog[]
   labSamples          LabSample[]
@@ -880,12 +885,21 @@ model Appointment {
   /// رقماً تسلسلياً وباركود». Allocated by the database, so two bookings at the
   /// same instant can never share one.
   seq           Int             @default(autoincrement())
+  /// The order an online consultation was paid through. The order carries the
+  /// money, this row holds the doctor's time — one booking, two records.
+  orderId       String?         @unique
+  /// The storefront it was booked from. Null on rows older than the column.
+  source        OrderSource?
+  /// The membership use it spent — `MembershipEntitlement.id`. Given back, and
+  /// cleared, when the booking is cancelled.
+  entitlementId String?
   notes         String?         @db.Text
   createdAt     DateTime        @default(now())
   updatedAt     DateTime        @updatedAt
   deletedAt     DateTime?
 
   doctor DoctorProfile @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+  order  Order?        @relation(fields: [orderId], references: [id], onDelete: SetNull)
 
   @@index([doctorId, date])
   @@index([date, status])
@@ -1993,4 +2007,12 @@ model StoredFile {
   @@index([partnerId, purpose, status])
   @@index([complexId, purpose])
   @@index([status, purpose])
+}
+
+/// Values the owner sets that are neither a price nor a switch — today the
+/// support WhatsApp number. Read through `src/server/services/app-settings.ts`.
+model AppSetting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @default(now()) @updatedAt
 }

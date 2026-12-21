@@ -73,6 +73,8 @@ export type StorefrontSpecialty = {
   name: string;
   icon: string | null;
   color: string | null;
+  /** Bookable doctors in this storefront's pool. */
+  doctorCount: number;
 };
 
 export type Storefront = {

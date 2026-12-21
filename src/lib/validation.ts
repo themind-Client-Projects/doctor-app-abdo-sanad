@@ -161,3 +161,25 @@ export function decimalToNumber(value: unknown): number {
   if (typeof value === "number") return value;
   return Number(value.toString());
 }
+
+/**
+ * The PATCH version of a create schema: every field optional, and one that was
+ * not sent stays not sent.
+ *
+ * `.partial()` alone does not do that. Zod applies a field's `.default()` even
+ * inside an optional, so a PATCH carrying one key wrote the defaults of all the
+ * others — hiding a specialty and showing it again moved it to the top of the
+ * owner's list, and a one-field edit of a package deleted every line of it.
+ */
+export function patchOf<S extends z.ZodRawShape>(schema: z.ZodObject<S>) {
+  const shape = Object.fromEntries(
+    Object.entries(schema.shape).map(([key, field]) => {
+      let inner = field as z.ZodType;
+      while (inner instanceof z.ZodDefault || inner instanceof z.ZodOptional) {
+        inner = inner.unwrap() as z.ZodType;
+      }
+      return [key, inner.optional()];
+    })
+  );
+  return z.object(shape).strict() as unknown as z.ZodType<Partial<z.output<z.ZodObject<S>>>>;
+}

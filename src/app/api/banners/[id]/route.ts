@@ -1,12 +1,12 @@
 import { prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
-import { parseBody } from "@/lib/validation";
+import { parseBody, patchOf } from "@/lib/validation";
 import { bannerFields } from "../route";
 
 type Ctx = { params: Promise<{ id: string }> };
 
-const updateSchema = bannerFields.partial().strict();
+const updateSchema = patchOf(bannerFields);
 
 export const GET = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params }) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;

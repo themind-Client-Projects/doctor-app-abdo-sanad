@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { parseBody } from "@/lib/validation";
+import { donorCode } from "@/lib/blood-donor";
 import { REQUESTER_FIELDS_MESSAGE, bloodType } from "@/server/services/blood-bank";
 
 /**
@@ -59,7 +60,8 @@ export const GET = withAuth({}, async (req, _ctx, identity) => {
       approvedAt: true,
       operationType: true,
       bagsNeeded: true,
-      donorName: true,
+      operationPlace: true,
+      donorId: true,
       createdAt: true,
       governorate: { select: { name: true } },
     },
@@ -77,7 +79,23 @@ export const GET = withAuth({}, async (req, _ctx, identity) => {
             available: donor.available,
           }
         : null,
-      requests: rows.filter((r) => r.requestType === "REQUESTER"),
+      // `donorName` stays with the staff: they may write the donor's full name
+      // there, and the patient is only ever shown the public code (#53).
+      requests: rows
+        .filter((r) => r.requestType === "REQUESTER")
+        .map((r) => ({
+          id: r.id,
+          status: r.status,
+          bloodType: r.bloodType,
+          governorate: r.governorate?.name ?? null,
+          area: r.area,
+          operationType: r.operationType,
+          operationPlace: r.operationPlace,
+          bagsNeeded: r.bagsNeeded,
+          donorId: r.donorId,
+          donorCode: r.donorId ? donorCode(r.donorId) : null,
+          createdAt: r.createdAt,
+        })),
     },
     { requestId }
   );

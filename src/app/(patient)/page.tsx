@@ -1,24 +1,24 @@
 'use client';
 
-import { useState, useMemo, Suspense } from 'react';
+import { useMemo, Suspense } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { FlexibleHeader } from '@/components/shared/flexible-header';
 import { PromoBanner } from '@/components/shared/promo-banner';
 import { HomeSearchBox } from '@/components/features/patient/home-search-box';
 import {
-  Bell,
-  Search,
   Stethoscope,
   PhoneCall,
   Home as HomeIcon,
   Syringe,
   BookOpen,
+  Calendar,
   Car,
   Droplet,
-  ChevronLeft,
   Activity,
   CheckCircle2,
+  Heart,
+  Shield,
   Star,
 } from 'lucide-react';
 import { DoctorBookingDrawer } from '@/components/shared/doctor-booking-drawer';
@@ -33,6 +33,10 @@ import { LoadError, loadFailed } from '@/components/shared/load-error';
 import { useDashboardData } from '@/hooks/use-dashboard-data';
 import { useMe } from '@/hooks/use-me';
 import { STALE_TIME } from '@/lib/request-cache';
+import { CitySelectorDrawer } from '@/components/features/patient/city-selector-drawer';
+import { useLocationStore } from '@/stores/patient/location.store';
+import { partnerPath } from '@/lib/channel-routes';
+import { isOwnImage } from '@/lib/image-src';
 
 /**
  * Tailwind cannot see a class name it did not find in the source, so a theme
@@ -66,14 +70,30 @@ const PLAN_ACCENTS: Record<string, { theme: string; iconBg: string; btn: string 
     iconBg: 'bg-rose-100 text-rose-600',
     btn: 'bg-rose-50 text-rose-600 hover:bg-rose-100',
   },
+  slate: {
+    theme: 'from-slate-100/60 to-white border-slate-200',
+    iconBg: 'bg-slate-200 text-slate-600',
+    btn: 'bg-slate-100 text-slate-700 hover:bg-slate-200',
+  },
 };
 
 const PLAN_ICONS: Record<string, React.ElementType> = {
   activity: Activity,
   star: Star,
   home: HomeIcon,
-  shield: CheckCircle2,
-  heart: Activity,
+  shield: Shield,
+  heart: Heart,
+  calendar: Calendar,
+};
+
+/** What the «شركاؤنا» strip reads of a partner. */
+type PartnerCard = {
+  id: string;
+  name: string;
+  type: string;
+  services: string[];
+  complex: { id: string; imageUrl?: string | null } | null;
+  doctorProfileId: string | null;
 };
 
 function RootLandingContent() {
@@ -85,9 +105,21 @@ function RootLandingContent() {
     isLoading: doctorsLoading,
     refetch: refetchDoctors,
   } = useDoctors({ limit: 4, channel: 'DIRECT' });
-  const { storefront } = useStorefront('DIRECT');
+  const {
+    storefront,
+    isLoading: storefrontLoading,
+    error: storefrontError,
+    refetch: refetchStorefront,
+  } = useStorefront('DIRECT');
+  // One request feeds the banners, the plans and the specialty chips, so one
+  // message covers all three. Silence here read as "no plans, no offers".
+  const storefrontFailed = loadFailed(
+    storefrontError,
+    storefront.banners.length + storefront.plans.length + storefront.specialties.length
+  );
+  const { selectedCity } = useLocationStore();
   // The real partner roster behind «شركاؤنا».
-  const { data: partnerRows } = useDashboardData<{ id: string; name: string }[]>({
+  const { data: partnerRows } = useDashboardData<PartnerCard[]>({
     url: '/api/public/partners',
     params: { channel: 'DIRECT', limit: '12' },
     staleTime: STALE_TIME.reference,
@@ -112,20 +144,30 @@ function RootLandingContent() {
       <FlexibleHeader 
         subtitle="مرحباً بك،" 
         icon={<Activity className="w-6 h-6" />} 
-        showWallet 
+        showWallet
+        // The doctors below follow the chosen city, so it has to be visible —
+        // and changeable — here.
+        showCitySelector
       />
 
       <main className="px-4 mt-5 space-y-8">
         {/* Search */}
-        <HomeSearchBox placeholder="ابحث عن أطباء، خدمات، أو باقات..." />
+        <HomeSearchBox placeholder="ابحث عن طبيب، تخصص، مختبر، صيدلية..." />
+
+        {storefrontFailed ? (
+          <LoadError message="تعذّر تحميل الإعلانات والباقات" onRetry={() => void refetchStorefront()} />
+        ) : null}
 
         {/* Ads Carousel */}
+        {storefrontLoading ? (
+          <div className="h-40 animate-pulse rounded-[2rem] bg-gray-100" />
+        ) : storefront.banners.length > 0 ? (
         <section>
           <div className="flex gap-4 overflow-x-auto hide-scrollbar snap-x pb-2">
             {storefront.banners.map((banner) => {
               const card = (
                 <>
-                  <Image src={banner.imageUrl} alt={banner.title} fill className="object-cover group-hover:scale-105 transition-transform duration-500" />
+                  <Image src={banner.imageUrl} alt={banner.title} fill unoptimized={!isOwnImage(banner.imageUrl)} className="object-cover group-hover:scale-105 transition-transform duration-500" />
                   <div className="absolute inset-0 bg-gradient-to-l from-emerald-900/80 via-emerald-800/60 to-transparent" />
 
                   <div className="relative z-10 flex flex-col justify-center max-w-[80%]">
@@ -146,6 +188,7 @@ function RootLandingContent() {
             })}
           </div>
         </section>
+        ) : null}
 
         {/* Categories Grid (7 items) */}
         <section>
@@ -197,7 +240,8 @@ function RootLandingContent() {
           />
         </section>
 
-        {/* Subscriptions & Packages */}
+        {/* Subscriptions & Packages — no heading over an empty strip */}
+        {storefront.plans.length > 0 ? (
         <section>
           <div className="flex justify-between items-center mb-4">
             <div className="flex items-center gap-2 min-w-0">
@@ -280,6 +324,7 @@ function RootLandingContent() {
             ))}
           </div>
         </section>
+        ) : null}
 
         {/* Specialties Filter */}
         <section className="-mx-4 mb-2">
@@ -295,7 +340,10 @@ function RootLandingContent() {
             <h3 className="text-base font-bold text-gray-800">
               {activeSpecialty === 'all' ? 'أطباء مقترحون' : 'الأطباء المتاحين'}
             </h3>
-            <Link href="/doctors" className="text-xs text-primary font-medium cursor-pointer">عرض الكل</Link>
+            {/* Carries the chosen specialty along. */}
+            <Link
+              href={activeSpecialty === 'all' ? '/doctors' : `/doctors?category=${encodeURIComponent(activeSpecialty)}`}
+              className="text-xs text-primary font-medium cursor-pointer">عرض الكل</Link>
           </div>
 
           <div className="flex flex-col gap-4">
@@ -315,7 +363,11 @@ function RootLandingContent() {
               // visit.
               [1, 2].map((i) => <div key={i} className="h-28 animate-pulse rounded-3xl border border-gray-100 bg-white" />)
             ) : (
-              <div className="text-center py-6 text-sm text-gray-500">لا يوجد أطباء متاحين حالياً في هذا التخصص.</div>
+              <div className="text-center py-6 text-sm text-gray-500">
+                لا يوجد أطباء متاحون حالياً
+                {activeSpecialty === 'all' ? '' : ' في هذا التخصص'}
+                {selectedCity ? ` في ${selectedCity}` : ''}.
+              </div>
             )}
           </div>
         </section>
@@ -331,16 +383,41 @@ function RootLandingContent() {
           <section className="pb-8">
             <h3 className="text-base font-bold text-gray-800 mb-4">شركاؤنا</h3>
             <div className="flex gap-5 overflow-x-auto hide-scrollbar pb-2">
-              {partners.map((partner) => (
-                <div key={partner.id} className="flex flex-col items-center gap-2 min-w-[70px]">
-                  <div className="w-16 h-16 bg-white border border-gray-100 rounded-full flex items-center justify-center shadow-sm">
-                    {/* `Partner` carries no logo column, so the type's own icon
-                        stands in rather than a picture of someone else. */}
-                    <Activity className="w-6 h-6 text-gray-300" />
+              {partners.map((partner) => {
+                const href = partnerPath('DIRECT', partner);
+                const card = (
+                  <>
+                    <div className="relative w-16 h-16 bg-white border border-gray-100 rounded-full flex items-center justify-center shadow-sm overflow-hidden">
+                      {/* Only a complex has a picture (صور المجمعات); for the
+                          rest `Partner` carries no logo, so an icon stands in
+                          rather than a picture of someone else. */}
+                      {partner.complex?.imageUrl ? (
+                        <Image
+                          src={partner.complex.imageUrl}
+                          alt=""
+                          fill
+                          sizes="64px"
+                          unoptimized={!isOwnImage(partner.complex.imageUrl)}
+                          className="object-cover"
+                        />
+                      ) : (
+                        <Activity className="w-6 h-6 text-gray-300" />
+                      )}
+                    </div>
+                    <span className="text-xs font-bold text-gray-600 text-center line-clamp-2">{partner.name}</span>
+                  </>
+                );
+                const className = 'flex flex-col items-center gap-2 min-w-[70px] max-w-[84px]';
+                return href ? (
+                  <Link key={partner.id} href={href} className={`${className} active:scale-95 transition-transform`}>
+                    {card}
+                  </Link>
+                ) : (
+                  <div key={partner.id} className={className}>
+                    {card}
                   </div>
-                  <span className="text-xs font-bold text-gray-600 text-center line-clamp-2">{partner.name}</span>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </section>
         ) : null}
@@ -353,6 +430,8 @@ function RootLandingContent() {
         onOpenChange={setDrawerOpen}
         channel="DIRECT"
       />
+
+      <CitySelectorDrawer />
     </div>
   );
 }

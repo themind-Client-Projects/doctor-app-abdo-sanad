@@ -1,10 +1,13 @@
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { APPOINTMENT_ROLES, AuthError, isPlatformRole, withAuth } from "@/lib/api-auth";
+import { APPOINTMENT_ROLES, AuthError, ROLES, isPlatformRole, withAuth } from "@/lib/api-auth";
 import type { Identity } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { nonEmpty, parseBody } from "@/lib/validation";
-import { startOfBaghdadDay } from "@/lib/time";
+import { slotInstant } from "@/lib/doctor-slots";
+import { SLOT_TAKEN, SlotError, assertBookable, lockDoctor, slotNote, slotTaken } from "@/server/services/appointments";
+import { appointmentChanged } from "@/server/services/patient-notices";
+import { cancelLinkedOrder } from "@/server/services/linked-orders";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -80,13 +83,50 @@ export const PATCH = withAuth<Ctx>({ roles: APPOINTMENT_ROLES }, async (req, { p
 
   const existing = await prisma.appointment.findUnique({
     where: { id },
-    select: { id: true, patientId: true, doctorId: true, date: true, time: true, status: true },
+    select: {
+      id: true, patientId: true, doctorId: true, date: true, time: true, status: true, type: true, orderId: true,
+    },
   });
   if (!existing) {
     return fail(ErrorCode.NOT_FOUND, 404, "الموعد غير موجود", { requestId });
   }
   if (!isPartyTo(existing, identity)) {
     throw new AuthError(403, "ليس لديك صلاحية");
+  }
+
+  // A patient may move their visit, and nothing else. `status` was open to
+  // them, so a patient could mark a visit completed that never happened.
+  // Cancelling has its own route, which also gives the money back.
+  const byPatient = identity.role === "PATIENT";
+  if (byPatient) {
+    const allowed = new Set(["date", "time"]);
+    if (Object.entries(input).some(([k, v]) => v !== undefined && !allowed.has(k))) {
+      throw new AuthError(403, "يمكنك تغيير وقت الموعد فقط");
+    }
+    const at = slotInstant(existing.date, existing.time) ?? existing.date;
+    if (existing.status !== "scheduled" || at.getTime() <= Date.now()) {
+      return fail(ErrorCode.BUSINESS_RULE_VIOLATION, 422, "لا يمكن تغيير موعد انتهى أو أُلغي", { requestId });
+    }
+    try {
+      await assertBookable({
+        doctorId: existing.doctorId,
+        type: existing.type,
+        source: null,
+        date: input.date ?? existing.date,
+        time: input.time ?? existing.time,
+      });
+    } catch (error) {
+      if (!(error instanceof SlotError)) throw error;
+      return fail(ErrorCode.BUSINESS_RULE_VIOLATION, error.status, error.message, { requestId });
+    }
+  }
+
+  // Its order was cancelled and refunded with it; reviving the visit alone would
+  // hold the doctor's time for a call nobody has paid for.
+  if (existing.orderId && existing.status === "cancelled" && input.status === "scheduled") {
+    return fail(ErrorCode.BUSINESS_RULE_VIOLATION, 422, "أُلغي هذا الموعد واسترجع المريض المبلغ — يُحجز من جديد", {
+      requestId,
+    });
   }
 
   // #45 — a reschedule must not land on a slot someone else holds. Same
@@ -99,27 +139,20 @@ export const PATCH = withAuth<Ctx>({ roles: APPOINTMENT_ROLES }, async (req, { p
 
   const appointment = await prisma.$transaction(async (tx) => {
     if (moving && status === "scheduled") {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"appointment:" + existing.doctorId}))`;
-      const dayStart = startOfBaghdadDay(date);
-      const taken = await tx.appointment.findFirst({
-        where: {
-          id: { not: id },
-          doctorId: existing.doctorId,
-          time,
-          date: { gte: dayStart, lt: new Date(dayStart.getTime() + 24 * 60 * 60 * 1000) },
-          status: "scheduled",
-          deletedAt: null,
-        },
-        select: { id: true },
-      });
-      if (taken) return null;
+      await lockDoctor(tx, existing.doctorId);
+      if (await slotTaken(tx, { doctorId: existing.doctorId, date, time, exceptId: id })) return null;
+      // The order that paid for it tells dispatch when the patient is expected.
+      if (existing.orderId) {
+        await tx.order.update({ where: { id: existing.orderId }, data: { notes: slotNote(date, time) } });
+      }
     }
     // Explicit allow-list — `undefined` leaves a column untouched in Prisma.
     return tx.appointment.update({
       where: { id },
       data: {
         type: input.type,
-        date: input.date,
+        // The visit's own instant, so every list can sort and compare by it.
+        date: input.date !== undefined || input.time !== undefined ? (slotInstant(date, time) ?? date) : undefined,
         time: input.time,
         status: input.status,
         notes: input.notes,
@@ -128,15 +161,31 @@ export const PATCH = withAuth<Ctx>({ roles: APPOINTMENT_ROLES }, async (req, { p
     });
   });
   if (!appointment) {
-    return fail(ErrorCode.DUPLICATE_RESOURCE, 409, "هذا الموعد محجوز — اختر وقتاً آخر", { requestId });
+    return fail(ErrorCode.DUPLICATE_RESOURCE, 409, SLOT_TAKEN, { requestId });
+  }
+
+  // What happened is told to the patient — whoever did it.
+  if (input.status === "cancelled" && existing.status !== "cancelled") {
+    // A call paid from the wallet: the order goes too, and the money comes back.
+    // The order's own notice covers it, refund and all.
+    const viaOrder = await cancelLinkedOrder(existing.orderId, identity.userId, "ألغى الطبيب الموعد");
+    if (!viaOrder) await appointmentChanged(id, "CANCELLED");
+  } else if (input.status === "completed" && existing.status !== "completed") {
+    await appointmentChanged(id, "COMPLETED");
+  } else if (moving && status === "scheduled") {
+    await appointmentChanged(id, "MOVED");
   }
 
   return ok(appointment, { requestId });
 });
 
-// DELETE /api/appointments/[id] — Cancel an appointment.
+// DELETE /api/appointments/[id] — remove an appointment entered by mistake.
+//
+// Platform staff only, and the row is kept. It was open to the patient and the
+// doctor and really deleted: a visit, its accepted fee and its voucher gone
+// with no trace. Cancelling is what they want, and has its own route.
 export const DELETE = withAuth<Ctx>(
-  { roles: APPOINTMENT_ROLES },
+  { roles: ROLES.OPERATIONS },
   async (req, { params }, identity) => {
     const requestId = req.headers.get("x-request-id") ?? undefined;
     const { id } = await params;
@@ -154,7 +203,7 @@ export const DELETE = withAuth<Ctx>(
       throw new AuthError(403, "ليس لديك صلاحية");
     }
 
-    await prisma.appointment.delete({ where: { id } });
+    await prisma.appointment.update({ where: { id }, data: { deletedAt: new Date() } });
 
     return ok({ message: "تم حذف الموعد" }, { requestId });
   }

@@ -1,13 +1,17 @@
 'use client';
 
 import { useState, useRef, useCallback, useMemo } from 'react';
+import Link from 'next/link';
 import { CalendarClock, MapPin, Check, X, Clock, Stethoscope, TestTubes, Building2, Activity, Star } from 'lucide-react';
 import { FlexibleHeader } from '@/components/shared/flexible-header';
 import { useDashboardData } from '@/hooks/use-dashboard-data';
 import { apiFetch, useMutation } from '@/hooks/use-mutation';
 import { formatCurrency, formatDate } from '@/lib/format';
 import { APPOINTMENT_TYPE_LABELS, SERVICE_TYPE_LABELS, labelOf } from '@/lib/labels';
-import { getBookingStatusConfig } from '@/components/features/patient/booking-status';
+import { getBookingStatusConfig, type BookingStatus } from '@/components/features/patient/booking-status';
+import { OrderProgress } from '@/components/features/patient/order-progress';
+import { LoadError } from '@/components/shared/load-error';
+import { freeSlots, type TakenSlot, type WorkingHours } from '@/lib/doctor-slots';
 
 import {
   Drawer,
@@ -44,13 +48,25 @@ type BookingCard = {
   kind: 'appointment' | 'order';
   /** `DoctorProfile.id` on an appointment card; null on an order. */
   doctorId?: string | null;
+  /** The order behind the card — what is tracked and rated. */
+  orderId: string | null;
+  /** The storefront its doctor is read in. */
+  channel: string;
+  /** `date` is when it was ordered, not when it happens. */
+  dateIsBooking: boolean;
+  statusLabel: string;
+  paid: boolean;
+  /** Decided by the server, so no button is offered that it will refuse. */
+  canCancel: boolean;
+  canReschedule: boolean;
+  rebookHref: string;
   providerName: string;
   subtitle: string;
   date: string;
   time: string | null;
   location: string;
   type: string;
-  status: 'confirmed' | 'pending' | 'completed' | 'cancelled';
+  status: BookingStatus;
   price: number | null;
   reference: string;
   source: string | null;
@@ -181,58 +197,48 @@ export default function BookingsPage() {
   const [cancelTarget, setCancelTarget] = useState<BookingCard | null>(null);
   const timeSectionRef = useRef<HTMLDivElement>(null);
 
-  // The doctor's own working week, for the booking being rescheduled. Replaces
-  // the May-2026 literal array: `/api/public/doctors/[id]` already returns
-  // `schedules`, one active row per weekday with real start and end times.
-  const { data: rescheduleDoctor } = useDashboardData<{
-    schedules: { dayOfWeek: number; startTime: string; endTime: string }[];
-  }>({
+  // The doctor's own working week and what is taken in it, for the booking
+  // being rescheduled — read in the storefront it was booked in, or a doctor
+  // sold only inside سند came back as «not found» and every day was disabled.
+  const {
+    data: rescheduleDoctor,
+    isLoading: loadingDoctor,
+    error: doctorError,
+    refetch: refetchDoctor,
+  } = useDashboardData<{ schedules: WorkingHours[]; booked?: TakenSlot[] }>({
     url: rescheduleTarget?.doctorId ? `/api/public/doctors/${rescheduleTarget.doctorId}` : '',
+    params: { channel: rescheduleTarget?.channel ?? 'DIRECT' },
     enabled: Boolean(rescheduleTarget?.doctorId),
   });
 
-  const scheduleFor = useCallback(
-    (d: Date) => rescheduleDoctor?.schedules?.find((r) => r.dayOfWeek === d.getDay()) ?? null,
+  /** Free half-hours only: this list used to offer taken slots, and this
+   *  morning's hours in the afternoon. The booking drawer's own rule. */
+  const freeOn = useCallback(
+    (d: Date) =>
+      freeSlots(
+        rescheduleDoctor?.schedules ?? [],
+        rescheduleDoctor?.booked ?? [],
+        `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+      ),
     [rescheduleDoctor]
   );
+  const timeSlots = useMemo(() => (date ? freeOn(date) : []), [date, freeOn]);
 
-  /** Half-hours inside the doctor's real window for the chosen day.
-   *
-   *  The 30-minute step is a default rather than a client decision, and
-   *  already-booked slots are not yet subtracted — but nothing here is
-   *  invented, which the previous twelve-slot array was. */
-  const timeSlots = useMemo(() => {
-    if (!date) return [];
-    const row = scheduleFor(date);
-    if (!row) return [];
-    const [sh, sm] = row.startTime.split(':').map(Number);
-    const [eh, em] = row.endTime.split(':').map(Number);
-    if ([sh, sm, eh, em].some((n) => Number.isNaN(n))) return [];
-    const out: string[] = [];
-    for (let mins = sh * 60 + sm; mins + 30 <= eh * 60 + em; mins += 30) {
-      out.push(`${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`);
-    }
-    return out;
-  }, [date, scheduleFor]);
-
-  /** The next 60 days this doctor actually works — drives the calendar. */
+  /** The next 60 days with a free time — as far as the doctor's taken slots
+   *  are sent for. */
   const availableDates = useMemo(() => {
-    if (!rescheduleDoctor?.schedules?.length) return [];
     const days: Date[] = [];
     const start = new Date();
     start.setHours(0, 0, 0, 0);
     for (let i = 0; i < 60; i += 1) {
       const d = new Date(start);
       d.setDate(start.getDate() + i);
-      if (scheduleFor(d)) days.push(d);
+      if (freeOn(d).length > 0) days.push(d);
     }
     return days;
-  }, [rescheduleDoctor, scheduleFor]);
-
-  const isDateAvailable = useCallback(
-    (d: Date) => scheduleFor(d) !== null,
-    [scheduleFor]
-  );
+  }, [freeOn]);
+  const availableKeys = useMemo(() => new Set(availableDates.map((d) => d.toDateString())), [availableDates]);
+  const isDateAvailable = useCallback((d: Date) => availableKeys.has(d.toDateString()), [availableKeys]);
 
   const openReschedule = (booking: BookingCard) => {
     setRescheduleTarget(booking);
@@ -282,6 +288,11 @@ export default function BookingsPage() {
       onSuccess: () => {
         invalidate('/api/v1/me');
         void refetch();
+      },
+      // «محجوز»: someone took it while the drawer was open — show what is left.
+      onError: () => {
+        setSelectedTime(null);
+        void refetchDoctor();
       },
     }
   );
@@ -391,7 +402,7 @@ export default function BookingsPage() {
           )}
 
           {!isLoading && !error && bookings.map((booking) => {
-            const statusConfig = getStatusConfig(booking.status);
+            const statusConfig = getStatusConfig(booking.status, booking.statusLabel);
             const isUpcoming = activeTab === 'upcoming';
 
             return (
@@ -432,7 +443,10 @@ export default function BookingsPage() {
                 <div className="bg-gray-50/80 p-3.5 rounded-2xl mb-4 border border-gray-100 space-y-2.5">
                   <div className="flex items-center gap-2 text-sm text-gray-700 font-semibold">
                     <CalendarClock className="w-4 h-4 text-primary flex-shrink-0" />
-                    <span>{formatDate(booking.date)}{booking.time ? `، ${booking.time}` : ''}</span>
+                    <span>
+                      {booking.dateIsBooking ? 'تاريخ الطلب: ' : ''}
+                      {formatDate(booking.date)}{booking.time ? `، ${booking.time}` : ''}
+                    </span>
                   </div>
                   <div className="flex items-center gap-2 text-sm text-gray-700 font-semibold">
                     <MapPin className="w-4 h-4 text-primary flex-shrink-0" />
@@ -447,9 +461,12 @@ export default function BookingsPage() {
                     </div>
                     <span className="text-sm font-bold text-primary">
                       {booking.price === null ? '—' : formatCurrency(booking.price)}
+                      {booking.paid ? <span className="ms-1 text-[10px] font-bold text-emerald-600">مدفوع</span> : null}
                     </span>
                   </div>
                 </div>
+
+                {booking.kind === 'order' ? <OrderProgress orderId={booking.id} /> : null}
 
                 {/* Action Buttons */}
                 {isUpcoming ? (
@@ -468,7 +485,7 @@ export default function BookingsPage() {
                         القسيمة
                       </a>
                     ) : null}
-                    {booking.kind === 'appointment' ? (
+                    {booking.canReschedule ? (
                       <div
                         role="button"
                         tabIndex={0}
@@ -479,32 +496,39 @@ export default function BookingsPage() {
                         إعادة جدولة
                       </div>
                     ) : null}
-                    <div
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => openCancel(booking)}
-                      onKeyDown={(e) => e.key === 'Enter' && openCancel(booking)}
-                      className="flex-1 bg-red-50 hover:bg-red-100 text-red-600 border border-red-100 py-3 rounded-xl text-sm font-bold transition-colors text-center cursor-pointer select-none"
-                    >
-                      إلغاء الحجز
-                    </div>
+                    {booking.canCancel ? (
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => openCancel(booking)}
+                        onKeyDown={(e) => e.key === 'Enter' && openCancel(booking)}
+                        className="flex-1 bg-red-50 hover:bg-red-100 text-red-600 border border-red-100 py-3 rounded-xl text-sm font-bold transition-colors text-center cursor-pointer select-none"
+                      >
+                        إلغاء الحجز
+                      </div>
+                    ) : (
+                      <p className="flex-1 py-2 text-center text-xs font-medium leading-relaxed text-gray-500">
+                        لا يُلغى من التطبيق في هذه المرحلة — تواصل مع خدمة العملاء
+                      </p>
+                    )}
                   </div>
                 ) : (
                   <>
-                    {booking.kind === 'order' && booking.canRate ? (
+                    {booking.canRate && booking.orderId ? (
                       <RateOrder
-                        orderId={booking.id}
+                        orderId={booking.orderId}
                         initial={booking.rating}
                         onRated={() => void refetch()}
                       />
                     ) : null}
-                    <div
-                      role="button"
-                      tabIndex={0}
-                      className="w-full bg-white border-2 border-primary/20 text-primary hover:bg-primary hover:text-white py-2.5 rounded-xl text-sm font-bold transition-colors text-center cursor-pointer select-none"
+                    {/* The button had no handler: the same doctor, or the same
+                        service, in the storefront it was booked from. */}
+                    <Link
+                      href={booking.rebookHref}
+                      className="block w-full bg-white border-2 border-primary/20 text-primary hover:bg-primary hover:text-white py-2.5 rounded-xl text-sm font-bold transition-colors text-center cursor-pointer select-none"
                     >
                       حجز مرة أخرى
-                    </div>
+                    </Link>
                   </>
                 )}
               </div>
@@ -542,6 +566,16 @@ export default function BookingsPage() {
             </DrawerHeader>
 
             <div className="px-5 py-4 flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-6" style={{ WebkitOverflowScrolling: 'touch' }}>
+              {doctorError && !rescheduleDoctor ? (
+                <LoadError message="تعذّر تحميل أوقات الطبيب" onRetry={() => void refetchDoctor()} />
+              ) : loadingDoctor && !rescheduleDoctor ? (
+                <div className="h-14 rounded-2xl bg-gray-100 animate-pulse" />
+              ) : rescheduleTarget && availableDates.length === 0 ? (
+                <p className="rounded-2xl bg-amber-50 p-4 text-sm font-bold text-amber-700">
+                  لا مواعيد متاحة لهذا الطبيب حالياً
+                </p>
+              ) : null}
+
               {/* Calendar */}
               <div>
                 <h4 className="font-bold text-gray-800 mb-3 flex items-center gap-2 text-base">

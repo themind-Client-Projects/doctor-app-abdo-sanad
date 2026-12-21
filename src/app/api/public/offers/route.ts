@@ -4,8 +4,9 @@ import { prisma } from "@/lib/prisma";
 import { withPublic } from "@/lib/api-auth";
 import { ok } from "@/lib/api-response";
 import { parseQuery } from "@/lib/validation";
-import { SERVICE_TYPE_LABELS } from "@/lib/labels";
 import { quoteService } from "@/server/services/pricing";
+import { sellsIn } from "@/server/services/channel-pool";
+import { LIVE_SERVICE_STATUSES, SERVICE_TYPE_LABELS } from "@/lib/labels";
 
 /**
  * GET /api/public/offers — العروض الطبية.
@@ -15,6 +16,11 @@ import { quoteService } from "@/server/services/pricing";
  * set one, the standing discount, the offer, the contract floor. The card used
  * to compute its own "after" from the platform price, while the checkout
  * applied no offer at all: two prices, neither the one shown.
+ *
+ * An offer on «كل الخدمات» has no single "before": it is shown by its discount
+ * alone, with null prices — unless its provider sells exactly one priced
+ * service, and then that is the price. It used to be dropped, so a discount the
+ * checkout was already giving was advertised nowhere.
  *
  * #52 — only APPROVED offers are shown (a provider's waits for the admin), and
  * each says what kind of provider runs it, for the owner's chips:
@@ -27,8 +33,6 @@ import { quoteService } from "@/server/services/pricing";
 
 const querySchema = z.object({
   channel: z.enum(["DIRECT", "SANAD", "COMPLEX"]).default("DIRECT"),
-  /** A `ServiceType` member — the category chips filter on this. */
-  service: z.string().trim().optional(),
   governorate: z.string().trim().optional(),
   limit: z.coerce.number().int().min(1).max(100).default(40),
 });
@@ -81,7 +85,7 @@ function providerKindOf(
 
 export const GET = withPublic(async (req) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
-  const { channel, service, governorate, limit } = parseQuery(
+  const { channel, governorate, limit } = parseQuery(
     req.nextUrl.searchParams,
     querySchema,
   );
@@ -93,8 +97,25 @@ export const GET = withPublic(async (req) => {
     startDate: { lte: now },
     endDate: { gte: now },
     // A NULL channel is a platform-wide campaign — it runs in every storefront.
-    OR: [{ channel }, { channel: null }],
-    ...(governorate ? { partner: { governorate: { name: governorate } } } : {}),
+    AND: [
+      { OR: [{ channel }, { channel: null }] },
+      // The platform's own offers apply everywhere, so choosing a city keeps
+      // them. A provider's is shown only while a patient can reach them here:
+      // the card opens their page, which a paused provider does not have.
+      {
+        OR: [
+          { partnerId: null },
+          {
+            partner: {
+              status: "ACTIVE",
+              deletedAt: null,
+              AND: [sellsIn(channel)],
+              ...(governorate ? { governorate: { name: governorate } } : {}),
+            },
+          },
+        ],
+      },
+    ],
   };
 
   const rows = await prisma.campaign.findMany({
@@ -116,8 +137,11 @@ export const GET = withPublic(async (req) => {
           name: true,
           type: true,
           rating: true,
-          totalTasks: true,
           address: true,
+          serviceConfigs: {
+            where: { status: { in: [...LIVE_SERVICE_STATUSES] } },
+            select: { serviceType: true },
+          },
           governorate: { select: { name: true } },
           // A doctor's public profile is keyed by DoctorProfile.id, not by
           // the Partner id — without it an offer card has nowhere to lead.
@@ -134,18 +158,35 @@ export const GET = withPublic(async (req) => {
     },
   });
 
+  const priced = new Set(
+    (
+      await prisma.priceConfig.findMany({
+        where: { isActive: true },
+        select: { serviceType: true },
+      })
+    ).map((p) => p.serviceType),
+  );
+
+  /** The one service whose price the card can honestly show, if there is one. */
+  const cards = rows.map((c) => {
+    const targets = Array.isArray(c.targetServices)
+      ? (c.targetServices as ServiceType[])
+      : [];
+    if (targets.length > 0) return { c, targets, quoted: targets[0] };
+    const sold = (c.partner?.serviceConfigs ?? [])
+      .map((s) => s.serviceType)
+      .filter((s) => priced.has(s));
+    return { c, targets, quoted: sold.length === 1 ? sold[0] : null };
+  });
+
   // The checkout's own price for each card: no patient, so no membership or
   // coupon — the price anyone pays.
   const quotes = await Promise.all(
-    rows.map(async (c) => {
-      const targets = Array.isArray(c.targetServices)
-        ? (c.targetServices as string[])
-        : [];
-      const primary = targets[0] as ServiceType | undefined;
-      if (!primary) return null;
+    cards.map(async ({ c, quoted }) => {
+      if (!quoted) return null;
       try {
         return await quoteService({
-          serviceType: primary,
+          serviceType: quoted,
           source: channel,
           partnerId: c.partner?.id ?? null,
         });
@@ -155,23 +196,21 @@ export const GET = withPublic(async (req) => {
     }),
   );
 
-  const data = rows
-    .map((c, i) => {
-      const targets = Array.isArray(c.targetServices)
-        ? (c.targetServices as string[])
-        : [];
-      const primary = targets[0] as ServiceType | undefined;
+  const data = cards
+    .map(({ c, targets, quoted }, i) => {
       const quote = quotes[i];
       const oldPrice = quote ? Number(quote.subtotal) : null;
       const newPrice = quote ? Number(quote.totalAmount) : null;
       const value = Number(c.discountValue);
+      const isPercent = c.discountType === "PERCENTAGE";
 
-      // Shown as "خصم N%", so a fixed-amount campaign is converted rather than
-      // printed as a raw dinar figure in a percent badge.
+      // Shown as "خصم N%", so a fixed-amount campaign is converted where there
+      // is a price to convert it against, and stays an amount where there is
+      // none.
       const discountPercent =
         oldPrice && oldPrice > 0 && newPrice !== null
           ? Math.round(((oldPrice - newPrice) / oldPrice) * 100)
-          : c.discountType === "PERCENTAGE"
+          : isPercent
             ? Math.round(value)
             : null;
 
@@ -188,14 +227,22 @@ export const GET = withPublic(async (req) => {
         partnerType: c.partner?.type ?? null,
         providerKind: providerKindOf(c.partner),
         doctorProfileId: c.partner?.user?.doctorProfile?.id ?? null,
+        complexId: c.partner?.ownedComplex?.id ?? null,
         location: c.partner?.governorate?.name ?? c.partner?.address ?? null,
-        rating: c.partner?.rating ?? null,
-        reviews: c.partner?.totalTasks ?? null,
-        serviceType: primary ?? null,
-        category: primary ? (SERVICE_TYPE_LABELS[primary] ?? primary) : null,
+        /** 0 is "not rated yet", not a bad score — so it is not sent as one. */
+        rating: c.partner?.rating ? c.partner.rating : null,
+        /** The service the two prices are for; null means «كل الخدمات». */
+        serviceType: quoted,
+        category: quoted ? (SERVICE_TYPE_LABELS[quoted] ?? quoted) : null,
+        allServices: targets.length === 0,
+        /** How many more services the offer covers besides the priced one. */
+        moreServices: Math.max(0, targets.length - 1),
         oldPrice,
         newPrice,
         discountPercent,
+        discountAmount: !quote && !isPercent ? value : null,
+        /** What the checkout actually took off that price, and why. */
+        applied: quote ? quote.appliedCampaign?.id === c.id : value > 0,
         // Ceil, so an offer with six hours left reads "ينتهي خلال يوم" rather
         // than "0" — which looks expired while it is still live.
         expiresInDays: Math.max(
@@ -205,15 +252,17 @@ export const GET = withPublic(async (req) => {
         endDate: c.endDate,
       };
     })
-    // A card with no price cannot show the before/after it is built around.
-    .filter((o) => o.oldPrice !== null)
+    // An offer naming a service that has no price cannot be booked at all.
+    .filter((o) => o.allServices || o.oldPrice !== null)
     // An offer that discounts nothing at checkout — outrun by a bigger one, or
     // held up by the provider's contract floor — would advertise a saving
     // the patient never gets.
     .filter(
       (o) =>
-        o.newPrice !== null && o.oldPrice !== null && o.newPrice < o.oldPrice,
-    );
+        o.applied &&
+        (o.newPrice === null || o.oldPrice === null || o.newPrice < o.oldPrice),
+    )
+    .map(({ applied: _applied, ...card }) => card);
 
   // The chips, derived from what is actually on offer — a category that filters
   // to nothing is worse than one that is absent.

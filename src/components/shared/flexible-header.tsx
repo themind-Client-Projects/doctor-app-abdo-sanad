@@ -35,7 +35,8 @@ export function FlexibleHeader({
   onBack,
 }: FlexibleHeaderProps) {
   const router = useRouter();
-  const { selectedCity, openCitySelector } = useLocationStore();
+  const { selectedCity, hasChosenCity, openCitySelector } = useLocationStore();
+  const cityLabel = selectedCity ?? (hasChosenCity ? 'كل المدن' : 'اختر مدينتك');
   const { user, balance, isSignedIn, isLoading, error } = useMe();
 
   // A caller-supplied title always wins ("أطباء بغداد", "المختبرات"). Only when
@@ -86,7 +87,7 @@ export function FlexibleHeader({
                 className="flex items-center gap-1 text-xs font-bold text-[#10b981] hover:text-[#10b981]/80 transition-colors bg-[#eaf6ef] px-3 py-2 rounded-full shrink-0 border border-[#10b981]/10"
               >
                 <MapPin className="w-3.5 h-3.5" />
-                {selectedCity ? selectedCity : 'اختر مدينتك'}
+                {cityLabel}
                 <ChevronDown className="w-3 h-3 ms-0.5" />
               </button>
             )}
@@ -124,7 +125,7 @@ export function FlexibleHeader({
                 className="flex items-center gap-1 text-xs font-bold text-[#10b981] hover:text-[#10b981]/80 transition-colors bg-[#eaf6ef] px-3 py-2 rounded-full shrink-0 border border-[#10b981]/10"
               >
                 <MapPin className="w-3.5 h-3.5" />
-                {selectedCity ? selectedCity : 'اختر مدينتك'}
+                {cityLabel}
                 <ChevronDown className="w-3 h-3 ms-0.5" />
               </button>
             )}

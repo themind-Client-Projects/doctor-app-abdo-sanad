@@ -1,58 +1,38 @@
-import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
-import { ok } from "@/lib/api-response";
+import { ErrorCode, fail, ok } from "@/lib/api-response";
+import { weeklyHoursSchema } from "@/lib/doctor-hours";
 import { parseBody } from "@/lib/validation";
+import { readDoctorHours, replaceDoctorHours } from "@/server/services/doctor-hours";
 
 type Ctx = { params: Promise<{ id: string }> };
 
-// `doctorId` always comes from the route param and is deliberately absent, so a
-// body can no longer write onto another doctor.
-const scheduleEntrySchema = z
-  .object({
-    dayOfWeek: z
-      .number({ message: "يوم غير صالح" })
-      .int({ message: "يوم غير صالح" })
-      .min(0, { message: "يوم غير صالح" })
-      .max(6, { message: "يوم غير صالح" }),
-    startTime: z.string({ message: "وقت غير صالح" }).min(1, { message: "وقت غير صالح" }),
-    endTime: z.string({ message: "وقت غير صالح" }).min(1, { message: "وقت غير صالح" }),
-    isActive: z.boolean().optional(),
-  })
-  .strict();
-
-const updateScheduleSchema = z
-  .object({
-    schedules: z.array(scheduleEntrySchema).min(1, { message: "قائمة الجداول غير صالحة" }),
-  })
-  .strict();
+/**
+ * A doctor's working hours, set by the administrator.
+ *
+ * `id` is a `Partner.id`, as everywhere under /api/partners; the hours hang off
+ * `DoctorProfile`, reached through the account the two share.
+ */
+async function doctorOf(partnerId: string): Promise<string | null> {
+  const partner = await prisma.partner.findFirst({
+    where: { id: partnerId, deletedAt: null, type: "DOCTOR" },
+    select: { user: { select: { doctorProfile: { select: { id: true } } } } },
+  });
+  return partner?.user.doctorProfile?.id ?? null;
+}
 
 export const GET = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params }) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
-  const { id } = await params;
-  const data = await prisma.doctorSchedule.findMany({ where: { doctorId: id } });
-  return ok(data, { requestId });
+  const doctorId = await doctorOf((await params).id);
+  if (!doctorId) return fail(ErrorCode.NOT_FOUND, 404, "ليس طبيباً", { requestId });
+  return ok(await readDoctorHours(doctorId), { requestId });
 });
 
-// PUT — Replace the whole schedule.
-//
-// This used to deleteMany and then .map over `schedules` with no validation and
-// no transaction: a malformed body wiped the existing schedule and then 500'd,
-// leaving the doctor with no schedule at all. The body is now validated before
-// anything is deleted, and the delete + insert run as one transaction so a
-// failure rolls the delete back. Entries are also allow-listed, so `doctorId`
-// in the body can no longer write onto another doctor.
+// PUT — replace the week. An empty list is allowed: it means no hours.
 export const PUT = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params }) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
-  const { id } = await params;
-  const { schedules } = await parseBody(req, updateScheduleSchema);
-
-  const rows = schedules.map((s) => ({ ...s, doctorId: id }));
-
-  const [, data] = await prisma.$transaction([
-    prisma.doctorSchedule.deleteMany({ where: { doctorId: id } }),
-    prisma.doctorSchedule.createMany({ data: rows }),
-  ]);
-
-  return ok(data, { requestId });
+  const { schedules } = await parseBody(req, weeklyHoursSchema);
+  const doctorId = await doctorOf((await params).id);
+  if (!doctorId) return fail(ErrorCode.NOT_FOUND, 404, "ليس طبيباً", { requestId });
+  return ok(await replaceDoctorHours(doctorId, schedules), { requestId });
 });

@@ -1,17 +1,23 @@
 import { z } from "zod";
 import { tripColumns, tripFieldsSchema } from "@/lib/trip-fields";
 import { isKnownGovernorate } from "@/server/services/field-work";
-import type { Prisma } from "@prisma/client";
+import type { OrderSource, OrderStatus, Prisma, ServiceType } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { BAGHDAD_TZ } from "@/lib/time";
+import { slotInstant } from "@/lib/doctor-slots";
+import { doctorProfilePath } from "@/lib/channel-routes";
+import { bookAgainPath } from "@/lib/rebook-path";
 import { withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { SERVICE_TYPE_LABELS, isServiceLive } from "@/lib/labels";
 import { nonEmpty, parseBody, serviceTypeSchema } from "@/lib/validation";
+import { intakeSchema } from "@/lib/intake";
 import { consumeEntitlement } from "@/server/services/membership";
-import { PROVIDER_SLOT } from "@/lib/order-slots";
+import { PATIENT_MAY_CANCEL, PROVIDER_SLOT } from "@/lib/order-slots";
 import { priceOrder } from "@/server/services/orders";
 import { InsufficientBalance, payOrderFromWallet } from "@/server/services/patient-wallet";
+import { SLOT_TAKEN, SlotError, assertBookable, lockDoctor, slotNote, slotTaken } from "@/server/services/appointments";
+import type { AppointmentType } from "@/server/services/appointment-quote";
+import { appointmentChanged, orderChanged } from "@/server/services/patient-notices";
 
 /**
  * GET /api/v1/me/bookings — حجوزاتي, both kinds in one list.
@@ -28,25 +34,38 @@ import { InsufficientBalance, payOrderFromWallet } from "@/server/services/patie
 
 /** Order statuses that mean the job is over, either way. */
 const ORDER_TERMINAL = ["COMPLETED", "CANCELLED"] as const;
-/** Appointment statuses likewise. */
-const APPT_TERMINAL = ["completed", "cancelled", "no_show"];
 
-/** Both vocabularies collapse to what the card actually renders. */
-function toCardStatus(raw: string): "confirmed" | "pending" | "completed" | "cancelled" {
-  switch (raw) {
-    case "COMPLETED":
-    case "completed":
-      return "completed";
-    case "CANCELLED":
-    case "cancelled":
-    case "no_show":
-      return "cancelled";
-    case "NEW":
-    case "scheduled":
-      return "pending";
-    default:
-      return "confirmed";
-  }
+type CardStatus = "confirmed" | "pending" | "completed" | "cancelled" | "elapsed" | "missed";
+type CardState = { status: CardStatus; label: string };
+
+/**
+ * Where an order has got to, in the patient's words. Six different stages all
+ * read «مؤكد» — a driver at the door looked the same as a job nobody had
+ * started.
+ */
+const ORDER_STATE: Record<OrderStatus, CardState> = {
+  NEW: { status: "pending", label: "بانتظار القبول" },
+  ACCEPTED: { status: "confirmed", label: "تم القبول" },
+  ASSIGNED: { status: "confirmed", label: "تم تعيين مقدم الخدمة" },
+  IN_TRANSIT: { status: "confirmed", label: "في الطريق إليك" },
+  ARRIVED: { status: "confirmed", label: "وصل مقدم الخدمة" },
+  IN_PROGRESS: { status: "confirmed", label: "قيد التنفيذ" },
+  DELAYED: { status: "pending", label: "معلّق مؤقتاً" },
+  COMPLETED: { status: "completed", label: "مكتمل" },
+  CANCELLED: { status: "cancelled", label: "ملغي" },
+};
+
+/**
+ * An appointment's state. Every one read «بانتظار التأكيد» until it ended,
+ * though nothing confirms an appointment: with الحجز الإلكتروني on, booking IS
+ * the confirmation, and the voucher says so. Off, an employee still calls.
+ */
+function appointmentState(raw: string, over: boolean, instant: boolean): CardState {
+  if (raw === "completed") return { status: "completed", label: "مكتمل" };
+  if (raw === "cancelled") return { status: "cancelled", label: "ملغي" };
+  if (raw === "no_show") return { status: "missed", label: "لم يتم الحضور" };
+  if (over) return { status: "elapsed", label: "انتهى وقت الموعد" };
+  return instant ? { status: "confirmed", label: "مؤكد" } : { status: "pending", label: "بانتظار التأكيد" };
 }
 
 /**
@@ -59,43 +78,19 @@ function toCardStatus(raw: string): "confirmed" | "pending" | "completed" | "can
  * saying so. `truncated` now tells the client to send them to the paged lists,
  * `/api/v1/me/orders` and `/api/v1/me/appointments`.
  */
-
-/**
- * Is this appointment's day already behind us, in Baghdad?
- *
- * `a.date.getTime() < Date.now()` filed a visit booked for TODAY under
- * «السابقة» from one minute past midnight, because `Appointment.date` is the
- * day at midnight and the clock passes it immediately — so a patient with a
- * 10:30 appointment saw «0 حجوزات قادمة» on the morning of the visit, and the
- * card sat under the past tab beside last month's.
- *
- * Compared as calendar days in Baghdad rather than as instants: the clinic's
- * day is the unit here, and `time` is a separate free-text column that is not
- * reliably parseable.
- */
-const BAGHDAD_DAY = new Intl.DateTimeFormat("en-CA", {
-  timeZone: BAGHDAD_TZ,
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-});
-
-function isBeforeToday(date: Date): boolean {
-  return BAGHDAD_DAY.format(date) < BAGHDAD_DAY.format(new Date());
-}
-
 const CARD_LIMIT = 50;
 
 export const GET = withAuth({}, async (req, _ctx, identity) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
+  const now = Date.now();
 
-  const [appointments, orders] = await Promise.all([
+  const [appointments, orders, instantFlag] = await Promise.all([
     prisma.appointment.findMany({
       where: { patientId: identity.userId, deletedAt: null },
       orderBy: { date: "desc" },
       take: CARD_LIMIT + 1,
       select: {
-        id: true, date: true, time: true, status: true, price: true, type: true, doctorId: true,
+        id: true, date: true, time: true, status: true, price: true, type: true, doctorId: true, source: true,
         doctor: {
           select: {
             specialty: { select: { name: true } },
@@ -103,27 +98,37 @@ export const GET = withAuth({}, async (req, _ctx, identity) => {
               select: {
                 name: true,
                 governorate: { select: { name: true } },
-                partner: { select: { address: true } },
+                partner: {
+                  select: { address: true, channels: { where: { status: { not: "SUSPENDED" } }, select: { channel: true } } },
+                },
               },
             },
+          },
+        },
+        order: {
+          select: {
+            id: true, orderNumber: true, status: true, totalAmount: true, paymentStatus: true,
+            feedbacks: { where: { patientId: identity.userId }, select: { rating: true }, take: 1 },
           },
         },
       },
     }),
     prisma.order.findMany({
-      where: { patientId: identity.userId, deletedAt: null },
+      // An order that holds an appointment is that appointment's card. Listing
+      // both showed one visit twice.
+      where: { patientId: identity.userId, deletedAt: null, appointment: { is: null } },
       orderBy: { createdAt: "desc" },
       take: CARD_LIMIT + 1,
       select: {
-        id: true, orderNumber: true, serviceType: true, status: true, source: true,
+        id: true, orderNumber: true, serviceType: true, status: true, source: true, paymentStatus: true,
         totalAmount: true, createdAt: true, address: true, area: true,
         governorate: { select: { name: true } },
         // All six provider slots. The doctor and the driver were missing, so a
         // consultation the patient booked through this very handler came back
         // reading «قيد الإسناد» — assigned, and shown as unassigned.
-        assignedDoctor: { select: { name: true } },
+        assignedDoctor: { select: { name: true, user: { select: { doctorProfile: { select: { id: true } } } } } },
         assignedLab: { select: { name: true } },
-        assignedPharmacy: { select: { name: true } },
+        assignedPharmacy: { select: { id: true, name: true } },
         assignedNurse: { select: { name: true } },
         assignedRadiology: { select: { name: true } },
         assignedDriver: { select: { name: true } },
@@ -136,24 +141,39 @@ export const GET = withAuth({}, async (req, _ctx, identity) => {
         },
       },
     }),
+    prisma.featureFlag.findUnique({ where: { key: "booking.electronic_booking" }, select: { isEnabled: true } }),
   ]);
+  const instant = instantFlag?.isEnabled ?? false;
 
   type Card = {
     id: string;
     kind: "appointment" | "order";
+    /** The order behind the card: rated, and tracked, by this id. */
+    orderId: string | null;
     doctorId?: string | null;
+    /** The storefront the doctor is read in when rescheduling. */
+    channel: OrderSource;
     providerName: string;
     subtitle: string;
+    /** The day it is FOR. An order has none — see `dateIsBooking`. */
     date: string;
+    /** True when `date` is when the order was placed, not when it happens. */
+    dateIsBooking: boolean;
     time: string | null;
     location: string;
     type: string;
-    status: ReturnType<typeof toCardStatus>;
+    status: CardStatus;
+    statusLabel: string;
     price: number | null;
+    paid: boolean;
     reference: string;
     source: string | null;
     isPast: boolean;
     sortAt: string;
+    canCancel: boolean;
+    canReschedule: boolean;
+    /** Where «حجز مرة أخرى» leads: the same doctor, or the same service. */
+    rebookHref: string;
     /** Only a completed ORDER can be rated — appointments carry no feedback row. */
     canRate: boolean;
     /** The patient's own rating, 1-5, or null. */
@@ -170,33 +190,53 @@ export const GET = withAuth({}, async (req, _ctx, identity) => {
 
   // The extra row fetched above exists only to detect truncation; it must not
   // reach the feed, or the cap would silently become 51.
-  const cards: Card[] = [
-    ...appointments.slice(0, CARD_LIMIT).map((a) => ({
+  const visits = appointments.slice(0, CARD_LIMIT).map((a): Card => {
+    const at = slotInstant(a.date, a.time) ?? a.date;
+    const over = at.getTime() <= now;
+    const live = a.status === "scheduled" && !over;
+    // An old row has no storefront on it: read the doctor where they are sold.
+    const sold = a.doctor?.user.partner?.channels.map((c) => c.channel) ?? [];
+    const channel = a.source ?? (sold.includes("DIRECT") ? "DIRECT" : (sold[0] ?? "DIRECT"));
+    const price = a.order?.totalAmount ?? a.price;
+    return {
       id: a.id,
-      kind: "appointment" as const,
+      kind: "appointment",
+      orderId: a.order?.id ?? null,
       /** `DoctorProfile.id` — the reschedule drawer needs it to read this
        *  doctor's real working week instead of offering invented dates. */
       doctorId: a.doctorId,
+      channel,
       providerName: a.doctor?.user.name ?? "طبيب",
       subtitle: a.doctor?.specialty?.name ?? "استشارة طبية",
       date: a.date.toISOString(),
+      dateIsBooking: false,
       time: a.time,
       location: a.doctor?.user.partner?.address ?? a.doctor?.user.governorate?.name ?? "",
       type: "doctor",
       appointmentType: a.type,
-      status: toCardStatus(a.status),
-      price: a.price === null ? null : Number(a.price),
-      reference: a.id.slice(-8).toUpperCase(),
-      source: null,
-      isPast: APPT_TERMINAL.includes(a.status) || isBeforeToday(a.date),
-      sortAt: a.date.toISOString(),
-      canRate: false,
-      rating: null,
-    })),
-    ...orders.slice(0, CARD_LIMIT).map((o) => ({
+      ...labelled(appointmentState(a.status, over, instant)),
+      price: price === null ? null : Number(price),
+      paid: a.order?.paymentStatus === "PAID",
+      reference: (a.order?.orderNumber ?? a.id).slice(-8).toUpperCase(),
+      source: a.source,
+      isPast: !live,
+      sortAt: at.toISOString(),
+      canCancel: live && (!a.order || isCancellable(a.order.status)),
+      canReschedule: live,
+      rebookHref: doctorProfilePath(channel, a.doctorId),
+      canRate: a.order?.status === "COMPLETED",
+      rating: a.order?.feedbacks[0]?.rating ?? null,
+    };
+  });
+
+  const jobs = orders.slice(0, CARD_LIMIT).map((o): Card => {
+    const doctorProfileId = o.assignedDoctor?.user.doctorProfile?.id;
+    return {
       id: o.id,
-      kind: "order" as const,
+      kind: "order",
+      orderId: o.id,
       doctorId: null,
+      channel: o.source,
       // Whichever provider was assigned; unassigned orders are still real
       // bookings and must not vanish from the list.
       //
@@ -215,27 +255,36 @@ export const GET = withAuth({}, async (req, _ctx, identity) => {
       subtitle: SERVICE_TYPE_LABELS[o.serviceType] ?? o.serviceType,
       appointmentType: null,
       date: o.createdAt.toISOString(),
+      dateIsBooking: true,
       time: null,
       location: [o.governorate?.name, o.area, o.address].filter(Boolean).join(" - "),
       type: o.serviceType,
-      status: toCardStatus(o.status),
+      ...labelled(ORDER_STATE[o.status]),
       price: o.totalAmount === null ? null : Number(o.totalAmount),
+      paid: o.paymentStatus === "PAID",
       reference: o.orderNumber.slice(-8).toUpperCase(),
       source: o.source,
       isPast: (ORDER_TERMINAL as readonly string[]).includes(o.status),
       sortAt: o.createdAt.toISOString(),
+      canCancel: isCancellable(o.status),
+      canReschedule: false,
+      rebookHref: doctorProfileId
+        ? doctorProfilePath(o.source, doctorProfileId)
+        : bookAgainPath(o.source, o.serviceType),
       canRate: o.status === "COMPLETED",
       rating: o.feedbacks[0]?.rating ?? null,
-    })),
-  ];
+    };
+  });
 
-  // Upcoming ascending (soonest first) and past descending (most recent first)
-  // — a single sort direction would bury tomorrow's appointment under last
-  // year's, or vice versa.
-  const upcoming = cards
-    .filter((c) => !c.isPast)
-    .sort((a, b) => a.sortAt.localeCompare(b.sortAt));
-  const past = cards
+  // «القادمة»: visits first, soonest at the top — they have a time to be at —
+  // then the open orders, newest first. Sorting both by one column put a
+  // month-old order above tomorrow's appointment, because an order only has the
+  // day it was placed.
+  const upcoming = [
+    ...visits.filter((c) => !c.isPast).sort((a, b) => a.sortAt.localeCompare(b.sortAt)),
+    ...jobs.filter((c) => !c.isPast).sort((a, b) => b.sortAt.localeCompare(a.sortAt)),
+  ];
+  const past = [...visits, ...jobs]
     .filter((c) => c.isPast)
     .sort((a, b) => b.sortAt.localeCompare(a.sortAt));
 
@@ -251,6 +300,10 @@ export const GET = withAuth({}, async (req, _ctx, identity) => {
     { requestId }
   );
 });
+
+const labelled = (s: CardState) => ({ status: s.status, statusLabel: s.label });
+
+const isCancellable = (status: OrderStatus) => (PATIENT_MAY_CANCEL as readonly string[]).includes(status);
 
 /* ─────────────────────────────────────────────────────────────
  * POST /api/v1/me/bookings — الحجز
@@ -273,6 +326,12 @@ export const GET = withAuth({}, async (req, _ctx, identity) => {
  *      discovers it later.
  * ───────────────────────────────────────────────────────────── */
 
+/** Which appointment a consultation is, when it is booked at a time. */
+const CONSULT_TYPE: Partial<Record<ServiceType, AppointmentType>> = {
+  IN_PERSON_CONSULT: "IN_PERSON",
+  ONLINE_CONSULT: "ONLINE",
+};
+
 const createBookingSchema = z
   .object({
     serviceType: serviceTypeSchema,
@@ -294,6 +353,20 @@ const createBookingSchema = z
      * `payOrderFromWallet` decides, not the client.
      */
     payFromWallet: z.boolean().default(false),
+    /** What the patient chose that has no column: a taxi's car, its passengers. */
+    intake: intakeSchema.optional(),
+    /**
+     * The doctor's time this consultation is for. Held as an `Appointment` tied
+     * to the order: it used to travel as a sentence in `notes`, so nothing kept
+     * a second patient out of it.
+     */
+    slot: z
+      .object({
+        date: z.string().pipe(z.coerce.date({ message: "التاريخ غير صالح" })),
+        time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, { message: "الوقت غير صالح" }),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 
@@ -317,6 +390,10 @@ export const POST = withAuth({}, async (req, _ctx, identity) => {
     });
   }
 
+  // Kept apart from `patient`: inside the transaction below TypeScript no longer
+  // remembers that both were checked.
+  const contact = { name: patient.name, phone: patient.phone };
+
   const provider = await prisma.partner.findFirst({
     where: { id: input.providerId, deletedAt: null },
     select: {
@@ -324,10 +401,12 @@ export const POST = withAuth({}, async (req, _ctx, identity) => {
       type: true,
       status: true,
       channels: { select: { channel: true, status: true } },
+      complexId: true,
       serviceConfigs: {
         where: { serviceType: input.serviceType },
         select: { status: true },
       },
+      user: { select: { doctorProfile: { select: { id: true } } } },
     },
   });
   if (!provider) {
@@ -341,9 +420,12 @@ export const POST = withAuth({}, async (req, _ctx, identity) => {
 
   // Sells through this storefront? A Sanad-only doctor must not take a booking
   // made from the public app, and vice versa.
-  const inChannel = provider.channels.some(
-    (c) => c.channel === input.source && c.status !== "SUSPENDED"
-  );
+  // A member of a complex sells there without a channel row of their own — the
+  // same rule as `sellsIn`, which the lists read.
+  const row = provider.channels.find((c) => c.channel === input.source);
+  const inChannel = row
+    ? row.status !== "SUSPENDED"
+    : input.source === "COMPLEX" && provider.complexId !== null;
   if (!inChannel) {
     return fail(ErrorCode.BUSINESS_RULE_VIOLATION, 422, "مقدم الخدمة لا يعمل ضمن هذه الواجهة", {
       requestId,
@@ -370,11 +452,32 @@ export const POST = withAuth({}, async (req, _ctx, identity) => {
     return fail(ErrorCode.INVALID_REFERENCE, 422, "محافظة الوجهة غير موجودة", { requestId });
   }
 
-  const order = await prisma.order.create({
+  // A consultation at a time: check the time, then hold it with the order.
+  const consult = CONSULT_TYPE[input.serviceType];
+  const doctorId = provider.user.doctorProfile?.id ?? null;
+  const held = input.slot && consult && doctorId ? { ...input.slot, type: consult, doctorId } : null;
+  if (input.slot && !held) {
+    return fail(ErrorCode.BUSINESS_RULE_VIOLATION, 422, "هذه الخدمة لا تُحجز بموعد", { requestId });
+  }
+  if (held) {
+    try {
+      await assertBookable({ ...held, source: input.source });
+    } catch (error) {
+      if (!(error instanceof SlotError)) throw error;
+      return fail(ErrorCode.BUSINESS_RULE_VIOLATION, error.status, error.message, { requestId });
+    }
+  }
+
+  const booked = await prisma.$transaction(async (tx) => {
+    if (held) {
+      await lockDoctor(tx, held.doctorId);
+      if (await slotTaken(tx, held)) return null;
+    }
+    const order = await tx.order.create({
     data: {
       patientId: patient.id,
-      patientName: patient.name,
-      patientPhone: patient.phone,
+      patientName: contact.name,
+      patientPhone: contact.phone,
       serviceType: input.serviceType,
       source: input.source,
       status: "NEW",
@@ -383,7 +486,8 @@ export const POST = withAuth({}, async (req, _ctx, identity) => {
       governorateId: input.governorateId ?? patient.governorateId,
       area: input.area ?? patient.area,
       address: input.address ?? null,
-      notes: input.notes ?? null,
+      notes: held ? [slotNote(held.date, held.time), input.notes].filter(Boolean).join(" — ") : (input.notes ?? null),
+      intake: input.intake as Prisma.InputJsonValue | undefined,
       ...tripColumns(input),
       [slot]: provider.id,
       timeline: {
@@ -398,7 +502,25 @@ export const POST = withAuth({}, async (req, _ctx, identity) => {
       },
     },
     select: { id: true, orderNumber: true },
+    });
+    const appointment = held
+      ? await tx.appointment.create({
+          data: {
+            doctorId: held.doctorId,
+            patientId: patient.id,
+            type: held.type,
+            date: slotInstant(held.date, held.time) ?? held.date,
+            time: held.time,
+            source: input.source,
+            orderId: order.id,
+          },
+          select: { id: true },
+        })
+      : null;
+    return { order, appointmentId: appointment?.id ?? null };
   });
+  if (!booked) return fail(ErrorCode.DUPLICATE_RESOURCE, 409, SLOT_TAKEN, { requestId });
+  const { order, appointmentId } = booked;
 
   // Priced server-side. A failure here leaves a NEW unpriced order rather than
   // losing the booking — operations can price it by hand, and the patient is
@@ -436,6 +558,17 @@ export const POST = withAuth({}, async (req, _ctx, identity) => {
     ? await consumeEntitlement({ userId: identity.userId, serviceType: input.serviceType })
     : null;
 
+  if (entitlement?.consumed) {
+    await prisma.order.update({ where: { id: order.id }, data: { entitlementId: entitlement.entitlementId } });
+  }
+  // The voucher prints the fee, so the appointment carries the same figure.
+  if (appointmentId && priced) {
+    await prisma.appointment.update({
+      where: { id: appointmentId },
+      data: { price: priced.totalAmount, feeAcceptedAt: new Date() },
+    });
+  }
+
   // Wallet payment is best-effort and never blocks the booking: the service is
   // still ordered if the balance is short, and the patient pays another way.
   let paid = false;
@@ -449,9 +582,13 @@ export const POST = withAuth({}, async (req, _ctx, identity) => {
     }
   }
 
+  if (appointmentId) await appointmentChanged(appointmentId, "BOOKED", `#${order.orderNumber.slice(-8)}`);
+  else await orderChanged(order.id, "PLACED");
+
   return ok(
     {
       id: order.id,
+      appointmentId,
       orderNumber: order.orderNumber,
       status: "NEW",
       serviceType: input.serviceType,

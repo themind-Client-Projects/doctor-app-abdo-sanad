@@ -48,10 +48,13 @@ export function useInfiniteList<T>({
   }
   const filterKey = query.toString();
 
+  /**
+   * The request in flight, or null. It is also the loading flag: a separate
+   * boolean was cleared by whichever request finished last, including one that
+   * had been superseded.
+   */
   const abortRef = useRef<AbortController | null>(null);
   const mountedRef = useRef(true);
-  // Guards against a sentinel that fires repeatedly while a page is in flight.
-  const loadingRef = useRef(false);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -63,8 +66,11 @@ export function useInfiniteList<T>({
 
   const fetchPage = useCallback(
     async (nextCursor: string | null, replace: boolean) => {
-      if (loadingRef.current) return;
-      loadingRef.current = true;
+      // A sentinel fires repeatedly, so scrolling waits its turn. A filter
+      // change never does: it used to be dropped while the first page was in
+      // flight, and /labs?governorate=البصرة highlighted البصرة over a list of
+      // Baghdad labs.
+      if (!replace && abortRef.current) return;
 
       abortRef.current?.abort();
       const controller = new AbortController();
@@ -81,8 +87,9 @@ export function useInfiniteList<T>({
 
         const res = await fetch(`${url}?${qs}`, { signal: controller.signal });
         const body = (await res.json().catch(() => null)) as Page<T> | null;
-        if (!res.ok) throw new Error(body ? "فشل في تحميل البيانات" : "فشل في تحميل البيانات");
-        if (!mountedRef.current) return;
+        if (!res.ok) throw new Error("فشل في تحميل البيانات");
+        // Superseded after the response arrived: aborting cannot recall it.
+        if (!mountedRef.current || abortRef.current !== controller) return;
 
         const rows = body?.data ?? [];
         // Replace on a filter change, append on a scroll — appending after a
@@ -93,12 +100,15 @@ export function useInfiniteList<T>({
       } catch (err) {
         // An abort is a cancellation, not a failure.
         if (err instanceof DOMException && err.name === "AbortError") return;
-        if (mountedRef.current) setError(err instanceof Error ? err.message : "خطأ غير معروف");
+        if (mountedRef.current && abortRef.current === controller) setError(err instanceof Error ? err.message : "خطأ غير معروف");
       } finally {
-        loadingRef.current = false;
-        if (mountedRef.current) {
-          setIsLoading(false);
-          setIsLoadingMore(false);
+        // Only the current request may say that loading is over.
+        if (abortRef.current === controller) {
+          abortRef.current = null;
+          if (mountedRef.current) {
+            setIsLoading(false);
+            setIsLoadingMore(false);
+          }
         }
       }
     },
@@ -114,7 +124,7 @@ export function useInfiniteList<T>({
   }, [fetchPage]);
 
   const loadMore = useCallback(() => {
-    if (!hasMore || loadingRef.current) return;
+    if (!hasMore || abortRef.current) return;
     void fetchPage(cursor, false);
   }, [hasMore, cursor, fetchPage]);
 

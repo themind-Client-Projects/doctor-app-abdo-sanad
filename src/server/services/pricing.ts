@@ -453,3 +453,34 @@ export async function redeemCoupon(
 
   return "$transaction" in client ? client.$transaction(run) : run(client as Prisma.TransactionClient);
 }
+
+/**
+ * What a LIST shows for a consultation, from rows it has already read.
+ *
+ * `quoteService` for one provider asks several questions of the database, too
+ * many to ask for a hundred cards. This keeps to what the admin edits on the
+ * price itself — the channel's price, the switch, the standing discount — and
+ * the doctor's own price. An offer or the patient's membership can only make
+ * the booking cheaper, and the booking screen shows that figure.
+ */
+export function listedPrice(
+  config: {
+    basePrice: Decimal;
+    sanadPrice: Decimal | null;
+    complexPrice: Decimal | null;
+    discountPercent: Decimal | null;
+    isActive: boolean;
+  } | null,
+  source: OrderSource,
+  own: Decimal | null
+): Decimal | null {
+  if (!config?.isActive) return null;
+  const base =
+    own ??
+    (source === "SANAD" ? config.sanadPrice : source === "COMPLEX" ? config.complexPrice : null) ??
+    config.basePrice;
+  const off = config.discountPercent?.greaterThan(0)
+    ? base.times(config.discountPercent).dividedBy(100).toDecimalPlaces(MONEY_DP, D.ROUND_DOWN)
+    : new D(0);
+  return base.minus(off);
+}

@@ -5,7 +5,11 @@ import {
   channelPath,
   channelPrefix,
   doctorProfilePath,
+  offerPath,
+  offersPath,
+  partnerPath,
   storefrontCategories,
+  surgeriesPath,
 } from "@/lib/channel-routes";
 
 /**
@@ -70,6 +74,42 @@ describe("storefront categories", () => {
     for (const href of Object.values(direct)) {
       expect(href.startsWith("/sanad")).toBe(false);
     }
+  });
+});
+
+describe("an offer card leads to where the offer is usable", () => {
+  it.each([
+    [{ partnerType: "DOCTOR", doctorProfileId: "d1" }, "/sanad/doctors/profile/d1"],
+    [{ partnerType: "PHARMACY", partnerId: "p1" }, "/sanad/pharmacies/p1"],
+    [{ partnerType: "DOCTOR", complexId: "c1" }, "/complexes/c1"],
+    [
+      { partnerType: "LAB", partnerId: "l1", clinic: "مختبر", serviceType: "LAB_TEST" },
+      `/sanad/labs?q=${encodeURIComponent("مختبر")}`,
+    ],
+    [{ serviceType: "SURGERY" }, "/services/surgeries?channel=SANAD"],
+    // The platform's «كل الخدمات»: no provider and no service.
+    [{}, "/sanad"],
+  ])("%j → %s", (offer, expected) => expect(offerPath("SANAD", offer)).toBe(expected));
+
+  it("keeps each storefront's own offers and surgery price", () => {
+    expect(offersPath("DIRECT")).toBe("/services/offers");
+    expect(offersPath("SANAD")).toBe("/sanad/offers");
+    expect(surgeriesPath("DIRECT")).toBe("/services/surgeries");
+  });
+});
+
+describe("a partner card is a link only when there is a page", () => {
+  const base = { id: "p1", name: "سالم" };
+  it("opens the partner's own page, or their list on them", () => {
+    expect(partnerPath("DIRECT", { ...base, type: "DOCTOR", doctorProfileId: "d1" })).toBe("/doctors/profile/d1");
+    expect(partnerPath("DIRECT", { ...base, type: "DOCTOR", complex: { id: "c1" } })).toBe("/complexes/c1");
+    expect(partnerPath("DIRECT", { ...base, type: "NURSE", services: ["PHYSIOTHERAPY"] })).toBe(
+      `/physiotherapy?q=${encodeURIComponent("سالم")}`
+    );
+  });
+  it("is null for a driver, and for a provider selling nothing", () => {
+    expect(partnerPath("DIRECT", { ...base, type: "DRIVER", services: [] })).toBeNull();
+    expect(partnerPath("DIRECT", { ...base, type: "NURSE", services: [] })).toBeNull();
   });
 });
 

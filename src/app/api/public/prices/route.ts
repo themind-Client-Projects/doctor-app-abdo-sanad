@@ -1,49 +1,60 @@
 import { z } from "zod";
-import { prisma } from "@/lib/prisma";
-import { withPublic } from "@/lib/api-auth";
+import { withMaybeAuth } from "@/lib/api-auth";
 import { ok } from "@/lib/api-response";
+import { TRIP_TYPES } from "@/lib/trip-fields";
 import { parseQuery, serviceTypeSchema } from "@/lib/validation";
+import { PricingError, quoteService } from "@/server/services/pricing";
 
 /**
  * GET /api/public/prices — what a service costs in a given storefront.
  *
- * `PriceConfig` has a row per `ServiceType` with a base, a سند and a complex
- * price, and every one of them is real and admin-editable. Nothing public
- * exposed it except the doctors endpoints, which read the consultation rows
- * for their own quote — so every other patient screen that needed to show a
- * price wrote one into its source instead. تكسي سند advertised three tiers at
- * 5,000 / 12,000 / 15,000 while the single real TAXI row says 7,500 (6,000 in
- * سند), and حجز العمليات did the same for surgery.
+ * The figure comes from `quoteService()`, the same function that prices the
+ * order. This route used to read `PriceConfig` by itself and left out two
+ * things the admin edits beside the price: a switched-off service still showed
+ * a fare, and a standing discount was charged but never advertised.
  *
- * The channel precedence here is the one `quoteService()` applies when the
- * order is actually placed, so a screen cannot advertise a number the checkout
- * then contradicts.
+ * `partnerId` adds what is particular to one provider (their own offer, their
+ * contract's floor). A signed-in patient's membership is counted too, so the
+ * figure shown before «تأكيد» is the one the booking records.
  */
 
 const querySchema = z.object({
   service: serviceTypeSchema,
   channel: z.enum(["DIRECT", "SANAD", "COMPLEX"]).default("DIRECT"),
+  partnerId: z.string().trim().min(1).max(60).optional(),
+  /** ROUND_TRIP is two trips at the fare. Ignored for any other service. */
+  tripType: z.enum(TRIP_TYPES).optional(),
 });
 
-export const GET = withPublic(async (req) => {
+export const GET = withMaybeAuth(async (req, _ctx, identity) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
-  const { service, channel } = parseQuery(req.nextUrl.searchParams, querySchema);
+  const { service, channel, partnerId, tripType } = parseQuery(req.nextUrl.searchParams, querySchema);
 
-  const row = await prisma.priceConfig.findUnique({
-    where: { serviceType: service },
-    select: { basePrice: true, sanadPrice: true, complexPrice: true },
-  });
-
-  // `null`, not 0 — an unpriced service is not a free one, and the caller must
-  // be able to say "السعر غير محدد" rather than advertising nothing to pay.
-  if (!row) return ok({ serviceType: service, channel, price: null }, { requestId });
-
-  const price =
-    channel === "SANAD"
-      ? (row.sanadPrice ?? row.basePrice)
-      : channel === "COMPLEX"
-        ? (row.complexPrice ?? row.basePrice)
-        : row.basePrice;
-
-  return ok({ serviceType: service, channel, price }, { requestId });
+  try {
+    const quote = await quoteService({
+      serviceType: service,
+      source: channel,
+      partnerId: partnerId ?? null,
+      tripType: tripType ?? null,
+      userId: identity?.role === "PATIENT" ? identity.userId : null,
+    });
+    return ok(
+      {
+        serviceType: service,
+        channel,
+        available: true,
+        price: Number(quote.totalAmount),
+        /** Before the discount; equal to `price` when there is none. */
+        listPrice: Number(quote.subtotal),
+      },
+      { requestId }
+    );
+  } catch (error) {
+    // No price row, or one the admin switched off. `null`, not 0 — an unpriced
+    // service is not a free one.
+    if (error instanceof PricingError && error.code === "NO_PRICE") {
+      return ok({ serviceType: service, channel, available: false, price: null, listPrice: null }, { requestId });
+    }
+    throw error;
+  }
 });

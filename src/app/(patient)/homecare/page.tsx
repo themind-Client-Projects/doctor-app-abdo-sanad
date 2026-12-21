@@ -1,14 +1,20 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { HeartHandshake, Stethoscope } from 'lucide-react';
 import { FlexibleHeader } from '@/components/shared/flexible-header';
 import { HomecareReservationForm } from '@/components/forms/homecare-reservation-form';
 import { useDashboardData } from '@/hooks/use-dashboard-data';
 import { STALE_TIME } from '@/lib/request-cache';
+import { readHomecareDraft } from '@/lib/homecare-draft';
 
 export default function HomecarePage() {
   const [activeTab, setActiveTab] = useState<'nursing' | 'doctor'>('nursing');
+  // Returning from sign-in opens the tab whose form was left waiting.
+  useEffect(() => {
+    const draft = readHomecareDraft();
+    if (draft) setActiveTab(draft.type);
+  }, []);
   const { data: banners } = useDashboardData<{ id: string; title: string; imageUrl: string }[]>({
     url: '/api/public/banners',
     params: { placement: 'HOMECARE' },

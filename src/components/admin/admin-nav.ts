@@ -28,6 +28,7 @@ import {
   Crown,
   TicketPercent,
   Inbox,
+  Package,
 } from "lucide-react";
 
 /**
@@ -63,6 +64,7 @@ export const ADMIN_NAV: AdminNavGroup[] = [
       { label: "الخدمات", href: "/admin/services", icon: FileText, ready: true },
       { label: "الأسعار", href: "/admin/pricing", icon: Tags, ready: true },
       { label: "العمولات والنسب", href: "/admin/commissions", icon: Percent, ready: true },
+      { label: "منتجات الصيدليات", href: "/admin/products", icon: Package, ready: true },
       { label: "المجمعات الطبية", href: "/admin/complexes", icon: Building2, ready: true },
       // #41/#54 — providers' photos and price lists awaiting approval.
       { label: "اعتماد الصور", href: "/admin/files", icon: ImageIcon, ready: true },

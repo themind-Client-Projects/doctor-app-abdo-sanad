@@ -3,9 +3,10 @@
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { ArrowLeftRight, Ban, Check, Eye, MapPin, Pause, X } from "lucide-react";
+import { ArrowLeftRight, Ban, Check, Eye, FileText, MapPin, Pause, X } from "lucide-react";
 import { TripDestinationDialog, type TripOrder } from "@/components/features/orders/trip-destination-dialog";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
+import { OrderRequestDetails, hasRequestDetails } from "@/components/features/orders/order-request-details";
 import { allowedActions, useOrderActions } from "@/hooks/use-order-actions";
 import { DataTable, type Column } from "@/components/data/data-table";
 import { Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
@@ -50,6 +51,7 @@ type Order = {
   paymentMethod: string;
   paymentStatus: string;
   notes: string | null;
+  intake: unknown;
   createdAt: string;
   governorate: { name: string } | null;
   destinationGovernorateId: string | null;
@@ -95,6 +97,7 @@ function OrdersScreen() {
   const [transferring, setTransferring] = useState<Order | null>(null);
   const [targetEmployee, setTargetEmployee] = useState("");
   const [creating, setCreating] = useState(false);
+  const [reading, setReading] = useState<Order | null>(null);
 
   const close = useCallback(() => {
     setRejecting(null);
@@ -103,6 +106,8 @@ function OrdersScreen() {
     setReason("");
     setTargetEmployee("");
   }, []);
+
+  const closeReading = useCallback(() => setReading(null), []);
 
   const refresh = useCallback(() => void refetch(), [refetch]);
   const actions = useOrderActions(refresh);
@@ -316,6 +321,13 @@ function OrdersScreen() {
                 </IconAction>
               ) : null}
 
+              {/* Read before accepting: the form is why the patient wrote. */}
+              {hasRequestDetails(r) ? (
+                <IconAction label={`ما كتبه المريض في الطلب ${r.orderNumber.slice(-8)}`} onClick={() => setReading(r)}>
+                  <FileText size={15} />
+                </IconAction>
+              ) : null}
+
               {/* #40 — the call centre confirms a trip's destination. */}
               {r.serviceType === "TAXI" && r.status !== "COMPLETED" && r.status !== "CANCELLED" ? (
                 <IconAction
@@ -440,6 +452,21 @@ function OrdersScreen() {
             maxLength={500}
           />
         </Field>
+      </FormDialog>
+
+      <FormDialog
+        open={reading !== null}
+        readOnly
+        title="ما كتبه المريض"
+        description={
+          reading
+            ? `#${reading.orderNumber.slice(-8)} · ${reading.patientName} · ${labelOf(SERVICE_TYPE_LABELS, reading.serviceType)}`
+            : undefined
+        }
+        onClose={closeReading}
+        onSubmit={closeReading}
+      >
+        {reading ? <OrderRequestDetails order={reading} className="text-sm" /> : null}
       </FormDialog>
 
       {creating ? (

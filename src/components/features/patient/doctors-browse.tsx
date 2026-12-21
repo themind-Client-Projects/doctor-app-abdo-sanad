@@ -10,8 +10,8 @@
  */
 'use client';
 
-import { useState, useMemo, Suspense } from 'react';
-import { Search, Filter } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Search } from 'lucide-react';
 import Link from 'next/link';
 import { FlexibleHeader } from '@/components/shared/flexible-header';
 
@@ -29,20 +29,13 @@ import { useStorefront, type Channel } from '@/hooks/use-storefront';
 import { useFeatureFlags } from '@/hooks/use-feature-flags';
 import { useDashboardData } from '@/hooks/use-dashboard-data';
 import { LoadError, loadFailed } from '@/components/shared/load-error';
-
-/** Cover images live in /public and are keyed by position — the DB stores no
- *  complex artwork, so cycling them keeps the strip looking designed rather
- *  than showing a broken image for every complex. */
-// COMPLEX_COVERS removed. Three PNGs in /public handed out by LIST POSITION —
-// `COMPLEX_COVERS[i % 3]` — so the photo on a complex card belonged to
-// whichever complex happened to sit at that index, and reordering the list
-// silently reassigned the buildings. `MedicalComplex` has no image column at
-// all, so there is nothing to show; a gradient says nothing false.
+import { matchesArabic } from '@/lib/arabic-search';
 
 type ComplexAd = {
   id: string;
   name: string;
-  location?: string;
+  location: string;
+  address: string;
   complex: { id: string; name: string; imageUrl?: string | null } | null;
 };
 
@@ -58,7 +51,9 @@ export function DoctorsBrowse({ channel = 'DIRECT' }: { channel?: Channel }) {
   // #48 — «يُعرضان كـ تبويبين منفصلين في أعلى الصفحة: التبويب الأول (المراكز
   // والمجمعات المشتركة)، والتبويب الثاني (الأطباء حسب الاختصاص)». In the
   // owner's order, the first tab first.
-  const [tab, setTab] = useState<'complexes' | 'doctors'>('complexes');
+  // A link carrying a specialty is about doctors, so it opens on theirs.
+  const { searchQuery, category, page, setPage } = useFilters();
+  const [tab, setTab] = useState<'complexes' | 'doctors'>(category === 'all' ? 'complexes' : 'doctors');
 
   // The switch changes the CHANNEL, so the pool and the quoted price move
   // together — showing Sanad prices against non-Sanad doctors would advertise
@@ -81,10 +76,34 @@ export function DoctorsBrowse({ channel = 'DIRECT' }: { channel?: Channel }) {
     refetch: refetchComplexes,
   } = useDashboardData<ComplexAd[]>({
     url: '/api/public/partners',
-    params: { channel: activeChannel, complexesOnly: 'true', limit: '50' },
+    params: { channel: activeChannel, complexesOnly: 'true', limit: '100' },
   });
   const { drawerOpen, setDrawerOpen, selectedDoctor, openBooking } = useBookingDrawer();
   const { selectedCity } = useLocationStore();
+
+  // The search box and the city sit above BOTH tabs, and on this one — the tab
+  // the page opens on — neither did anything.
+  const complexes = useMemo(
+    () =>
+      (complexAds ?? []).filter(
+        (c) =>
+          (!selectedCity || c.location === selectedCity) &&
+          matchesArabic([c.complex?.name, c.name, c.location, c.address], searchQuery)
+      ),
+    [complexAds, selectedCity, searchQuery]
+  );
+  const narrowed = Boolean(searchQuery.trim() || selectedCity);
+
+  // Another city is another list, so it is read from its first page. Subscribed
+  // rather than compared across renders: the stored city arrives after the
+  // first paint, and that is not the patient choosing one.
+  useEffect(
+    () =>
+      useLocationStore.subscribe((now, before) => {
+        if (now.selectedCity !== before.selectedCity && page > 1) setPage(1);
+      }),
+    [page, setPage]
+  );
 
   return (
     <div className="flex flex-col min-h-screen bg-gray-50/50 pb-24 font-sans">
@@ -100,10 +119,7 @@ export function DoctorsBrowse({ channel = 'DIRECT' }: { channel?: Channel }) {
 
         {/* Search Bar */}
         <div className="relative max-w-md mx-auto flex gap-2">
-          <SearchInput className="flex-1" placeholder="ابحث عن طبيب، تخصص، منطقة..." />
-          <button className="w-12 h-[52px] bg-white rounded-2xl border border-gray-200 shadow-sm flex items-center justify-center text-gray-600 flex-shrink-0 active:scale-95 transition-transform hover:border-primary/50 hover:text-primary">
-            <Filter className="w-5 h-5" />
-          </button>
+          <SearchInput className="flex-1" placeholder={tab === 'complexes' ? 'ابحث عن مركز أو مجمع...' : 'ابحث عن طبيب، تخصص، منطقة...'} />
         </div>
       </div>
 
@@ -112,7 +128,10 @@ export function DoctorsBrowse({ channel = 'DIRECT' }: { channel?: Channel }) {
           <section className="px-4">
             <button
               type="button"
-              onClick={() => setSanadOn((v) => !v)}
+              onClick={() => {
+                setSanadOn((v) => !v);
+                if (page > 1) setPage(1);
+              }}
               aria-pressed={sanadOn}
               className={`w-full flex items-center justify-between gap-3 rounded-2xl border p-4 text-right transition-colors ${
                 sanadOn ? 'border-primary bg-primary/5' : 'border-gray-200 bg-white hover:border-gray-300'
@@ -165,19 +184,31 @@ export function DoctorsBrowse({ channel = 'DIRECT' }: { channel?: Channel }) {
 
         {tab === 'complexes' ? (
           <section className="px-4 space-y-3">
-            {complexesError ? (
+            {loadFailed(complexesError, (complexAds ?? []).length) ? (
               <LoadError message="تعذّر تحميل المراكز" onRetry={() => void refetchComplexes()} />
             ) : complexesLoading ? (
               [1, 2, 3].map((i) => <div key={i} className="h-24 rounded-3xl bg-white border border-gray-100 animate-pulse" />)
-            ) : (complexAds ?? []).length === 0 ? (
-              <p className="rounded-3xl border border-dashed border-gray-200 bg-white p-8 text-center text-sm text-gray-500">
-                لا مراكز مشتركة في هذا القسم بعد
-              </p>
+            ) : complexes.length === 0 ? (
+              <div className="rounded-3xl border border-dashed border-gray-200 bg-white p-8 text-center text-sm text-gray-500">
+                <p>{narrowed ? 'لا مراكز تطابق بحثك' : 'لا مراكز مشتركة في هذا القسم بعد'}</p>
+                {/* The same search may well be a doctor's name. */}
+                {narrowed && totalCount > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => setTab('doctors')}
+                    className="mt-3 rounded-xl bg-primary/10 px-4 py-2 text-sm font-bold text-primary"
+                  >
+                    عرض الأطباء المطابقين ({totalCount})
+                  </button>
+                ) : null}
+              </div>
             ) : (
-              (complexAds ?? []).map((complex) => (
+              complexes.map((complex) => (
                 <Link
                   key={complex.id}
-                  href={`/complexes/${complex.complex?.id ?? complex.id}`}
+                  // The storefront travels with the link, or a complex sold only
+                  // in سند opened as «غير متاح».
+                  href={`/complexes/${complex.complex?.id ?? complex.id}${activeChannel === 'SANAD' ? '?channel=SANAD' : ''}`}
                   className="relative flex h-32 items-end overflow-hidden rounded-3xl p-5 shadow-sm active:scale-[0.99] transition-transform"
                 >
                   <div className="absolute inset-0 bg-gradient-to-br from-primary/80 via-primary/60 to-emerald-500/60" />

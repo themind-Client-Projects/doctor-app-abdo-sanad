@@ -4,12 +4,23 @@ import { ProviderBrowse } from '@/components/features/patient/provider-browse';
 export default function Page() {
   return (
     <ProviderBrowse
-      serviceType="LAB_TEST"
       channel="SANAD"
       title="المختبرات والأشعة — سند"
       subtitle="احجز فحوصاتك الطبية بدقة وسهولة"
-      searchPlaceholder="ابحث عن مختبر أو تحليل..."
-      emptyTitle="لا توجد مختبرات"
+      sections={[
+        {
+          serviceType: 'LAB_TEST',
+          label: 'المختبرات',
+          searchPlaceholder: 'ابحث باسم المختبر أو المنطقة...',
+          emptyTitle: 'لا توجد مختبرات',
+        },
+        {
+          serviceType: 'RADIOLOGY',
+          label: 'مراكز الأشعة',
+          searchPlaceholder: 'ابحث باسم المركز أو المنطقة...',
+          emptyTitle: 'لا توجد مراكز أشعة',
+        },
+      ]}
     />
   );
 }

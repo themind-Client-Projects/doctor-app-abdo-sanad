@@ -25,3 +25,17 @@ export function normalizePhone(input: string): string | null {
 
   return `964${national}`;
 }
+
+/**
+ * A provider's number as a patient's phone can use it: `+964…`, which dials
+ * from anywhere and which a wa.me link accepts once its `+` is dropped.
+ *
+ * Stored two ways — `0770…` as an admin typed it, `964770…` as an account keeps
+ * it — and the second, shown bare, does not dial. An unrecognised number (a
+ * landline) is left as written.
+ */
+export function publicPhone(stored: string | null | undefined): string {
+  if (!stored) return "";
+  const mobile = normalizePhone(stored);
+  return mobile ? `+${mobile}` : stored;
+}

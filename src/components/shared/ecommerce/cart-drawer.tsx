@@ -1,22 +1,25 @@
 'use client';
 
 import { ShoppingBag, X, Plus, Minus, Trash2, Package, Phone } from 'lucide-react';
-import Image from 'next/image';
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle, DrawerFooter, DrawerClose } from '@/components/ui/drawer';
 import { Button } from '@/components/ui/button';
-import { useCartStore } from '@/stores/ecommerce/cart.store';
+import { basketCount, basketTotal, useCartStore, type CartItem } from '@/stores/ecommerce/cart.store';
 import { formatNumber } from "@/lib/format";
 
 interface CartDrawerProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  pharmacyId: string;
+  /** This pharmacy's basket, already at today's prices. */
+  items: CartItem[];
   /** The pharmacy this basket belongs to — the only party that can fill it. */
   pharmacyName?: string;
   pharmacyPhone?: string | null;
 }
 
-export function CartDrawer({ open, onOpenChange, pharmacyName, pharmacyPhone }: CartDrawerProps) {
-  const { items, updateQuantity, removeFromCart, getTotalPrice, getTotalItems, clearCart } = useCartStore();
+export function CartDrawer({ open, onOpenChange, pharmacyId, items, pharmacyName, pharmacyPhone }: CartDrawerProps) {
+  const setQuantity = useCartStore((s) => s.setQuantity);
+  const clear = useCartStore((s) => s.clear);
 
   // NO CHECKOUT. This used to be a 1.5s `setTimeout` that flipped `success`
   // and told the patient «تم الطلب بنجاح! تم تجهيز طلبك وسيتم تحضيره من
@@ -26,9 +29,8 @@ export function CartDrawer({ open, onOpenChange, pharmacyName, pharmacyPhone }: 
   //
   // An `Order` carries a `serviceType` and totals but has no line items —
   // there is no `OrderItem` model — so a basket of products cannot be
-  // represented in the database at all. Placing one for real needs that
-  // model plus the pricing, payment (Wayl) and prescription rules that go
-  // with dispensing medicine, all of which are the client's to decide.
+  // represented in the database at all. Selling products through the app is
+  // the owner's decision and is still open.
   //
   // Until then the basket is a list the patient builds and takes to the
   // pharmacy by phone, and it says exactly that.
@@ -65,7 +67,7 @@ export function CartDrawer({ open, onOpenChange, pharmacyName, pharmacyPhone }: 
               </DrawerClose>
               <DrawerTitle className="text-xl font-extrabold flex items-center gap-2">
                 سلة المشتريات
-                <span className="bg-primary/10 text-primary text-sm px-2 py-0.5 rounded-full">{getTotalItems()}</span>
+                <span className="bg-primary/10 text-primary text-sm px-2 py-0.5 rounded-full">{formatNumber(basketCount(items))}</span>
               </DrawerTitle>
             </div>
           </DrawerHeader>
@@ -75,7 +77,8 @@ export function CartDrawer({ open, onOpenChange, pharmacyName, pharmacyPhone }: 
                 <div key={item.id} className="flex gap-4 bg-white border border-gray-100 rounded-2xl p-3 shadow-sm">
                   <div className="relative w-20 h-20 bg-gray-50 rounded-xl overflow-hidden flex-shrink-0">
                     {item.image ? (
-                      <Image src={item.image} alt={item.name} fill className="object-cover" />
+                      // eslint-disable-next-line @next/next/no-img-element -- the pharmacy's own link, not a known host
+                      <img src={item.image} alt={item.name} className="absolute inset-0 h-full w-full object-cover" />
                     ) : (
                       <div className="absolute inset-0 flex items-center justify-center">
                         <Package className="w-7 h-7 text-gray-300" aria-hidden />
@@ -87,9 +90,13 @@ export function CartDrawer({ open, onOpenChange, pharmacyName, pharmacyPhone }: 
                       <div>
                         <span className="text-[10px] text-gray-400 font-bold block mb-1">{item.category}</span>
                         <h4 className="font-bold text-sm text-gray-900 line-clamp-1">{item.name}</h4>
+                        {!item.inStock ? (
+                          <span className="text-[11px] font-bold text-rose-600">غير متوفر حالياً — خارج المجموع</span>
+                        ) : null}
                       </div>
                       <button 
-                        onClick={() => removeFromCart(item.id)}
+                        aria-label={`حذف ${item.name}`}
+                        onClick={() => setQuantity(pharmacyId, item.id, 0)}
                         className="text-gray-300 hover:text-red-500 transition-colors p-1"
                       >
                         <Trash2 className="w-4 h-4" />
@@ -101,14 +108,17 @@ export function CartDrawer({ open, onOpenChange, pharmacyName, pharmacyPhone }: 
                       
                       <div className="flex items-center gap-3 bg-gray-50 rounded-lg p-1 border border-gray-100">
                         <button 
-                          onClick={() => updateQuantity(item.id, item.quantity - 1)}
+                          aria-label={`إنقاص ${item.name}`}
+                          onClick={() => setQuantity(pharmacyId, item.id, item.quantity - 1)}
                           className="w-6 h-6 flex items-center justify-center bg-white rounded shadow-sm text-gray-600 hover:text-primary"
                         >
                           <Minus className="w-3 h-3" />
                         </button>
                         <span className="text-sm font-bold w-4 text-center">{item.quantity}</span>
                         <button 
-                          onClick={() => updateQuantity(item.id, item.quantity + 1)}
+                          aria-label={`زيادة ${item.name}`}
+                          disabled={!item.inStock}
+                          onClick={() => setQuantity(pharmacyId, item.id, item.quantity + 1)}
                           className="w-6 h-6 flex items-center justify-center bg-white rounded shadow-sm text-gray-600 hover:text-primary"
                         >
                           <Plus className="w-3 h-3" />
@@ -123,13 +133,13 @@ export function CartDrawer({ open, onOpenChange, pharmacyName, pharmacyPhone }: 
           <DrawerFooter className="border-t border-gray-100 px-5 py-4 bg-white">
             <div className="flex justify-between items-center mb-3">
               <span className="text-gray-500 font-bold">المجموع التقديري</span>
-              <span className="text-xl font-extrabold text-gray-900">{formatNumber(getTotalPrice())} <span className="text-sm font-normal text-gray-500">د.ع</span></span>
+              <span className="text-xl font-extrabold text-gray-900">{formatNumber(basketTotal(items))} <span className="text-sm font-normal text-gray-500">د.ع</span></span>
             </div>
             {/* Prices are the pharmacy's own catalogue prices; the total is
                 what the basket adds up to, not a quote the pharmacy has
                 confirmed. */}
             <p className="text-xs text-gray-500 mb-3 leading-relaxed">
-              الدفع الإلكتروني غير متاح بعد. تواصل مع {pharmacyName ?? 'الصيدلية'} لتأكيد التوفر والسعر النهائي وطريقة الاستلام.
+              الطلب عبر الهاتف: اتصل بـ{pharmacyName ?? 'الصيدلية'} لتأكيد التوفر والسعر النهائي وطريقة الاستلام.
             </p>
             {pharmacyPhone ? (
               // `Button` has no `asChild`, so the anchor carries the styling.
@@ -147,7 +157,7 @@ export function CartDrawer({ open, onOpenChange, pharmacyName, pharmacyPhone }: 
             )}
             <Button
               variant="ghost"
-              onClick={clearCart}
+              onClick={() => clear(pharmacyId)}
               className="w-full rounded-2xl font-bold text-gray-500"
             >
               إفراغ السلة

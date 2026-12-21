@@ -1,9 +1,9 @@
 import { z } from "zod";
-import { prisma } from "@/lib/prisma";
+import { TX_OPTIONS, prisma } from "@/lib/prisma";
 import { withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { parseBody } from "@/lib/validation";
-import { donorCode, firstName } from "@/lib/blood-donor";
+import { OPEN_BLOOD_STATUSES, donorCode, firstName } from "@/lib/blood-donor";
 
 const schema = z.object({ donorId: z.string().trim().min(1) }).strict();
 
@@ -31,23 +31,41 @@ export const POST = withAuth({}, async (req, _ctx, identity) => {
   if (!me?.name || !me.phone) {
     return fail(ErrorCode.BUSINESS_RULE_VIOLATION, 422, "أكمل اسمك ورقم هاتفك قبل طلب التنسيق", { requestId });
   }
+  const { name: fullName, phone } = me;
 
-  const row = await prisma.bloodBankRequest.create({
-    data: {
-      requestType: "REQUESTER",
-      userId: identity.userId,
-      fullName: me.name,
-      phone: me.phone,
-      bloodType: donor.bloodType,
-      governorateId: me.governorateId ?? donor.governorateId,
-      area: me.area ?? null,
-      // The donor the patient asked for, for the employee to call.
-      donorId: donor.id,
-      donorName: `${firstName(donor.fullName)} (${donorCode(donor.id)})`,
-      notes: "طلب تنسيق تبرع من قائمة المتبرعين",
-      status: "new",
-    },
-    select: { id: true, status: true },
-  });
-  return ok(row, { status: 201, requestId });
+  // A second tap is the same request. Both taps are read under one lock, or
+  // two arriving together would each find none and each create one.
+  const { row, already } = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`blood:${identity.userId}:${donor.id}`}))`;
+    const open = await tx.bloodBankRequest.findFirst({
+      where: {
+        userId: identity.userId,
+        requestType: "REQUESTER",
+        donorId: donor.id,
+        status: { in: [...OPEN_BLOOD_STATUSES] },
+      },
+      select: { id: true, status: true },
+    });
+    if (open) return { row: open, already: true };
+
+    const created = await tx.bloodBankRequest.create({
+      data: {
+        requestType: "REQUESTER",
+        userId: identity.userId,
+        fullName,
+        phone,
+        bloodType: donor.bloodType,
+        governorateId: me.governorateId ?? donor.governorateId,
+        area: me.area ?? null,
+        // The donor the patient asked for, for the employee to call.
+        donorId: donor.id,
+        donorName: `${firstName(donor.fullName)} (${donorCode(donor.id)})`,
+        notes: "طلب تنسيق تبرع من قائمة المتبرعين",
+        status: "new",
+      },
+      select: { id: true, status: true },
+    });
+    return { row: created, already: false };
+  }, TX_OPTIONS);
+  return ok({ ...row, already }, { status: already ? 200 : 201, requestId });
 });

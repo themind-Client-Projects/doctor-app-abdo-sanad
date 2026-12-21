@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
 import { StatusBadge } from "@/components/shared/status-badge";
+import { ScheduleEditor } from "@/components/features/settings/schedule-editor";
 import { formatCurrency, formatNumber, formatDateTime } from "@/lib/format";
 
 // ─────────────────────────────────────────────────────────────
@@ -34,7 +35,7 @@ const tabs: { key: TabKey; label: string; icon: React.ReactNode }[] = [
   { key: "services", label: "الخدمات", icon: <CheckCircle2 size={16} /> },
   { key: "contracts", label: "العقود", icon: <FileText size={16} /> },
   { key: "commissions", label: "النسب", icon: <Star size={16} /> },
-  { key: "schedule", label: "الجدول", icon: <Calendar size={16} /> },
+  { key: "schedule", label: "أوقات الدوام", icon: <Calendar size={16} /> },
   { key: "earnings", label: "الأرباح", icon: <Wallet size={16} /> },
   { key: "performance", label: "الأداء", icon: <Star size={16} /> },
 ];
@@ -65,8 +66,12 @@ export default function PartnerDetailPage() {
     url: `/api/partners/${id}/performance`,
   });
 
-  const { data: schedule } = useDashboardData<Record<string, unknown>[]>({
+  // Only a doctor is booked by the hour. Read here as well as in the editor
+  // (one shared request), so the missing-hours warning shows on every tab.
+  const isDoctor = partner?.type === "DOCTOR";
+  const { data: hours } = useDashboardData<unknown[]>({
     url: `/api/partners/${id}/schedule`,
+    enabled: isDoctor,
   });
 
   // Status actions
@@ -121,9 +126,19 @@ export default function PartnerDetailPage() {
         </div>
       </div>
 
+      {isDoctor && hours && hours.length === 0 && activeTab !== "schedule" ? (
+        <button
+          type="button"
+          onClick={() => setActiveTab("schedule")}
+          className="w-full rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-start text-sm font-semibold text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300"
+        >
+          لا أوقات دوام لهذا الطبيب — لا يستطيع المرضى حجز موعد معه. أضِف أوقات الدوام.
+        </button>
+      ) : null}
+
       {/* Tabs */}
       <div className="flex gap-1 overflow-x-auto pb-1 border-b border-border hide-scrollbar">
-        {tabs.map((tab) => (
+        {tabs.filter((tab) => tab.key !== "schedule" || isDoctor).map((tab) => (
           <button
             key={tab.key}
             onClick={() => setActiveTab(tab.key)}
@@ -157,7 +172,12 @@ export default function PartnerDetailPage() {
                 <div key={field.key}>
                   <label className="block text-xs font-medium text-muted-foreground mb-1">{field.label}</label>
                   <div className="h-10 rounded-lg border border-input bg-background px-3 flex items-center text-sm text-foreground">
-                    {String(partner?.[field.key] ?? "—")}
+                    {/* المحافظة arrives as a record, and printed as «[object Object]». */}
+                    {String(
+                      (field.key === "governorate"
+                        ? (partner?.governorate as { name?: string } | null)?.name
+                        : partner?.[field.key]) ?? "—"
+                    )}
                   </div>
                 </div>
               ))}
@@ -169,7 +189,7 @@ export default function PartnerDetailPage() {
                   <Building2 size={16} className="text-primary" />
                   <span className="text-sm font-medium text-foreground">مرتبط بمجمع</span>
                 </div>
-                <span className="text-xs text-muted-foreground">معرف المجمع: {String(partner.complexId)}</span>
+                <span className="text-xs text-muted-foreground">{(partner.complex as { name?: string } | null)?.name ?? "—"}</span>
               </div>
             ) : null}
             {/* Sanad linking */}
@@ -242,21 +262,18 @@ export default function PartnerDetailPage() {
         )}
 
         {/* ─── Schedule ─── */}
-        {activeTab === "schedule" && (
+        {activeTab === "schedule" && isDoctor && (
           <div className="space-y-4">
-            <h2 className="text-base font-semibold text-foreground mb-4">الجدول الزمني</h2>
-            {(schedule ?? []).length === 0 ? (
-              <p className="text-sm text-muted-foreground py-8 text-center">لم يتم إعداد الجدول</p>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                {(schedule ?? []).map((day, i) => (
-                  <div key={i} className="p-3 rounded-lg border border-border">
-                    <span className="text-sm font-medium text-foreground block">{day.dayOfWeek as string}</span>
-                    <span className="text-xs text-muted-foreground">{day.startTime as string} — {day.endTime as string}</span>
-                  </div>
-                ))}
-              </div>
-            )}
+            <div>
+              <h2 className="text-base font-semibold text-foreground">أوقات الدوام</h2>
+              <p className="mt-1 text-xs text-muted-foreground">
+                المواعيد التي يحجزها المرضى هي أنصاف الساعات ضمن هذه الأوقات.
+              </p>
+            </div>
+            <ScheduleEditor
+              url={`/api/partners/${id}/schedule`}
+              emptyWarning="لا أوقات دوام لهذا الطبيب — لا يستطيع المرضى حجز موعد معه."
+            />
           </div>
         )}
 

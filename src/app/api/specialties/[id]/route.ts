@@ -1,7 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
-import { parseBody } from "@/lib/validation";
+import { parseBody, patchOf } from "@/lib/validation";
 import { specialtyFields } from "../route";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -11,7 +11,7 @@ type Ctx = { params: Promise<{ id: string }> };
  * and `DoctorProfile.specialtyId` resolves through. Renaming it would silently
  * orphan every doctor keyed to the old value.
  */
-const updateSchema = specialtyFields.omit({ slug: true }).partial().strict();
+const updateSchema = patchOf(specialtyFields.omit({ slug: true }));
 
 export const GET = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params }) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;

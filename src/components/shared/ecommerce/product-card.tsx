@@ -1,8 +1,7 @@
 'use client';
 
-import Image from 'next/image';
 import { Plus, Minus, ShoppingCart, Package } from 'lucide-react';
-import { useCartStore } from '@/stores/ecommerce/cart.store';
+import { useBasket, useCartStore } from '@/stores/ecommerce/cart.store';
 import type { Product } from '@/types/patient';
 import { formatNumber } from "@/lib/format";
 
@@ -11,23 +10,24 @@ interface ProductCardProps {
 }
 
 export function ProductCard({ product }: ProductCardProps) {
-  const { items, addToCart, removeFromCart, updateQuantity } = useCartStore();
-  
-  const cartItem = items.find(item => item.id === product.id);
-  const quantity = cartItem?.quantity || 0;
+  const add = useCartStore((s) => s.add);
+  const setQuantity = useCartStore((s) => s.setQuantity);
+  const quantity = useBasket(product.pharmacyId).find((item) => item.id === product.id)?.quantity ?? 0;
 
   return (
     <div className="bg-white rounded-3xl p-3 shadow-sm border border-gray-100 flex flex-col h-full group hover:shadow-md transition-shadow">
       <div className="relative w-full aspect-square rounded-2xl overflow-hidden bg-gray-50 mb-3 flex-shrink-0">
         {/* `Product.imageUrl` is nullable and there is no stock photo to stand
             in for a medicine, so an unphotographed product gets a plain mark
-            rather than <Image src=""> — which renders a broken frame. */}
+            rather than a broken frame. */}
         {product.image ? (
-          <Image
+          // A plain <img>: the pharmacy types the link, and next/image throws
+          // on a host it was not configured for.
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
             src={product.image}
             alt={product.name}
-            fill
-            className="object-cover group-hover:scale-105 transition-transform duration-500"
+            className="absolute inset-0 h-full w-full object-cover group-hover:scale-105 transition-transform duration-500"
           />
         ) : (
           <div className="absolute inset-0 flex items-center justify-center">
@@ -56,14 +56,17 @@ export function ProductCard({ product }: ProductCardProps) {
           {quantity > 0 ? (
             <div className="flex items-center gap-2 bg-primary/5 rounded-xl border border-primary/20 p-1">
               <button 
-                onClick={() => updateQuantity(product.id, quantity - 1)}
+                aria-label={`إنقاص ${product.name}`}
+                onClick={() => setQuantity(product.pharmacyId, product.id, quantity - 1)}
                 className="w-6 h-6 flex items-center justify-center bg-white text-primary rounded-lg shadow-sm hover:bg-primary hover:text-white transition-colors"
               >
                 <Minus className="w-3 h-3" />
               </button>
               <span className="text-sm font-bold text-primary min-w-[1ch] text-center">{quantity}</span>
               <button 
-                onClick={() => updateQuantity(product.id, quantity + 1)}
+                aria-label={`زيادة ${product.name}`}
+                disabled={!product.inStock}
+                onClick={() => setQuantity(product.pharmacyId, product.id, quantity + 1)}
                 className="w-6 h-6 flex items-center justify-center bg-white text-primary rounded-lg shadow-sm hover:bg-primary hover:text-white transition-colors"
               >
                 <Plus className="w-3 h-3" />
@@ -72,7 +75,8 @@ export function ProductCard({ product }: ProductCardProps) {
           ) : (
             <button 
               disabled={!product.inStock}
-              onClick={() => addToCart(product)}
+              aria-label={`أضف ${product.name} إلى السلة`}
+              onClick={() => add(product)}
               className="w-8 h-8 rounded-xl bg-gray-50 flex items-center justify-center text-gray-400 hover:bg-primary hover:text-white hover:shadow-md hover:shadow-primary/20 transition-colors active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <ShoppingCart className="w-4 h-4" />

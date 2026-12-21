@@ -6,6 +6,8 @@ import Image from 'next/image';
 import { Car, MapPin, ChevronRight, Check, CheckCircle2, Wallet, Navigation, Bus, ChevronDown } from 'lucide-react';
 import { FlexibleHeader } from '@/components/shared/flexible-header';
 import { useAuthGuard } from '@/hooks/use-auth-guard';
+import { useMe } from '@/hooks/use-me';
+import { LoadError } from '@/components/shared/load-error';
 import { useFeatureFlags } from '@/hooks/use-feature-flags';
 import { formatNumber } from '@/lib/format';
 import { useDashboardData } from '@/hooks/use-dashboard-data';
@@ -29,8 +31,13 @@ import { Button } from '@/components/ui/button';
 // line that does not exist, with no model behind the three names, so no admin
 // could change a fare or retire a tier.
 //
-// The real price now comes from /api/public/prices, which applies the same
-// channel precedence `quoteService()` uses when the order is placed.
+// The real price now comes from /api/public/prices, which asks the same
+// `quoteService()` that prices the order when it is placed.
+
+/** The most `intake.passengerCount` accepts (src/lib/intake.ts). */
+const MAX_PASSENGERS = 20;
+
+const TRIP_TYPE = { 'one-way': 'ONE_WAY', return: 'RETURN', 'round-trip': 'ROUND_TRIP' } as const;
 
 export default function TaxiServicePage() {
   const router = useRouter();
@@ -38,6 +45,11 @@ export default function TaxiServicePage() {
 
   // Form State
   const [tripType, setTripType] = useState<'one-way' | 'return' | 'round-trip'>('one-way');
+  // Null until touched, so the patient's own governorate can fill it in. It
+  // picks the driver: one in another city cannot take the ride.
+  const [pickedGovernorateId, setPickedGovernorateId] = useState<string | null>(null);
+  const { user } = useMe();
+  const pickupGovernorateId = pickedGovernorateId ?? user?.governorateId ?? '';
   const [pickupLocation, setPickupLocation] = useState('');
   const [landmark, setLandmark] = useState('');
   // #40 — «مكان محدد للوجهة»: المحافظة + المنطقة + أقرب نقطة دالة. Text, no
@@ -49,10 +61,12 @@ export default function TaxiServicePage() {
     url: '/api/public/governorates',
     staleTime: 10 * 60_000,
   });
-  const destGovernorateName = governorates?.find((g) => g.id === destGovernorateId)?.name ?? '';
+  const nameOf = (id: string) => governorates?.find((g) => g.id === id)?.name ?? '';
+  const destGovernorateName = nameOf(destGovernorateId);
+  const pickupGovernorateName = nameOf(pickupGovernorateId);
 
   const [vehicleType, setVehicleType] = useState<'taxi' | 'bus'>('taxi');
-  const [passengerCount, setPassengerCount] = useState<'4' | '7' | 'more'>('4');
+  const [passengers, setPassengers] = useState('');
   const [subscription, setSubscription] = useState<'none' | 'weekly' | 'monthly'>('none');
 
   // Booking State
@@ -60,17 +74,32 @@ export default function TaxiServicePage() {
   // validated against a DRIVER partner that offers TAXI — so if the pool is
   // empty the honest thing is to say so BEFORE the patient fills the form,
   // not after they tap «تأكيد».
-  const { data: priceRow } = useDashboardData<{ price: number | null }>({
-    url: '/api/public/prices',
-    params: { service: 'TAXI', channel: 'DIRECT' },
-  });
-  const { data: drivers, isLoading: driversLoading } = useDashboardData<{ id: string; name: string; phone: string }[]>({
+  const anyDriver = { type: 'DRIVER', service: 'TAXI', channel: 'DIRECT', limit: '1' };
+  const local = useDashboardData<{ id: string }[]>({
     url: '/api/public/partners',
-    params: { type: 'DRIVER', service: 'TAXI', channel: 'DIRECT', limit: '1' },
+    params: { ...anyDriver, governorate: pickupGovernorateName },
+    enabled: pickupGovernorateName !== '',
   });
-  const fare = priceRow?.price ?? null;
-  const driver = drivers?.[0] ?? null;
-  const taxiAvailable = Boolean(driver);
+  const anywhere = useDashboardData<{ id: string }[]>({ url: '/api/public/partners', params: anyDriver });
+  const driver = local.data?.[0] ?? anywhere.data?.[0] ?? null;
+  const driversLoading = local.isLoading || anywhere.isLoading;
+
+  // «ذهاب وعودة» is two trips, so twice the fare. The server is asked for the
+  // direction itself, so the figure is the one the booking will record.
+  const tripDirection = subscription === 'none' ? TRIP_TYPE[tripType] : undefined;
+  const {
+    data: priceRow,
+    isLoading: fareLoading,
+    error: fareError,
+    refetch: retryFare,
+  } = useDashboardData<{ available: boolean; price: number | null }>({
+    url: '/api/public/prices',
+    params: { service: 'TAXI', channel: 'DIRECT', tripType: tripDirection, partnerId: driver?.id },
+    enabled: !driversLoading,
+  });
+  const tripFare = priceRow?.price ?? null;
+  // No driver, or the admin switched the service off in الأسعار.
+  const unavailable = !driversLoading && (!driver || priceRow?.available === false);
   // "زر تفعيل الخدمة التمريضية ضمن اجرائات تحديد نوع الرحلة" — part of choosing
   // the trip, not a separate flow, and only offered while the admin has it on.
   const [withNurse, setWithNurse] = useState(false);
@@ -81,26 +110,36 @@ export default function TaxiServicePage() {
   const [paymentDrawerOpen, setPaymentDrawerOpen] = useState(false);
   const [bookingConfirmed, setBookingConfirmed] = useState(false);
 
+  const validPassengers =
+    Number.isInteger(Number(passengers)) && Number(passengers) >= 1 && Number(passengers) <= MAX_PASSENGERS;
+
   const handleContinueToPackages = () => {
-    if (pickupLocation && destination && destGovernorateId) {
-      setStep(2);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    } else {
-      alert('يرجى تحديد موقع الانطلاق، ومحافظة الوجهة ومنطقتها');
+    if (!pickupGovernorateId || !pickupLocation.trim()) {
+      toast.error('حدّد محافظة الانطلاق وموقعه');
+      return;
     }
+    if (!destGovernorateId || !destination.trim()) {
+      toast.error('حدّد محافظة الوجهة ومنطقتها');
+      return;
+    }
+    if (vehicleType === 'bus' && !validPassengers) {
+      toast.error(`اكتب عدد الركاب، من 1 إلى ${MAX_PASSENGERS}`);
+      return;
+    }
+    setStep(2);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const { ensureSignedIn } = useAuthGuard();
 
-  // «ذهاب وعودة» is two trips, so twice the fare — as the server charges it.
-  const roundTrip = subscription === 'none' && tripType === 'round-trip';
-  const tripFare = fare === null ? null : roundTrip ? fare * 2 : fare;
+  const roundTrip = tripDirection === 'ROUND_TRIP';
 
   // Total = fare + the add-on when it is both switched on AND chosen. Derived,
   // never stored, so switching the flag off cannot leave a charge behind.
   // The real TAXI fare plus the admin-priced add-on. Was the selected tier's
   // invented `priceNum`.
-  const total = (tripFare ?? 0) + (nurseEnabled && withNurse ? nursePrice : 0);
+  // Null while the fare is unknown: a sum without it is not the total.
+  const total = tripFare === null ? null : tripFare + (nurseEnabled && withNurse ? nursePrice : 0);
 
   const handleRequestRide = () => {
     // The next screen takes payment, so the gate belongs here — not after
@@ -140,16 +179,22 @@ export default function TaxiServicePage() {
           payFromWallet: true,
           // The pickup landmark was collected and then dropped; it now rides
           // with the pickup address the driver reads.
+          governorateId: pickupGovernorateId || undefined,
           address: [pickupLocation, landmark].filter(Boolean).join(' — ') || undefined,
           // #33/#40 — the trip's far end and kind as real fields, not a
           // sentence in `notes` the driver's notice could not show.
           destinationGovernorateId: destGovernorateId || undefined,
           destinationArea: destination || undefined,
           destinationLandmark: destLandmark || undefined,
-          tripType: subscription === 'none'
-            ? ({ 'one-way': 'ONE_WAY', return: 'RETURN', 'round-trip': 'ROUND_TRIP' } as const)[tripType]
-            : undefined,
+          tripType: tripDirection,
           companionServices: nurseEnabled && withNurse ? 'مرافقة تمريضية' : undefined,
+          // The car, the riders and the plan were asked for and dropped. They
+          // reach the call centre and the driver; none of them moves the price.
+          intake: {
+            vehicleType: vehicleType === 'bus' ? 'باص' : 'تكسي',
+            ...(vehicleType === 'bus' ? { passengerCount: Number(passengers) } : {}),
+            ...(subscription === 'none' ? {} : { tripPlan: subscription === 'weekly' ? 'أسبوعي' : 'شهري' }),
+          },
         }),
       });
     },
@@ -168,6 +213,24 @@ export default function TaxiServicePage() {
       onError: (e) => toast.error(e.message),
     }
   );
+
+  /** Closing the receipt ends that ride. It stayed open on the last booking, so
+   *  a second one could not be asked for without reloading the page. */
+  const handleDrawer = (open: boolean) => {
+    setPaymentDrawerOpen(open);
+    if (open || !bookingConfirmed) return;
+    setBookingConfirmed(false);
+    setOutcome(null);
+    setStep(1);
+    setDestination('');
+    setDestGovernorateId('');
+    setDestLandmark('');
+    setTripType('one-way');
+    setSubscription('none');
+    setWithNurse(false);
+    setPassengers('');
+    setVehicleType('taxi');
+  };
 
   return (
     <div className="flex flex-col min-h-screen bg-gray-50 pb-20 font-sans">
@@ -214,24 +277,20 @@ export default function TaxiServicePage() {
                 </div>
               </div>
 
-              {/* Passenger Count (Only for Bus) */}
               {vehicleType === 'bus' && (
                 <div className="bg-white p-5 rounded-3xl shadow-sm border border-gray-100 animate-in fade-in slide-in-from-top-2 duration-300">
-                  <label className="block font-bold text-gray-800 mb-4">عدد الركاب</label>
-                  <div className="relative">
-                    <select
-                      value={passengerCount}
-                      onChange={(e) => setPassengerCount(e.target.value as '4' | '7' | 'more')}
-                      className="w-full bg-gray-50 text-gray-900 rounded-2xl py-3.5 pr-4 pl-10 border border-gray-100 focus:border-primary/50 outline-none focus:ring-2 focus:ring-primary/20 transition-colors appearance-none font-bold"
-                    >
-                      <option value="4">4 ركاب</option>
-                      <option value="7">7 ركاب</option>
-                      <option value="more">أكثر من 7 ركاب</option>
-                    </select>
-                    <div className="absolute inset-y-0 left-0 flex items-center pl-4 pointer-events-none">
-                      <ChevronDown className="w-5 h-5 text-gray-400" />
-                    </div>
-                  </div>
+                  <label htmlFor="taxi-passengers" className="block font-bold text-gray-800 mb-4">عدد الركاب</label>
+                  <input
+                    id="taxi-passengers"
+                    type="number"
+                    inputMode="numeric"
+                    min={1}
+                    max={MAX_PASSENGERS}
+                    value={passengers}
+                    onChange={(e) => setPassengers(e.target.value)}
+                    placeholder={`من 1 إلى ${MAX_PASSENGERS}`}
+                    className="w-full bg-gray-50 text-gray-900 rounded-2xl py-3.5 px-4 border border-gray-100 focus:border-primary/50 outline-none focus:ring-2 focus:ring-primary/20 transition-colors font-bold"
+                  />
                 </div>
               )}
 
@@ -277,6 +336,20 @@ export default function TaxiServicePage() {
 
               {/* Locations */}
               <div className="bg-white p-5 rounded-3xl shadow-sm border border-gray-100 space-y-5">
+                <div>
+                  <label htmlFor="taxi-from-gov" className="block text-sm font-bold text-gray-700 mb-2">محافظة الانطلاق</label>
+                  <select
+                    id="taxi-from-gov"
+                    value={pickupGovernorateId}
+                    onChange={(e) => setPickedGovernorateId(e.target.value)}
+                    className="w-full bg-gray-50 text-gray-900 rounded-2xl py-3.5 px-4 border border-gray-100 focus:border-primary/50 outline-none focus:ring-2 focus:ring-primary/20 transition-colors"
+                  >
+                    <option value="">— المحافظة —</option>
+                    {(governorates ?? []).map((g) => (
+                      <option key={g.id} value={g.id}>{g.name}</option>
+                    ))}
+                  </select>
+                </div>
                 <div>
                   <label className="block text-sm font-bold text-gray-700 mb-2">من أين ننطلق؟ (الموقع الحالي)</label>
                   <div className="relative">
@@ -352,14 +425,14 @@ export default function TaxiServicePage() {
                 className="w-full py-6 rounded-2xl font-bold text-lg shadow-lg shadow-primary/20"
                 onClick={handleContinueToPackages}
               >
-                متابعة لاختيار الباقة
+                متابعة لعرض السعر
               </Button>
             </div>
           </div>
         ) : (
           <div className="px-5 py-6 animate-in slide-in-from-left fade-in duration-300">
-            <h2 className="text-xl font-extrabold text-gray-900 mb-2">اختر الباقة المناسبة</h2>
-            <p className="text-sm text-gray-500 mb-6">لقد حددنا لك أفضل الخيارات بناءً على وجهتك</p>
+            <h2 className="text-xl font-extrabold text-gray-900 mb-2">تفاصيل الرحلة</h2>
+            <p className="text-sm text-gray-500 mb-6">راجع السعر ثم أرسل الطلب</p>
 
             <div className="space-y-4">
               {nurseEnabled ? (
@@ -394,12 +467,14 @@ export default function TaxiServicePage() {
               ) : null}
 
               {/* One fare per trip; «ذهاب وعودة» is two. */}
-              {!taxiAvailable && !driversLoading ? (
+              {fareError && !priceRow ? (
+                <LoadError message="تعذّر تحميل السعر" onRetry={() => void retryFare()} />
+              ) : unavailable ? (
                 <div className="bg-white rounded-3xl p-6 border border-gray-100 shadow-sm text-center">
                   <Car className="w-9 h-9 text-gray-300 mx-auto mb-3" aria-hidden />
                   <h3 className="font-extrabold text-gray-800 mb-1">خدمة التكسي غير متاحة حالياً</h3>
                   <p className="text-sm text-gray-500 leading-relaxed">
-                    لا يوجد سائق مفعّل لهذه الخدمة في الوقت الحالي. جرّب لاحقاً.
+                    لا يمكن استقبال طلبات التكسي في الوقت الحالي. جرّب لاحقاً.
                   </p>
                 </div>
               ) : (
@@ -424,10 +499,13 @@ export default function TaxiServicePage() {
                       {roundTrip ? (
                         <span className="mt-0.5 block text-xs font-medium text-gray-500">ذهاب وعودة — سعر رحلتين</span>
                       ) : null}
+                      {subscription !== 'none' ? (
+                        <span className="mt-0.5 block text-xs font-medium text-gray-500">السعر لرحلة واحدة</span>
+                      ) : null}
                     </span>
                     <button
                       type="button"
-                      disabled={driversLoading || !taxiAvailable}
+                      disabled={driversLoading || fareLoading || tripFare === null}
                       onClick={handleRequestRide}
                       className="text-sm font-bold px-8 py-3 rounded-xl transition-colors shadow-md active:scale-95 bg-primary text-white hover:bg-primary/90 shadow-primary/20 disabled:opacity-40"
                     >
@@ -442,7 +520,7 @@ export default function TaxiServicePage() {
       </main>
 
       {/* ── Wallet Payment Drawer ── */}
-      <Drawer open={paymentDrawerOpen} onOpenChange={setPaymentDrawerOpen}>
+      <Drawer open={paymentDrawerOpen} onOpenChange={handleDrawer}>
         <DrawerContent className="max-h-[90vh]">
           <div className="mx-auto w-full max-w-md flex flex-col h-full">
             <DrawerHeader className="text-right px-5">
@@ -486,7 +564,7 @@ export default function TaxiServicePage() {
                     </div>
                     <div className="flex justify-between items-center mb-3">
                       <span className="text-sm text-gray-500">من</span>
-                      <span className="font-bold text-gray-800 text-left line-clamp-1">{pickupLocation}</span>
+                      <span className="font-bold text-gray-800 text-left line-clamp-1">{[pickupGovernorateName, pickupLocation].filter(Boolean).join(' · ')}</span>
                     </div>
                     <div className="flex justify-between items-center pb-3 border-b border-gray-200">
                       <span className="text-sm text-gray-500">إلى</span>
@@ -506,7 +584,7 @@ export default function TaxiServicePage() {
                     ) : null}
                     <div className="flex justify-between items-center pt-3">
                       <span className="text-gray-500 font-bold">الإجمالي</span>
-                      <span className="font-extrabold text-xl text-primary">{formatNumber(total)} د.ع</span>
+                      <span className="font-extrabold text-xl text-primary">{total === null ? '—' : formatNumber(total)} د.ع</span>
                     </div>
                   </div>
 
@@ -518,7 +596,7 @@ export default function TaxiServicePage() {
                       </div>
                     </div>
                     <p className="text-xs text-gray-500 text-right leading-relaxed">
-                      سيتم استقطاع مبلغ <span className="font-bold text-gray-800">{formatNumber(total)} د.ع</span> من محفظتك.
+                      سيتم استقطاع مبلغ <span className="font-bold text-gray-800">{total === null ? '—' : formatNumber(total)} د.ع</span> من محفظتك.
                     </p>
                   </div>
                 </div>
