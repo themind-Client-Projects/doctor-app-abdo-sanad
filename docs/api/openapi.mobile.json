@@ -1472,9 +1472,14 @@
           "Public"
         ],
         "summary": "GET /api/public/prices",
-        "description": "Requires: **PUBLIC**",
+        "description": "Token optional — returns more when one is sent",
         "operationId": "get_api_public_prices",
-        "security": [],
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "Success",
@@ -4696,9 +4701,14 @@
           "Patient"
         ],
         "summary": "GET /api/v1/me",
-        "description": "Requires: **PUBLIC**",
+        "description": "Token optional — returns more when one is sent",
         "operationId": "get_api_v1_me",
-        "security": [],
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "Success",

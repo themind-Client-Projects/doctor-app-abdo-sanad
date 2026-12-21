@@ -66,6 +66,11 @@ function guardFor(source: string, method: string): string | null {
   if (assigned < 0) return "PUBLIC";
 
   const head = source.slice(assigned, assigned + 400);
+  // `withMaybeAuth` first: it does not contain the string "withAuth", so it
+  // used to fall through to PUBLIC. That is materially wrong for a client —
+  // `/api/v1/me` answers 200 signed out AND returns the signed-in patient when
+  // a token is sent, and a reader told "PUBLIC" would never send one.
+  if (/withMaybeAuth/.test(head)) return "OPTIONAL";
   const named = head.match(/roles:\s*ROLES\.(\w+)/);
   if (named) return `ROLES.${named[1]}`;
   const local = head.match(/roles:\s*([A-Z_]+)\b/);
@@ -275,21 +280,24 @@ for (const file of routeFiles(API_DIR).sort()) {
     const key = `${method} ${path}`;
     const body = BODIES[key];
     const isPublic = guard === "PUBLIC";
+    // A token is accepted but not required: OpenAPI says that with an empty
+    // requirement beside the real one.
+    const isOptional = guard === "OPTIONAL";
 
     const operation: Record<string, unknown> = {
       tags: [tagFor(url, method, path)],
       summary: body?.summary ?? `${method.toUpperCase()} ${path}`,
-      description: `Requires: **${guard}**`,
+      description: guard === "OPTIONAL" ? "Token optional — returns more when one is sent" : `Requires: **${guard}**`,
       operationId: `${method}${path.replace(/[^a-zA-Z0-9]+/g, "_")}`,
-      security: isPublic ? [] : [{ bearerAuth: [] }],
+      security: isPublic ? [] : isOptional ? [{}, { bearerAuth: [] }] : [{ bearerAuth: [] }],
       responses: {
         "200": {
           description: "Success",
           content: { "application/json": { schema: { $ref: "#/components/schemas/Envelope" } } },
         },
         "400": errorResponse("Validation failed — see `details`"),
-        ...(isPublic ? {} : { "401": errorResponse("Missing, expired or invalid token") }),
-        ...(isPublic ? {} : { "403": errorResponse("Authenticated, but not allowed") }),
+        ...(isPublic || isOptional ? {} : { "401": errorResponse("Missing, expired or invalid token") }),
+        ...(isPublic || isOptional ? {} : { "403": errorResponse("Authenticated, but not allowed") }),
         "404": errorResponse("Not found — or not yours; the two are deliberately indistinguishable"),
         "422": errorResponse("Refused by a domain rule — `error` explains why"),
         "429": errorResponse("Rate limited — back off"),

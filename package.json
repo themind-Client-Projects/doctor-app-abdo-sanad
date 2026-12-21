@@ -11,6 +11,7 @@
     "set-password": "tsx scripts/set-password.ts",
     "db:push": "prisma db push",
     "check:auth": "tsx scripts/check-route-auth.ts",
+    "openapi": "tsx scripts/generate-openapi.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:db": "bash scripts/test-db.sh",

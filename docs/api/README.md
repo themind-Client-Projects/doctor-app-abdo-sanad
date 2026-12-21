@@ -20,6 +20,7 @@ is written, and a client has no way to tell.
 ## Contents
 
 - [Conventions](#conventions)
+  - [Base URL](#base-url) · [Deployment configuration](#deployment-configuration) · [Which sign-in can you ship today?](#which-sign-in-can-you-ship-today)
 - [Authentication](#authentication)
 - [Patient app surface](#patient-app-surface)
 - [Provider app surface](#provider-app-surface)
@@ -34,7 +35,73 @@ is written, and a client has no way to tell.
 
 ### Base URL
 
-`https://<host>/api`. Everything below is relative to it.
+**Production: `https://warid-sanad.com/api`.** Everything below is relative to
+it. `https://www.warid-sanad.com` serves the same deployment.
+
+Use TLS only; the deployment sends
+`Strict-Transport-Security: max-age=63072000; includeSubDomains; preload`, so a
+plain-HTTP call is upgraded before it leaves the phone.
+
+There is no CORS header on the API, and it does not need one: a native iOS or
+Android client is not a browser and CORS never applies to it. If you later put
+any part of this behind a **web** view on another origin, that is when an
+`Access-Control-Allow-Origin` would have to be added — ask before assuming it
+is there.
+
+### Deployment configuration
+
+Checked against the live deployment on 2026-12-21. Everything in the first
+group is working; the second group is what the server owner must confirm,
+because it cannot be read from outside.
+
+| Capability | Status | Verified how |
+| --- | --- | --- |
+| Public browse endpoints (12) | **Working** | every one answered `200` on production |
+| Every `/api/v1/me/*` endpoint | **Guarded** | answered `401 UNAUTHENTICATED` without a token |
+| `grantType: "google"` | **Configured** | a deliberately invalid ID token returned `401`, not the `422 «الدخول عبر Google غير مفعّل»` an unconfigured server returns |
+| `grantType: "password"` | **Working** | full grant → refresh → rotation → reuse-detection cycle run against a local copy of the same build |
+| Keyset pagination, error envelope | **Consistent** | `nextCursor` / `hasMore` and `{error, code, requestId}` confirmed on production |
+
+| Needs the owner to confirm | Why it matters to you |
+| --- | --- |
+| `GOOGLE_MOBILE_CLIENT_IDS` contains the **iOS** and **Android** client ids | The web client id alone is configured-and-working, but a phone's SDK mints a token whose `aud` is the platform's own id. Miss one and that platform gets `401` on every sign-in while the other works — see [Google](#post-apiauthtoken--sign-in). |
+| `APP_PUBLIC_URL` = `https://warid-sanad.com` | Builds the QR link on printed documents and the payment return URL. Unset in production, the QR is replaced by «تعذّر توليد رمز التحقق» on the sheet. It cannot be detected from outside the server. |
+| `ULTRAMSG_INSTANCE_ID` / `ULTRAMSG_TOKEN` | Decides whether phone OTP sign-in works at all. See below. |
+
+### Which sign-in can you ship today?
+
+| Grant | Ship it? |
+| --- | --- |
+| `google` | **Yes.** Verified configured on production. This is the patient path to build first. |
+| `password` | **Yes**, for the staff app. |
+| `otp` | **Not yet — confirm with the owner first.** |
+
+The OTP path is fully implemented and its security holds (single-use codes,
+3 sends per hour per phone, 5 wrong guesses per code, CSPRNG). What is not
+settled is **delivery**: the WhatsApp sender was unfinished as of 2026-12-21
+and the web sign-in page hides the phone field for that reason
+(`PHONE_SIGNIN_ENABLED`).
+
+Two things follow, and both will cost you a day if you meet them cold:
+
+1. **That flag does not gate the API.** It hides the two web pages only.
+   `POST /api/auth/otp/send` and `grantType: "otp"` stay reachable, so a mobile
+   build can implement OTP sign-in, pass review, and strand every real user —
+   the request is accepted and the code never arrives.
+2. **The server tells you, if you read the status.** With no sender configured,
+   production answers `502 UPSTREAM_UNAVAILABLE`
+   «خدمة إرسال الرموز غير مهيّأة — راجع الإدارة». Treat a `502` from
+   `/api/auth/otp/send` as "this sign-in method is off", not as a network blip
+   to retry.
+
+One command settles it, run against production with a number you control:
+
+```bash
+curl -i -X POST https://warid-sanad.com/api/auth/otp/send \
+  -H 'content-type: application/json' -d '{"phone":"07XXXXXXXXX"}'
+```
+
+`200 {"sent": true}` and a WhatsApp arrives → ship OTP. `502` → do not.
 
 ### Response envelope
 
