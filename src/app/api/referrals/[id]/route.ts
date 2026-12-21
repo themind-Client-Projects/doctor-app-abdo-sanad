@@ -5,7 +5,9 @@ import {
   completeReferralOrder,
   openReferralOrder,
   priceReferralOrder,
+  withdrawReferralOrder,
 } from "@/server/services/referral-billing";
+import { orderChanged } from "@/server/services/patient-notices";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { ROLES, isPlatformRole, withAuth } from "@/lib/api-auth";
@@ -25,6 +27,9 @@ import {
 } from "@/server/services/referral";
 
 type Ctx = { params: Promise<{ id: string }> };
+
+/** Raised when the order a withdrawal would orphan is already under way. */
+class ReferralOrderBusyError extends Error {}
 
 /** Raised when the referral moved between our read and our write. */
 class ReferralRaceError extends Error {
@@ -217,6 +222,7 @@ export const PATCH = withAuth<Ctx>({ roles: ROLES.CLINICAL }, async (req, { para
 
   let updated;
   let openedOrderId: string | null = null;
+  let cancelledOrderId: string | null = null;
   try {
     updated = await prisma.$transaction(async (tx) => {
     // The event is written BEFORE the update, because the update is what reads
@@ -261,6 +267,18 @@ export const PATCH = withAuth<Ctx>({ roles: ROLES.CLINICAL }, async (req, { para
       openedOrderId = await openReferralOrder(tx, id, identity.userId);
     }
 
+    // ...and the sender withdrawing takes it back. «استلمت» opens a priced
+    // order; withdrawing the referral left that order ASSIGNED and payable
+    // with no document behind it, so the section would have worked it and the
+    // patient been charged for a request their doctor had taken back. If the
+    // order has started or been paid it is NOT cancelled here — the withdrawal
+    // is refused instead, because the alternative is knowingly orphaning it.
+    if (actor === "sender" && next === "cancelled") {
+      const taken = await withdrawReferralOrder(tx, id);
+      if (!taken.ok) throw new ReferralOrderBusyError(taken.reason);
+      cancelledOrderId = taken.orderId;
+    }
+
     const row = await tx.complexReferral.findUniqueOrThrow({
       where: { id },
       include: REFERRAL_INCLUDE,
@@ -294,6 +312,9 @@ export const PATCH = withAuth<Ctx>({ roles: ROLES.CLINICAL }, async (req, { para
   } catch (error) {
     // 409: the request was valid when it was made, and somebody else got there
     // first. The client should re-read the row, not retry blindly.
+    if (error instanceof ReferralOrderBusyError) {
+      return fail(ErrorCode.INVALID_STATE_TRANSITION, 409, error.message, { requestId });
+    }
     if (error instanceof ReferralRaceError) {
       return fail(ErrorCode.INVALID_STATE_TRANSITION, 409, error.message, { requestId });
     }
@@ -303,6 +324,9 @@ export const PATCH = withAuth<Ctx>({ roles: ROLES.CLINICAL }, async (req, { para
   // After the commit: price the order it opened, and complete it if the
   // referral is now finished — the cash recorded, the shares paid.
   const pricingError = await priceReferralOrder(openedOrderId);
+  // The patient booked nothing here — the order appeared because their doctor
+  // referred them — so its disappearance has to be said, not just happen.
+  if (cancelledOrderId) await orderChanged(cancelledOrderId, "CANCELLED", "سحب الطبيب الإحالة");
   const billing =
     actor === "recipient" && next === "completed" && next !== current
       ? await completeReferralOrder(id, identity.userId)

@@ -243,16 +243,40 @@ export async function completeReferralOrder(referralId: string, actorUserId: str
 }
 
 /**
- * «استلمت» undone, within its window: the order it opened goes too — while
- * nothing has happened on it. Inside the caller's transaction.
+ * The order a referral opened goes back with it. Two callers, one rule:
+ *
+ *  - the recipient undoing «استلمت» within its window;
+ *  - the SENDER withdrawing the referral («سُحبت»), which used to leave the
+ *    order behind — referral `cancelled`, order still ASSIGNED and priced, with
+ *    no document behind it. The section would have worked it and the patient
+ *    would have been charged for a request its doctor had taken back.
+ *
+ * Inside the caller's transaction. Returns why not, so a caller that must not
+ * create an orphan can refuse instead; the undo path ignores it and leaves a
+ * started order to operations, as it always did.
  */
-export async function withdrawReferralOrder(tx: Prisma.TransactionClient, referralId: string) {
+export async function withdrawReferralOrder(
+  tx: Prisma.TransactionClient,
+  referralId: string
+): Promise<{ ok: true; orderId: string | null } | { ok: false; reason: string }> {
   const r = await load(tx, referralId);
-  if (!r?.orderId) return;
+  if (!r?.orderId) return { ok: true, orderId: null };
+  const order = await tx.order.findUnique({
+    where: { id: r.orderId },
+    select: { orderNumber: true, status: true },
+  });
   const n = await tx.order.updateMany({
     where: { id: r.orderId, status: "ASSIGNED", paymentStatus: { not: "PAID" } },
     data: { status: "CANCELLED" },
   });
-  if (n.count === 0) return; // already worked on — leave it for operations
+  if (n.count === 0) {
+    // Already worked on or paid: cancelling it here would move money and undo
+    // work this document no longer speaks for.
+    return {
+      ok: false,
+      reason: `بدأ تنفيذ الطلب ${order ? `#${order.orderNumber.slice(-8)}` : ""} أو دُفع — تواصل مع مركز الاتصال لإلغائه`.replace(/\s+/g, " ").trim(),
+    };
+  }
   await tx.complexReferral.update({ where: { id: r.id }, data: { orderId: null } });
+  return { ok: true, orderId: r.orderId };
 }
