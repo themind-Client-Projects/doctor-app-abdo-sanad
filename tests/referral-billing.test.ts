@@ -5,7 +5,8 @@ import { prisma } from "@/lib/prisma";
 import { signAccessToken } from "@/lib/tokens";
 
 /**
- * #28 — a doctor refers a patient to the lab in the same complex. The lab's
+ * #28 — a doctor refers a patient to a section of the same complex: the lab, and
+ * since the owner's answer of 2026-12-21 the pharmacy too. The section's
  * «استلمت» opens a priced order carrying the doctor as referrer; finishing the
  * referral (with the cash confirmed) completes it, and settlement pays the
  * doctor the complex's referral rate out of the lab's share.
@@ -16,6 +17,13 @@ import { signAccessToken } from "@/lib/tokens";
  */
 
 const D = Prisma.Decimal;
+
+const SECTIONS = [
+  { type: "LAB", service: "LAB_TEST", slot: "assignedLabId" },
+  { type: "PHARMACY", service: "PHARMACY_DISPENSE", slot: "assignedPharmacyId" },
+] as const;
+
+describe.each(SECTIONS)("a referral to a $type", ({ type, service, slot }) => {
 let lab: { partnerId: string; token: string } | null = null;
 let doctorPartnerId: string | null = null;
 let complex: { id: string; referralRate: Prisma.Decimal | null } | null = null;
@@ -38,11 +46,11 @@ beforeAll(async () => {
   // A lab in a complex with a live LAB_TEST rule, and a doctor in that complex.
   const labPartner = await prisma.partner.findFirst({
     where: {
-      type: "LAB",
+      type,
       status: "ACTIVE",
       deletedAt: null,
       complexId: { not: null },
-      contract: { is: { isActive: true, commissionRules: { some: { serviceType: "LAB_TEST", effectiveTo: null } } } },
+      contract: { is: { isActive: true, commissionRules: { some: { serviceType: service, effectiveTo: null } } } },
     },
     select: { id: true, userId: true, complexId: true },
   });
@@ -57,7 +65,7 @@ beforeAll(async () => {
   if (!doctor || !patient) return;
   lab = {
     partnerId: labPartner.id,
-    token: await signAccessToken({ sub: labPartner.userId, role: "LAB", partnerId: labPartner.id, doctorProfileId: null }),
+    token: await signAccessToken({ sub: labPartner.userId, role: type, partnerId: labPartner.id, doctorProfileId: null }),
   };
   doctorPartnerId = doctor.id;
   complex = await prisma.medicalComplex.findUniqueOrThrow({
@@ -75,9 +83,9 @@ beforeAll(async () => {
       patientId: patient.id,
       patientName: patient.name!,
       patientPhone: patient.phone!,
-      kind: "LAB",
+      kind: type,
       title: "اختبار #28 — فحص دم شامل",
-      serviceType: "LAB_TEST",
+      serviceType: service,
       status: "sent",
       expiresAt: new Date(Date.now() + 30 * 86_400_000),
     },
@@ -125,7 +133,8 @@ describe("a referral inside a complex is billed (#28)", () => {
     expect(ref.orderId).not.toBeNull();
     orderId = ref.orderId;
     const order = await prisma.order.findUniqueOrThrow({ where: { id: orderId! } });
-    expect(order.assignedLabId).toBe(lab.partnerId);
+    expect(order[slot]).toBe(lab.partnerId);
+    expect(order.serviceType).toBe(service);
     expect(order.referringPartnerId).toBe(doctorPartnerId);
     expect(order.source).toBe("COMPLEX");
     expect(order.status).toBe("ASSIGNED");
@@ -158,7 +167,17 @@ describe("a referral inside a complex is billed (#28)", () => {
     const referrer = settlement.shares.find((s) => s.party === "REFERRER");
     expect(referrer?.partnerId).toBe(doctorPartnerId);
     expect(referrer?.percentage.toString()).toBe("10");
+    // «وتبقى حصة التطبيق كما هي»: the doctor's 10% came out of the section's
+    // share; the app keeps exactly what its contract says.
+    const rule = await prisma.commissionRule.findFirstOrThrow({
+      where: { serviceType: service, effectiveTo: null, contract: { partnerId: lab.partnerId } },
+    });
+    const pct = (party: string) => settlement.shares.find((s) => s.party === party)?.percentage.toString();
+    expect(pct("WARID")).toBe(rule.waridShare.toString());
+    expect(pct("PARTNER")).toBe(rule.partnerShare.plus(rule.referralShare).minus(10).toString());
+
     const total = settlement.shares.reduce((a, s) => a.plus(s.amount), new D(0));
     expect(total.toString()).toBe(order.totalAmount!.toString());
   });
+});
 });

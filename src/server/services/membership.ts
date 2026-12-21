@@ -77,7 +77,35 @@ export async function activeMembershipFor(userId: string, at: Date = new Date())
 }
 
 /**
- * The discount an active membership grants, as a percentage, or zero.
+ * The line of the card that covers a service the card does not name itself.
+ *
+ * A package prints eight lines, and some name a whole kind of service: «التحاليل
+ * والمختبرات» is the lab test, the test at home and the home blood draw alike.
+ * A card that says that line is «غير مشمول» says it for all three.
+ */
+const CARD_LINE: Partial<Record<ServiceType, ServiceType>> = {
+  HOME_LAB_TEST: "LAB_TEST",
+  HOME_BLOOD_DRAW: "LAB_TEST",
+  MEDICINE_DELIVERY: "PHARMACY_DISPENSE",
+  NURSING: "HOME_VISIT",
+};
+
+/** Does this package mark the service «غير مشمول»? Its own line decides first. */
+export function isLockedFor(
+  lines: { serviceType: ServiceType | null; state: string }[],
+  serviceType: ServiceType
+): boolean {
+  const line =
+    lines.find((l) => l.serviceType === serviceType) ??
+    lines.find((l) => l.serviceType !== null && l.serviceType === CARD_LINE[serviceType]);
+  return line?.state === "LOCKED";
+}
+
+/**
+ * The discount an active membership grants on a service, as a percentage, or
+ * zero — always zero for one the package marks «غير مشمول» (the owner's ruling,
+ * 2026-12-21: «لايطبق خصم العضوية على الخدمات المكتوب عليها غير مشمول»). «معلق»
+ * keeps the discount until he rules on it.
  *
  * Read from the MEMBERSHIP, never from the plan it came from — see rule 1.
  * Returns a plain Decimal so `quoteService` can stay the only place that knows
@@ -85,15 +113,17 @@ export async function activeMembershipFor(userId: string, at: Date = new Date())
  */
 export async function membershipDiscountFor(
   userId: string | null | undefined,
+  serviceType: ServiceType,
   at: Date = new Date()
 ): Promise<Prisma.Decimal> {
   if (!userId) return new D(0);
   const membership = await prisma.membership.findFirst({
     where: { userId, status: "ACTIVE", expiresAt: { gt: at } },
-    select: { discountPercent: true },
+    select: { discountPercent: true, entitlements: { select: { serviceType: true, state: true } } },
     orderBy: { expiresAt: "desc" },
   });
-  return membership?.discountPercent ?? new D(0);
+  if (!membership || isLockedFor(membership.entitlements, serviceType)) return new D(0);
+  return membership.discountPercent;
 }
 
 /* -------------------------------- buying ---------------------------------- */

@@ -211,10 +211,11 @@ export async function priceOrder(params: {
       orderSettlement: { select: { id: true, status: true } },
       paymentStatus: true,
       totalAmount: true,
+      tripType: true,
+      companionServices: true,
     },
   });
   if (!order) throw new OrderError("NOT_FOUND", "الطلب غير موجود");
-
 
   // Re-pricing a settled order left OrderSettlement.totalAmount and
   // Order.totalAmount permanently disagreeing — the ledger that moved the
@@ -256,9 +257,10 @@ export async function priceOrder(params: {
     throw new OrderError("NO_PROVIDER", "يجب تعيين مقدم الخدمة قبل التسعير");
   }
 
-  const quote = await quoteService({
+  const service = await quoteService({
     serviceType: order.serviceType,
     source: order.source,
+    tripType: order.tripType,
     couponCode: params.couponCode ?? null,
     partnerId: providerId,
     userId: order.patientId,
@@ -267,6 +269,16 @@ export async function priceOrder(params: {
     // failed «لقد استخدمت هذا الكوبون مسبقاً».
     orderId: order.id,
   });
+
+  // The nurse companion on a taxi, at the price the admin set — a second
+  // service on the same order, so no discount touches it. Part of pricing
+  // rather than added after it, or re-pricing the order would drop it.
+  const addon = await taxiCompanionFee(order);
+  const quote = {
+    ...service,
+    subtotal: service.subtotal.plus(addon),
+    totalAmount: service.totalAmount.plus(addon),
+  };
 
   // One transaction: the order's price and the coupon's consumption must not
   // be able to disagree. Previously the update committed first, so a failure
@@ -314,6 +326,82 @@ export async function priceOrder(params: {
   }, TX_OPTIONS);
 
   return { order: updated, quote };
+}
+
+/** `taxi.nursing_addon` for a taxi with a nurse aboard; zero otherwise. */
+async function taxiCompanionFee(order: { serviceType: string; companionServices: string | null }) {
+  if (order.serviceType !== "TAXI" || !order.companionServices?.trim()) return new D(0);
+  const flag = await prisma.featureFlag.findUnique({
+    where: { key: "taxi.nursing_addon" },
+    select: { isEnabled: true, numericValue: true },
+  });
+  return flag?.isEnabled && flag.numericValue?.greaterThan(0) ? flag.numericValue : new D(0);
+}
+
+/** What about a trip its price depends on: two trips or one, and a nurse aboard. */
+const fareBasis = (t: { tripType: string | null; companionServices: string | null }) =>
+  `${t.tripType === "ROUND_TRIP"}|${Boolean(t.companionServices?.trim())}`;
+
+/**
+ * Correct a trip's destination and kind, keeping its price true to it.
+ *
+ * The call centre edits a trip after it was priced (#40). Turning «ذهاب فقط» into
+ * «ذهاب وعودة» makes it two trips, so the order is priced again — with the coupon
+ * it already carries. When the money is taken or the driver has set out the
+ * price can no longer move, so neither may what it was based on.
+ */
+export async function updateTrip(orderId: string, data: Prisma.OrderUncheckedUpdateInput) {
+  const before = await prisma.order.findUnique({
+    where: { id: orderId },
+    select: {
+      status: true,
+      serviceType: true,
+      paymentStatus: true,
+      totalAmount: true,
+      tripType: true,
+      companionServices: true,
+    },
+  });
+  if (!before) throw new OrderError("NOT_FOUND", "الطلب غير موجود");
+
+  const after = {
+    tripType: data.tripType === undefined ? before.tripType : (data.tripType as string | null),
+    companionServices:
+      data.companionServices === undefined ? before.companionServices : (data.companionServices as string | null),
+  };
+  const reprice =
+    before.serviceType === "TAXI" && before.totalAmount !== null && fareBasis(before) !== fareBasis(after);
+
+  if (reprice && before.paymentStatus === "PAID") {
+    throw new OrderError(
+      "INVALID_TRANSITION",
+      "الطلب مدفوع، وهذا التعديل يغيّر سعره — ألغِه ليُسترجع المبلغ ثم أنشئ طلباً جديداً"
+    );
+  }
+  if (reprice && !REPRICEABLE_STATUSES.has(before.status)) {
+    throw new OrderError("INVALID_TRANSITION", "بدأ تنفيذ الرحلة — لا يمكن تعديل ما يغيّر سعرها");
+  }
+
+  const updated = await prisma.order.update({ where: { id: orderId }, data });
+  if (!reprice) return updated;
+  const redeemed = await prisma.couponRedemption.findFirst({
+    where: { orderId },
+    select: { coupon: { select: { code: true } } },
+  });
+  try {
+    const { order } = await priceOrder({
+      orderId,
+      couponCode: redeemed?.coupon.code ?? null,
+    });
+    return order;
+  } catch (error) {
+    // Never leave a round trip at a one-way price: undo what could not be priced.
+    await prisma.order.update({
+      where: { id: orderId },
+      data: { tripType: before.tripType, companionServices: before.companionServices },
+    });
+    throw error;
+  }
 }
 
 /**

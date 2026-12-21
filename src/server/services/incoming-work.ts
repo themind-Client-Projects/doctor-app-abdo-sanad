@@ -225,7 +225,7 @@ const REFERRAL_SELECT = {
   createdAt: true,
   updatedAt: true,
   fromPartner: { select: { name: true, type: true } },
-  // #28 — a lab or radiology referral carries the order «استلمت» opened.
+  // #28 — a lab, radiology or pharmacy referral carries the order «استلمت» opened.
   order: { select: { totalAmount: true, paymentStatus: true } },
 } satisfies Prisma.ComplexReferralSelect;
 
@@ -901,7 +901,7 @@ async function press(
     // #8 puts «إرفاق النتيجة».
     throw new IncomingError(422, "اكتب نتيجة الإحالة من شاشة «الإحالات» قبل «أرسلت»");
   }
-  // #28 — «أرسلت» on a lab or radiology referral completes its order: it
+  // #28 — «أرسلت» on a section's referral completes its order: it
   // needs a price and the cash confirmed, checked before anything moves.
   if (action === "send" && source.type === "referral") {
     try {

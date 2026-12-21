@@ -6,6 +6,8 @@ import { nonEmpty, parseBody } from "@/lib/validation";
 import { orderScopeFor } from "@/lib/order-slots";
 import { tripColumns, tripFieldsSchema } from "@/lib/trip-fields";
 import { isKnownGovernorate } from "@/server/services/field-work";
+import { OrderError, updateTrip } from "@/server/services/orders";
+import { PricingError } from "@/server/services/pricing";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -103,14 +105,21 @@ export const PATCH = withAuth<Ctx>(
       return fail(ErrorCode.INVALID_REFERENCE, 422, "محافظة الوجهة غير موجودة", { requestId });
     }
 
-    const existing = await prisma.order.findUnique({ where: { id }, select: { id: true } });
-    if (!existing) {
-      return fail(ErrorCode.NOT_FOUND, 404, "الطلب غير موجود", { requestId });
+    // `updateTrip`, not a plain update: turning a priced trip into «ذهاب وعودة»
+    // doubles its fare, and the price has to move with it.
+    try {
+      return ok(await updateTrip(id, data), { requestId });
+    } catch (error) {
+      if (error instanceof OrderError) {
+        return error.code === "NOT_FOUND"
+          ? fail(ErrorCode.NOT_FOUND, 404, error.message, { requestId })
+          : fail(ErrorCode.INVALID_STATE_TRANSITION, 409, error.message, { requestId });
+      }
+      if (error instanceof PricingError) {
+        return fail(ErrorCode.BUSINESS_RULE_VIOLATION, 422, error.message, { requestId });
+      }
+      throw error;
     }
-
-    const order = await prisma.order.update({ where: { id }, data });
-
-    return ok(order, { requestId });
   }
 );
 

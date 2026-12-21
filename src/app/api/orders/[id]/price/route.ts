@@ -33,6 +33,8 @@ export const POST = withAuth<Ctx>({ roles: ROLES.OPERATIONS }, async (req, { par
         totalAmount: quote.totalAmount,
         currency: quote.currency,
         appliedCoupon: quote.appliedCoupon,
+        // A valid code that a larger discount beat — not applied, not spent.
+        couponBeaten: quote.couponBeaten,
         // Surfaced so an operator can see WHY a discount did not fully apply.
         minimumApplied: quote.minimumApplied,
       },

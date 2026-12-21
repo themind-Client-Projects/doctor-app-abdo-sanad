@@ -684,7 +684,7 @@ function RespondDialog({
   }) => void;
 }) {
   const [status, setStatus] = useState("");
-  // #28/#38 — a lab or radiology centre finishing a referral bills it: the
+  // #28/#38 — a lab, radiology centre or pharmacy finishing a referral bills it: the
   // patient paid the centre cash, confirmed as on «مكتمل».
   const [cashReceived, setCashReceived] = useState(false);
   const [resultSummary, setResultSummary] = useState("");
@@ -716,8 +716,13 @@ function RespondDialog({
   const nextStatuses =
     referral && !referral.isExpired ? (RECIPIENT_NEXT[referral.status] ?? []) : [];
   // The server refuses to close a referral with nothing to show for it.
+  // Billed: a section's referral that has its order, or gets one by this step.
+  // One received before its section was billed has neither, and owes nothing.
   const billed =
-    status === "completed" && (referral?.toPartner.type === "LAB" || referral?.toPartner.type === "RADIOLOGY");
+    status === "completed" &&
+    referral !== null &&
+    ["LAB", "RADIOLOGY", "PHARMACY"].includes(referral.toPartner.type) &&
+    (referral.orderId !== null || referral.status === "sent");
   const blocked = (status === "completed" && resultSummary.trim() === "") || (billed && !cashReceived);
 
   return (

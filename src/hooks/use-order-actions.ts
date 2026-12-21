@@ -147,13 +147,27 @@ export function useOrderActions(onDone?: () => void) {
    * settlement has nothing to split. Without this the complete action returns
    * "يجب تسعير الطلب قبل إكماله" and there is no way to act on it.
    */
-  const price = useMutation(
+  const price = useMutation<{ couponBeaten?: boolean }, [string, string?]>(
     async (id: string, couponCode?: string) =>
       apiFetch(`/api/orders/${id}/price`, {
         method: "POST",
         body: JSON.stringify(couponCode ? { couponCode } : {}),
       }),
-    { successMessage: "تم تسعير الطلب", onSuccess: done }
+    {
+      successMessage: null,
+      onSuccess: (result) => {
+        // Discounts do not add up: a valid code can lose to a larger one, and
+        // the operator who typed it is told why the price ignores it.
+        if (result?.couponBeaten) {
+          toast.info("تم تسعير الطلب بخصم أكبر من الكوبون", {
+            description: "يُطبَّق أكبر خصم واحد فقط — لم يُستهلك الكوبون ويمكن للمريض استخدامه لاحقاً",
+          });
+        } else {
+          toast.success("تم تسعير الطلب");
+        }
+        done();
+      },
+    }
   );
 
   const complete = useMutation<CompleteResult, [string, boolean?]>(

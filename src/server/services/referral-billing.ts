@@ -1,6 +1,6 @@
-import type { Prisma } from "@prisma/client";
+import type { Prisma, ServiceType } from "@prisma/client";
 import { prisma, TX_OPTIONS } from "@/lib/prisma";
-import { KIND_SERVICE, type ReferralKind } from "@/server/services/referral-forms";
+import { OFFER_SERVICES_BY_ROLE } from "@/lib/offer-services";
 import { CASH_DUE_DAYS, TIMELINE_STEPS, priceOrder } from "@/server/services/orders";
 import { settleOrder } from "@/server/services/commission";
 
@@ -10,8 +10,8 @@ import { settleOrder } from "@/server/services/commission";
  * work on a referred patient was never billed and the referring doctor's share
  * had nothing to be paid from.
  *
- * Now, for a lab or radiology centre:
- *   - «استلمت» opens an order for that centre, carrying the referring doctor as
+ * Now, for a lab, a radiology centre or a pharmacy:
+ *   - «استلمت» opens an order for that section, carrying the referring doctor as
  *     `referringPartnerId`, priced like any order;
  *   - finishing the referral (the result sent) is the centre's «مكتمل»: it
  *     confirms the patient's cash (#38), the order completes as PAID with the
@@ -19,12 +19,28 @@ import { settleOrder } from "@/server/services/commission";
  *     complex's rate out of the centre's share;
  *   - undoing «استلمت» within its window cancels the order it opened.
  *
- * A pharmacy or a doctor receiving a referral is unchanged — the owner's
- * example names the lab and radiology only.
+ * The pharmacy joined on the owner's answer of 2026-12-21 — «نسبة الطبيب من
+ * المختبر -الاشعة-الصيدلية والخ ضمن المجمع الواحد وتبقى حصة التطبيق كما هي» — and
+ * its share is reckoned on the platform's dispensing price (صرف وصفات), not on
+ * what the medicines cost, which the app does not record.
+ *
+ * A doctor receiving a referral is not billed: the patient books and pays for
+ * that consultation as an appointment.
  */
 
-const BILLED_RECIPIENTS = ["LAB", "RADIOLOGY"] as const;
-const SLOT = { LAB: "assignedLabId", RADIOLOGY: "assignedRadiologyId" } as const;
+const BILLED_RECIPIENTS = ["LAB", "RADIOLOGY", "PHARMACY"] as const;
+const SLOT = {
+  LAB: "assignedLabId",
+  RADIOLOGY: "assignedRadiologyId",
+  PHARMACY: "assignedPharmacyId",
+} as const;
+
+/**
+ * The service billed when the referral does not name one of the section's own —
+ * a «إحالة إلى طبيب» form sent to a pharmacy says IN_PERSON_CONSULT, which no
+ * pharmacy sells and no contract of theirs could settle.
+ */
+const DEFAULT_SERVICE = { LAB: "LAB_TEST", RADIOLOGY: "RADIOLOGY", PHARMACY: "PHARMACY_DISPENSE" } as const;
 
 export class ReferralBillingError extends Error {
   constructor(
@@ -38,7 +54,7 @@ export class ReferralBillingError extends Error {
 
 type Billable = {
   id: string;
-  kind: string;
+  status: string;
   orderId: string | null;
   patientId: string;
   patientName: string;
@@ -55,7 +71,7 @@ async function load(tx: Prisma.TransactionClient, referralId: string): Promise<B
     where: { id: referralId },
     select: {
       id: true,
-      kind: true,
+      status: true,
       orderId: true,
       patientId: true,
       patientName: true,
@@ -85,7 +101,10 @@ export async function openReferralOrder(
   if (!r || !billable(r) || r.orderId) return null;
 
   const now = new Date();
-  const serviceType = (r.serviceType ?? KIND_SERVICE[r.kind as ReferralKind] ?? "LAB_TEST") as Prisma.OrderCreateInput["serviceType"];
+  const section = r.toPartner.type as keyof typeof SLOT;
+  const asked = r.serviceType as ServiceType | null;
+  const serviceType =
+    asked && OFFER_SERVICES_BY_ROLE[section].includes(asked) ? asked : DEFAULT_SERVICE[section];
   const steps = TIMELINE_STEPS.filter((s) => s.step <= 3);
   const order = await tx.order.create({
     data: {
@@ -97,7 +116,7 @@ export async function openReferralOrder(
       // A referral inside a complex — priced at the complex's prices.
       source: "COMPLEX",
       notes: r.title ? `إحالة: ${r.title}` : "إحالة داخل المجمع",
-      [SLOT[r.toPartner.type as keyof typeof SLOT]]: r.toPartnerId,
+      [SLOT[section]]: r.toPartnerId,
       referringPartnerId: r.fromPartnerId,
       intake: { fromReferralId: r.id },
       timeline: {
@@ -142,6 +161,9 @@ export async function checkReferralCompletion(referralId: string, cashReceived: 
   // Finished straight from «sent»: the order opens and is priced in the same
   // step, so the cash must be confirmed now.
   if (!r.orderId) {
+    // Already received with no order: it was taken up before its section was
+    // billed for referrals. Nothing is owed on it, so nothing to confirm.
+    if (r.status !== "sent") return;
     if (!cashReceived) throw new ReferralBillingError(422, "أكّد استلام المبلغ النقدي من المريض");
     return;
   }

@@ -42,11 +42,14 @@ export type Quote = {
   /** What the patient pays, and what the commission engine splits. */
   totalAmount: Decimal;
   currency: string;
+  /** The coupon, when it was the discount taken. */
   appliedCoupon: { id: string; code: string; maxUses: number } | null;
-  /** The coupon's own contribution, distinct from the total discount. */
+  /** A valid coupon was given, but a larger discount applied: it is not spent. */
+  couponBeaten: boolean;
+  /** What the coupon took off — zero unless it was the discount taken. */
   couponDiscount: Decimal;
-  /** The membership's own contribution — zero when there is none, or when the
-   *  provider is not in the programme. Surfaced separately so the checkout can
+  /** What the membership took off — zero when there is none, when the provider
+   *  is not in the programme, or when a larger discount applied. Surfaced separately so the checkout can
    *  say "خصم العضوية" rather than folding it into one unexplained number. */
   membershipDiscount: Decimal;
   /** The rate that produced it, for display: "خصم العضوية 10%". */
@@ -65,14 +68,17 @@ export type Quote = {
  * Precedence:
  *   1. base price by order source — Sanad and complex orders may be priced
  *      differently from a direct booking
- *   2. the service's own standing discount (`PriceConfig.discountPercent`)
- *   2b. a live, approved offer (العروض) for this service — the provider's own,
- *      or a platform-wide one. The offer card promised this price, and the
- *      checkout used to ignore it: a patient who chose «خصم 20%» paid in full.
- *   3. the patient's membership rate ("نسبة الخصم الأساسية"), but ONLY at a
- *      provider taking part in the programme
- *   4. a coupon, if supplied and valid
- *   5. the partner's contractual minimum, which acts as a FLOOR — a partner
+ *      (a round-trip taxi is twice the fare)
+ *   2. ONE discount — the largest the booking qualifies for, never a sum (the
+ *      owner's ruling, 2026-12-21: «يطبق اكبر خصم واحد فقط ولاتجتمع الخصومات مع
+ *      بعضها»). The candidates:
+ *        · the service's own standing discount (`PriceConfig.discountPercent`)
+ *        · a live, approved offer (العروض) — the provider's own, or the
+ *          platform's
+ *        · the patient's membership rate, at a provider taking part in the
+ *          programme, for a service their package does not mark «غير مشمول»
+ *        · a coupon, if supplied and valid
+ *   3. the partner's contractual minimum, which acts as a FLOOR — a partner
  *      must never be paid below what their contract guarantees, so a discount
  *      cannot cut into it
  */
@@ -85,6 +91,8 @@ export async function quoteService(params: {
   userId?: string | null;
   /** The order being re-priced, whose own coupon redemption is not a prior use. */
   orderId?: string | null;
+  /** A taxi's direction — ROUND_TRIP is twice the fare. */
+  tripType?: string | null;
 }): Promise<Quote> {
   const { serviceType, source = "DIRECT", couponCode, partnerId, userId, orderId } = params;
 
@@ -102,29 +110,30 @@ export async function quoteService(params: {
         : config.basePrice;
 
   // 1b. the doctor's own consultation price (#44), when they set one. It
-  // replaces the platform's base in every channel; coupons, membership and the
+  // replaces the platform's base in every channel; the discount and the
   // contract floor below still apply to it exactly as to the platform price.
   if (partnerId && serviceType in DOCTOR_PRICE_FIELD) {
     const own = await doctorOwnPrice(partnerId, serviceType);
     if (own) base = own;
   }
 
-  let discount = new D(0);
+  // 1c. «ذهاب وعودة» is two trips at the fare (the owner's ruling, 2026-12-21:
+  // «ذهاب واياب ضعف السعر»). One way, or the return alone, is one.
+  const trips = serviceType === "TAXI" && params.tripType === "ROUND_TRIP" ? 2 : 1;
+  if (trips > 1) base = base.times(trips);
 
-  // 2. standing service discount
-  if (config.discountPercent && config.discountPercent.greaterThan(0)) {
-    discount = discount.plus(
-      base.times(config.discountPercent).dividedBy(100).toDecimalPlaces(MONEY_DP, D.ROUND_DOWN)
-    );
-  }
+  const percentOfBase = (percent: Decimal) =>
+    base.times(percent).dividedBy(100).toDecimalPlaces(MONEY_DP, D.ROUND_DOWN);
 
-  // 2b. the offer — the best live, approved campaign for this service, in
-  // this storefront, run by this provider or by the platform.
+  // 2. every discount this booking qualifies for. Only the LARGEST is taken —
+  // see `largestDiscount`.
+  const standing = config.discountPercent?.greaterThan(0) ? percentOfBase(config.discountPercent) : new D(0);
+
+  // the offer — the best live, approved campaign for this service, in this
+  // storefront, run by this provider or by the platform.
   const campaign = await bestCampaign({ serviceType, source, partnerId: partnerId ?? null, base });
-  const campaignContribution = campaign?.amount ?? new D(0);
-  discount = discount.plus(campaignContribution);
 
-  // 3. membership — "نسبة الخصم الأساسية"
+  // membership — "نسبة الخصم الأساسية"
   //
   // Gated on the provider taking part: "الخصومات والمزايا متاحة فقط لدى مقدمي
   // الخدمات والمجمعات المشتركين في برنامج وريد وسند". `PartnerChannel` already
@@ -134,45 +143,41 @@ export async function quoteService(params: {
   // With no `partnerId` the caller is quoting a service in the abstract (a
   // price list, not a booking), and the rate still applies: refusing it there
   // would advertise one price and charge another.
-  let membershipPercent = new D(0);
+  //
+  // `membershipDiscountFor` itself answers zero for a service the patient's
+  // package marks «غير مشمول».
+  let membershipRate = new D(0);
   if (userId) {
     const eligible = partnerId ? await participatesInProgramme(partnerId, source) : true;
-    if (eligible) membershipPercent = await membershipDiscountFor(userId);
+    if (eligible) membershipRate = await membershipDiscountFor(userId, serviceType);
   }
 
-  let membershipContribution = new D(0);
-  if (membershipPercent.greaterThan(0)) {
-    membershipContribution = base
-      .times(membershipPercent)
-      .dividedBy(100)
-      .toDecimalPlaces(MONEY_DP, D.ROUND_DOWN);
-    discount = discount.plus(membershipContribution);
-  }
+  // coupon — a code that is wrong, expired or spent is still an error, even
+  // when another discount would have won: the patient typed it and is told.
+  const coupon = couponCode ? await validateCoupon(couponCode, userId ?? null, orderId ?? null) : null;
 
-  // 4. coupon
-  let appliedCoupon: Quote["appliedCoupon"] = null;
-  let couponContribution = new D(0);
-  if (couponCode) {
-    const coupon = await validateCoupon(couponCode, userId ?? null, orderId ?? null);
-    const couponDiscount =
-      coupon.discountType === "PERCENTAGE"
-        ? base.times(coupon.discountValue).dividedBy(100).toDecimalPlaces(MONEY_DP, D.ROUND_DOWN)
-        : coupon.discountValue;
+  const winner = largestDiscount(
+    {
+      standing,
+      campaign: campaign?.amount ?? new D(0),
+      membership: membershipRate.greaterThan(0) ? percentOfBase(membershipRate) : new D(0),
+      coupon: !coupon
+        ? new D(0)
+        : coupon.discountType === "PERCENTAGE"
+          ? percentOfBase(coupon.discountValue)
+          : coupon.discountValue,
+    },
+    base
+  );
 
-    discount = discount.plus(couponDiscount);
-    couponContribution = couponDiscount;
-    appliedCoupon = { id: coupon.id, code: coupon.code, maxUses: coupon.maxUses };
-  }
-
-  // A discount can never exceed the price.
-  if (discount.greaterThan(base)) discount = base;
-
+  let discount = winner.amount;
   let total = base.minus(discount);
 
-  // 5. contract floor
+  // 3. contract floor — agreed per trip, so a round trip's is twice it.
   let minimumApplied = false;
   if (partnerId) {
-    const floor = await contractMinimum(partnerId, serviceType);
+    const perService = await contractMinimum(partnerId, serviceType);
+    const floor = perService ? perService.times(trips) : null;
     if (floor && total.lessThan(floor)) {
       // Clamp to `base`: the floor raises a DISCOUNTED price back up, it must
       // never push the patient above the listed price. Unclamped, a floor
@@ -190,14 +195,43 @@ export async function quoteService(params: {
     discountTotal: discount,
     totalAmount: total,
     currency: "IQD",
-    appliedCoupon,
-    couponDiscount: couponContribution,
-    membershipDiscount: membershipContribution,
-    membershipPercent,
-    appliedCampaign: campaign ? { id: campaign.id, name: campaign.name } : null,
-    campaignDiscount: campaignContribution,
+    // Only the discount that was taken is reported — and only a coupon that was
+    // taken is redeemed, so one beaten by a larger discount is still unused.
+    appliedCoupon:
+      coupon && winner.source === "coupon" ? { id: coupon.id, code: coupon.code, maxUses: coupon.maxUses } : null,
+    couponBeaten: coupon !== null && winner.source !== "coupon",
+    couponDiscount: winner.source === "coupon" ? winner.amount : new D(0),
+    membershipDiscount: winner.source === "membership" ? winner.amount : new D(0),
+    membershipPercent: winner.source === "membership" ? membershipRate : new D(0),
+    appliedCampaign: campaign && winner.source === "campaign" ? { id: campaign.id, name: campaign.name } : null,
+    campaignDiscount: winner.source === "campaign" ? winner.amount : new D(0),
     minimumApplied,
   };
+}
+
+export type DiscountSource = "standing" | "campaign" | "membership" | "coupon";
+
+/**
+ * The one discount a booking gets: the largest on offer.
+ *
+ * «يطبق اكبر خصم واحد فقط ولاتجتمع الخصومات مع بعضها» — the owner, 2026-12-21.
+ * They used to add up: 10% standing, a 20% offer, a 10% membership and a 20%
+ * coupon took 25,000 down to 10,000; it is now 20,000.
+ *
+ * On a tie the coupon loses, being the only one the patient spends: a one-use
+ * code must not be burnt for a price they were getting anyway. No discount
+ * exceeds the price itself.
+ */
+export function largestDiscount(
+  amounts: Record<DiscountSource, Decimal>,
+  base: Decimal
+): { source: DiscountSource | null; amount: Decimal } {
+  let best: { source: DiscountSource | null; amount: Decimal } = { source: null, amount: new D(0) };
+  for (const source of ["campaign", "standing", "membership", "coupon"] as const) {
+    const amount = D.min(amounts[source], base);
+    if (amount.greaterThan(best.amount)) best = { source, amount };
+  }
+  return best;
 }
 
 /**

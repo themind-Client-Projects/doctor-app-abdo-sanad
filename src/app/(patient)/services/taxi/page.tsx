@@ -92,11 +92,15 @@ export default function TaxiServicePage() {
 
   const { ensureSignedIn } = useAuthGuard();
 
+  // «ذهاب وعودة» is two trips, so twice the fare — as the server charges it.
+  const roundTrip = subscription === 'none' && tripType === 'round-trip';
+  const tripFare = fare === null ? null : roundTrip ? fare * 2 : fare;
+
   // Total = fare + the add-on when it is both switched on AND chosen. Derived,
   // never stored, so switching the flag off cannot leave a charge behind.
   // The real TAXI fare plus the admin-priced add-on. Was the selected tier's
   // invented `priceNum`.
-  const total = (fare ?? 0) + (nurseEnabled && withNurse ? nursePrice : 0);
+  const total = (tripFare ?? 0) + (nurseEnabled && withNurse ? nursePrice : 0);
 
   const handleRequestRide = () => {
     // The next screen takes payment, so the gate belongs here — not after
@@ -389,7 +393,7 @@ export default function TaxiServicePage() {
                 </button>
               ) : null}
 
-              {/* One fare, because there is one TAXI price. */}
+              {/* One fare per trip; «ذهاب وعودة» is two. */}
               {!taxiAvailable && !driversLoading ? (
                 <div className="bg-white rounded-3xl p-6 border border-gray-100 shadow-sm text-center">
                   <Car className="w-9 h-9 text-gray-300 mx-auto mb-3" aria-hidden />
@@ -415,8 +419,11 @@ export default function TaxiServicePage() {
                   <div className="flex items-center justify-between pt-4 border-t border-gray-100">
                     <span className="font-extrabold text-gray-900 text-2xl">
                       {/* «—» while the price is unknown: 0 would read as free. */}
-                      {fare === null ? '—' : formatNumber(fare)}{' '}
+                      {tripFare === null ? '—' : formatNumber(tripFare)}{' '}
                       <span className="text-xs text-gray-400 font-normal">د.ع</span>
+                      {roundTrip ? (
+                        <span className="mt-0.5 block text-xs font-medium text-gray-500">ذهاب وعودة — سعر رحلتين</span>
+                      ) : null}
                     </span>
                     <button
                       type="button"
@@ -485,6 +492,12 @@ export default function TaxiServicePage() {
                       <span className="text-sm text-gray-500">إلى</span>
                       <span className="font-bold text-gray-800 text-left line-clamp-1">{[destGovernorateName, destination, destLandmark].filter(Boolean).join(' · ')}</span>
                     </div>
+                    {roundTrip && tripFare !== null ? (
+                      <div className="flex justify-between items-center pt-3">
+                        <span className="text-sm text-gray-500">ذهاب وعودة (رحلتان)</span>
+                        <span className="font-bold text-gray-800">{formatNumber(tripFare)} د.ع</span>
+                      </div>
+                    ) : null}
                     {nurseEnabled && withNurse ? (
                       <div className="flex justify-between items-center pt-3">
                         <span className="text-sm text-gray-500">مرافقة ممرض</span>

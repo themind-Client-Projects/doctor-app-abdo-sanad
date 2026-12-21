@@ -419,25 +419,6 @@ export const POST = withAuth({}, async (req, _ctx, identity) => {
     pricingError = error instanceof Error ? error.message : "تعذّر تسعير الحجز";
   }
 
-  // The nurse companion on a taxi (`taxi.nursing_addon`), at the price the
-  // admin set — the figure the taxi screen adds to «الإجمالي» and promises to
-  // deduct. Nothing charged it: the screen said 12,500 and the wallet lost
-  // 7,500, and as the order was then PAID no cash was collected for it either.
-  if (priced && input.serviceType === "TAXI" && input.companionServices) {
-    const addon = await prisma.featureFlag.findUnique({
-      where: { key: "taxi.nursing_addon" },
-      select: { isEnabled: true, numericValue: true },
-    });
-    if (addon?.isEnabled && addon.numericValue && addon.numericValue.gt(0)) {
-      const row = await prisma.order.update({
-        where: { id: order.id },
-        data: { subtotal: { increment: addon.numericValue }, totalAmount: { increment: addon.numericValue } },
-        select: { totalAmount: true },
-      });
-      priced = { ...priced, totalAmount: row.totalAmount ?? priced.totalAmount };
-    }
-  }
-
   // Spend one use from the membership, if it covers this service.
   //
   // Best-effort by the same rule as payment below: a patient whose four visits
