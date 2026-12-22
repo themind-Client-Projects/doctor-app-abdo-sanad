@@ -82,7 +82,7 @@ export default function DoctorListingPage({ id }: { id: string }) {
             </div>
           )}
           <h1 className="text-2xl font-extrabold text-white tracking-tight">
-            {specialization?.name || 'الأطباء'}
+            {specialization?.name || doctors[0]?.specialty || 'الأطباء'}
           </h1>
           <p className="text-primary-foreground/70 text-sm mt-1 font-medium">
             {isLoading || failed ? '' : `${doctors.length} طبيب`}

@@ -14,12 +14,19 @@ const STOREFRONT = '/api/public/storefront?channel=DIRECT';
 const doctorsRead = (slug: string) =>
   `/api/public/doctors?specialty=${encodeURIComponent(slug)}&channel=DIRECT&limit=100`;
 
-/** `id` is a Specialty slug. Null when the database did not answer. */
-async function specialty(slug: string): Promise<{ name: string } | null> {
-  const { data } = await readPublic(STOREFRONT);
-  if (!data) return null;
-  const found = (data as { specialties: { slug: string; name: string }[] }).specialties.find((s) => s.slug === slug);
-  return found ?? notFound();
+/**
+ * `id` is a Specialty slug. Null when the database did not answer.
+ *
+ * `active` is the manager's switch. A specialty switched off can still have
+ * doctors: its page opens for whoever holds the link, and is not advertised.
+ */
+async function specialty(slug: string): Promise<{ name: string; active: boolean } | null> {
+  const [home, doctors] = await Promise.all([readPublic(STOREFRONT), readPublic(doctorsRead(slug))]);
+  if (!home.data || !doctors.data) return null;
+  const listed = (home.data as { specialties: { slug: string; name: string }[] }).specialties.find((s) => s.slug === slug);
+  if (listed) return { name: listed.name, active: true };
+  const doctor = (doctors.data as { specialty: string }[])[0];
+  return doctor ? { name: doctor.specialty, active: false } : notFound();
 }
 
 export async function generateMetadata({ params }: Props) {
@@ -32,7 +39,7 @@ export async function generateMetadata({ params }: Props) {
     description: `احجز موعدك مع طبيب${found ? ` باختصاص ${found.name}` : ''} في العراق عبر وريد: العنوان وسعر الكشفية والمواعيد المتاحة.`,
     path: `/doctors/${encodeURIComponent(id)}`,
     // An empty specialty has nothing for someone who searched for it.
-    index: (await realPartners(ids)).size > 0,
+    index: Boolean(found?.active) && (await realPartners(ids)).size > 0,
   });
 }
 

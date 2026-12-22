@@ -38,6 +38,31 @@ describe("a provider's page", () => {
     expect((await sitemap()).some((e) => e.url.includes(doctor!.id))).toBe(false);
   });
 
+  it("opens a switched-off specialty that has doctors, without advertising it", async () => {
+    if (!doctor) return console.warn("SKIP: no doctor listed");
+    const { specialty } = await prisma.doctorProfile.findUniqueOrThrow({
+      where: { id: doctor.id },
+      select: { specialty: { select: { id: true, slug: true, isActive: true } } },
+    });
+    if (!specialty) return console.warn("SKIP: the doctor has no specialty");
+    const { generateMetadata } = await import("@/app/(patient)/doctors/[id]/page");
+    const page = (slug: string) => generateMetadata({ params: Promise.resolve({ id: slug }) });
+    const path = `/doctors/${specialty.slug}`;
+    const set = (isActive: boolean) => prisma.specialty.update({ where: { id: specialty.id }, data: { isActive } });
+    await setAge(new Date("2026-11-01"));
+    try {
+      await set(true);
+      expect((await page(specialty.slug)).robots).toBeUndefined();
+      expect((await sitemap()).some((e) => e.url.endsWith(path))).toBe(true);
+      await set(false);
+      expect((await page(specialty.slug)).robots).toMatchObject({ index: false });
+      expect((await sitemap()).some((e) => e.url.endsWith(path))).toBe(false);
+    } finally {
+      await set(specialty.isActive);
+    }
+    await expect(page("no-such-specialty")).rejects.toMatchObject({ digest: expect.stringContaining("404") });
+  });
+
   it("answers an unknown id with not-found", async () => {
     await expect(doctorMetadata("no-such-doctor", "DIRECT")).rejects.toMatchObject({
       digest: expect.stringContaining("404"),

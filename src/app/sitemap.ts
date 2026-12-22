@@ -31,6 +31,10 @@ async function all<T>(read: string): Promise<T[]> {
 
 async function providerPaths(): Promise<string[]> {
   const paths = new Set<string>();
+  // A specialty the manager switched off is not advertised, whoever is in it.
+  const home = await readPublic("/api/public/storefront?channel=DIRECT");
+  if (home.status !== 200) throw new Error(`sitemap: storefront answered ${home.status}`);
+  const active = new Set((home.data as { specialties: { slug: string }[] }).specialties.map((s) => s.slug));
   // Outside سند first, so a provider sold in both is listed at the original.
   for (const channel of ["DIRECT", "SANAD"] as const) {
     const [doctors, partners] = await Promise.all([
@@ -41,7 +45,7 @@ async function providerPaths(): Promise<string[]> {
     for (const d of doctors) {
       if (!d.partnerId || !real.has(d.partnerId)) continue;
       if (!paths.has(doctorProfilePath("DIRECT", d.id))) paths.add(doctorProfilePath(channel, d.id));
-      if (channel === "DIRECT" && d.specialtyId) paths.add(`/doctors/${encodeURIComponent(d.specialtyId)}`);
+      if (channel === "DIRECT" && active.has(d.specialtyId)) paths.add(`/doctors/${encodeURIComponent(d.specialtyId)}`);
     }
     for (const p of partners) {
       if (!real.has(p.id)) continue;
