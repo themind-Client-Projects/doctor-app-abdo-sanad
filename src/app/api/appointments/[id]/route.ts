@@ -243,33 +243,3 @@ export const PATCH = withAuth<Ctx>({ roles: APPOINTMENT_ROLES }, async (req, { p
 
   return ok(appointment, { requestId });
 });
-
-// DELETE /api/appointments/[id] — remove an appointment entered by mistake.
-//
-// Platform staff only, and the row is kept. It was open to the patient and the
-// doctor and really deleted: a visit, its accepted fee and its voucher gone
-// with no trace. Cancelling is what they want, and has its own route.
-export const DELETE = withAuth<Ctx>(
-  { roles: ROLES.OPERATIONS },
-  async (req, { params }, identity) => {
-    const requestId = req.headers.get("x-request-id") ?? undefined;
-    const { id } = await params;
-
-    const existing = await prisma.appointment.findUnique({
-      where: { id },
-      select: { id: true, patientId: true, doctorId: true },
-    });
-    if (!existing) {
-      return fail(ErrorCode.NOT_FOUND, 404, "الموعد غير موجود", { requestId });
-    }
-    // This route once deleted any appointment by id with no authentication at
-    // all. Both parties are checked now, not just the patient.
-    if (!isPartyTo(existing, identity)) {
-      throw new AuthError(403, "ليس لديك صلاحية");
-    }
-
-    await prisma.appointment.update({ where: { id }, data: { deletedAt: new Date() } });
-
-    return ok({ message: "تم حذف الموعد" }, { requestId });
-  }
-);

@@ -918,10 +918,9 @@ function RespondDialog({
 /**
  * Result files, as links.
  *
- * Not a file picker: `SUPABASE_SERVICE_ROLE_KEY` is unset, so the storage admin
- * client cannot write to a bucket and every upload would fail. A link field
- * that works beats a picker that does not. The stored shape is the one an
- * upload endpoint would produce, so adding the picker later changes no data.
+ * Not a file picker: a referral keeps links, and uploads go to the patient's
+ * file. The stored shape is the one an upload endpoint would produce, so adding
+ * a picker later changes no data.
  */
 function AttachmentsField({
   files,

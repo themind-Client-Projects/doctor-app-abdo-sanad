@@ -8,7 +8,7 @@ import { createClient } from "@supabase/supabase-js";
  * through /api/files/[id], which checks who is asking against the file's row
  * and only then hands out a link that expires in minutes.
  *
- * OFF without the key. `SUPABASE_SERVICE_ROLE_KEY` is not set yet, so
+ * OFF without the key. Where `SUPABASE_SERVICE_ROLE_KEY` is not set,
  * `storageReady()` is false and every upload answers «التخزين غير مفعّل بعد»
  * instead of crashing; everything else in the app is unaffected. Adding the key
  * (and restarting) is all it takes — the bucket is created on first use.

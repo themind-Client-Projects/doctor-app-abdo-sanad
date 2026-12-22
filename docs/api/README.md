@@ -934,7 +934,7 @@ method is the group that may call it.
 | Endpoint | Methods |
 | --- | --- |
 | `/api/activity-logs` | `GET` ROLES.ADMIN |
-| `/api/appointments/[id]` | `GET` APPOINTMENT_ROLES<br>`PATCH` APPOINTMENT_ROLES<br>`DELETE` APPOINTMENT_ROLES |
+| `/api/appointments/[id]` | `GET` APPOINTMENT_ROLES<br>`PATCH` APPOINTMENT_ROLES |
 | `/api/appointments` | `GET` APPOINTMENT_ROLES<br>`POST` APPOINTMENT_ROLES |
 | `/api/appointments/today` | `GET` ROLES.CLINICAL |
 | `/api/auth/otp/send` | `POST` PUBLIC |
@@ -993,7 +993,7 @@ method is the group that may call it.
 | `/api/orders/[id]/hold` | `POST` ROLES.OPERATIONS |
 | `/api/orders/[id]/price` | `POST` ROLES.OPERATIONS |
 | `/api/orders/[id]/reject` | `POST` ROLES.OPERATIONS |
-| `/api/orders/[id]` | `GET` ROLES.STAFF<br>`PATCH` ROLES.OPERATIONS<br>`DELETE` ROLES.ADMIN |
+| `/api/orders/[id]` | `GET` ROLES.STAFF<br>`PATCH` ROLES.OPERATIONS |
 | `/api/orders/[id]/settle` | `GET` ROLES.OPERATIONS<br>`POST` ROLES.OPERATIONS<br>`DELETE` ROLES.ADMIN |
 | `/api/orders/[id]/timeline` | `GET` ROLES.OPERATIONS<br>`POST` ROLES.OPERATIONS |
 | `/api/orders/[id]/transfer` | `POST` ROLES.OPERATIONS |

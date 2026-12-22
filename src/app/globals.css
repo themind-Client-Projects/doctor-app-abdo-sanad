@@ -58,7 +58,9 @@
     --accent: 217.2 32.6% 17.5%;
     --accent-foreground: 210 40% 98%;
 
-    --destructive: 0 62.8% 30.6%;
+    /* As bright as by day: the red is mostly text here, and at 30% lightness
+       it stood at 2:1 on the dark cards — «إلغاء» could not be read. */
+    --destructive: 0 84.2% 60.2%;
     --destructive-foreground: 210 40% 98%;
 
     --border: 217.2 32.6% 17.5%;

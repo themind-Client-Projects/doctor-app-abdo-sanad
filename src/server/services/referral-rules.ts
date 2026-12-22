@@ -125,10 +125,9 @@ export function canTransition(
  * `url` goes through `safeUrl`, so `javascript:` and friends cannot be stored
  * and later rendered as a link in a doctor's dashboard.
  *
- * These are URLs, not uploads: `SUPABASE_SERVICE_ROLE_KEY` is not configured,
- * so `createAdminClient()` cannot write to a bucket and a file picker would
- * fail on every attempt. When that key lands, an upload endpoint can return a
- * URL into this same shape — the stored data does not change.
+ * These are URLs, not uploads: files go to the patient's file. An upload
+ * endpoint could return a URL into this same shape — the stored data does not
+ * change.
  */
 export const attachmentSchema = z
   .object({

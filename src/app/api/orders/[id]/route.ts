@@ -132,17 +132,3 @@ export const PATCH = withAuth<Ctx>(
     }
   }
 );
-
-// DELETE /api/orders/[id] — Delete order. Destructive, so admin only.
-export const DELETE = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params }) => {
-  const requestId = req.headers.get("x-request-id") ?? undefined;
-  const { id } = await params;
-
-  const existing = await prisma.order.findUnique({ where: { id }, select: { id: true } });
-  if (!existing) {
-    return fail(ErrorCode.NOT_FOUND, 404, "الطلب غير موجود", { requestId });
-  }
-
-  await prisma.order.delete({ where: { id } });
-  return ok({ message: "تم حذف الطلب" }, { requestId });
-});

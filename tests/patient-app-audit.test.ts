@@ -179,9 +179,12 @@ describe("what a patient may do to an appointment", () => {
     const { id, status } = (await made.json()).data;
     expect(status).toBe("scheduled");
 
-    const { PATCH, DELETE } = await import("@/app/api/appointments/[id]/route");
+    const route = await import("@/app/api/appointments/[id]/route");
+    const { PATCH } = route;
     expect((await PATCH(req(`/api/appointments/${id}`, "PATCH", { status: "completed" }), at(id))).status).toBe(403);
-    expect((await DELETE(req(`/api/appointments/${id}`, "DELETE"), at(id))).status).toBe(403);
+    // Cancelled, never deleted: a deleted visit told nobody and left its order open.
+    expect(route).not.toHaveProperty("DELETE");
+    expect(await import("@/app/api/orders/[id]/route")).not.toHaveProperty("DELETE");
   });
 });
 
