@@ -754,7 +754,7 @@ export async function dispensingNotice(ids: string[], status: string) {
   if (!notice || ids.length === 0) return;
   const rows = await prisma.prescription.findMany({
     where: { id: { in: ids }, kind: "PHARMACY", status },
-    select: { patientId: true, pharmacyId: true },
+    select: { patientId: true, pharmacyId: true, wantsDelivery: true },
   });
   const names = new Map(
     (
@@ -765,7 +765,12 @@ export async function dispensingNotice(ids: string[], status: string) {
     ).map((p) => [p.id, p.name])
   );
   for (const r of rows) {
-    await tellPatient(r.patientId, notice.title, `${notice.body} ${names.get(r.pharmacyId ?? "") ?? "الصيدلية"}`);
+    // Handed to whoever delivers it, not to the patient yet.
+    const said =
+      status === "delivered" && r.wantsDelivery
+        ? { title: "خرجت وصفتك من الصيدلية — بانتظار التوصيل", body: "جهّزتها وأرسلتها" }
+        : notice;
+    await tellPatient(r.patientId, said.title, `${said.body} ${names.get(r.pharmacyId ?? "") ?? "الصيدلية"}`);
   }
 }
 

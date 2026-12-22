@@ -64,6 +64,19 @@ export function getTaskColumns(role: string): TaskColumn[] {
   return columnMap[role] || doctorColumns;
 }
 
+/** «عرض الكل» — where each role works on these rows. */
+export function getTaskHref(role: string): string | undefined {
+  const hrefs: Record<string, string> = {
+    DOCTOR: "/dashboard/appointments",
+    LAB: "/dashboard/samples",
+    PHARMACY: "/dashboard/prescriptions",
+    NURSE: "/dashboard/visits",
+    DRIVER: "/dashboard/trips",
+    RADIOLOGY: "/dashboard/imaging",
+  };
+  return hrefs[role];
+}
+
 // Task title per role
 export function getTaskTitle(role: string): string {
   const titles: Record<string, string> = {

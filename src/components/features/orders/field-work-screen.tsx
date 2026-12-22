@@ -1,6 +1,8 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { Suspense, useCallback, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { toast } from "sonner";
 import { Stethoscope, Truck } from "lucide-react";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
 import { apiFetch, useMutation } from "@/hooks/use-mutation";
@@ -11,6 +13,8 @@ import { OrderRequestDetails, hasRequestDetails } from "@/components/features/or
 import { formatCurrency, formatDateTime, formatTime } from "@/lib/format";
 import { ORDER_STATUS_LABELS, labelOf } from "@/lib/labels";
 import { publicPhone } from "@/lib/phone";
+import { invalidate } from "@/lib/request-cache";
+import { matchesArabic } from "@/lib/arabic-search";
 
 // ─────────────────────────────────────────────────────────────
 // زياراتي / رحلاتي — owner's answers #33–#38.
@@ -42,6 +46,8 @@ type Row = {
   notes: string | null;
   /** What the patient filled in, once the job is accepted. */
   intake?: unknown;
+  /** The car, the passengers and the plan — shown before «موافق» too. */
+  trip: { vehicleType: string | null; passengerCount: string | null; tripPlan: string | null };
   amount: number | null;
   prepaid: boolean;
   requestedAt: string;
@@ -65,39 +71,84 @@ const DECLINE_REASONS = [
 
 const money = (n: number | null) => (n === null ? "غير مسعّر" : formatCurrency(n));
 
+const searchText = (r: Row) =>
+  `${r.orderNumber} ${r.patientName} ${r.patientPhone ?? ""} ${r.service} ${r.address ?? ""} ${r.destination ?? ""}`;
+
 function Where({ r }: { r: Row }) {
+  const trip = [
+    r.trip.vehicleType && `المركبة: ${r.trip.vehicleType}`,
+    r.trip.passengerCount && `الركاب: ${r.trip.passengerCount}`,
+    r.trip.tripPlan && `الحجز: ${r.trip.tripPlan}`,
+  ].filter(Boolean);
   return (
     <div className="min-w-0 space-y-0.5 text-xs">
       <p className="text-foreground">{r.destination ? `من: ${r.address ?? "—"}` : (r.address ?? "بلا عنوان")}</p>
       {r.destination ? <p className="text-foreground">إلى: {r.destination}</p> : null}
       {r.tripType ? <p className="text-muted-foreground">{r.tripType}</p> : null}
       {r.companionServices ? <p className="text-muted-foreground">مرافقة: {r.companionServices}</p> : null}
+      {/* Once accepted these stand in «ما كتبه المريض» with the rest of the form. */}
+      {trip.length > 0 && !r.intake ? <p className="text-muted-foreground">{trip.join(" · ")}</p> : null}
     </div>
   );
 }
 
+/** `?status=` on the links that lead here — the home cards and the shortcuts. */
+const TAB_OF: Record<string, Tab> = { waiting: "incoming", current: "current", completed: "done" };
+const LIST = { url: "/api/field-work", refreshInterval: 30_000 };
+
+// `useSearchParams` suspends, and a new link while the screen is open has to
+// start it over: the search box takes its first value once.
 export function FieldWorkScreen({ kind }: { kind: "visits" | "trips" }) {
-  const [tab, setTab] = useState<Tab>("incoming");
+  return (
+    <Suspense fallback={null}>
+      <Opened kind={kind} />
+    </Suspense>
+  );
+}
+
+function Opened({ kind }: { kind: "visits" | "trips" }) {
+  const params = useSearchParams();
+  const q = params.get("q")?.trim() ?? "";
+  const status = params.get("status") ?? "";
+  return <Screen key={`${status}|${q}`} kind={kind} q={q} asked={TAB_OF[status] ?? null} />;
+}
+
+function Screen({ kind, q, asked }: { kind: "visits" | "trips"; q: string; asked: Tab | null }) {
+  const [chosen, setChosen] = useState<Tab | null>(asked);
   const [declining, setDeclining] = useState<Row | null>(null);
   const [completing, setCompleting] = useState<Row | null>(null);
 
-  const { data, isLoading, error, refetch } = useDashboardData<Row[]>({
-    url: "/api/field-work",
-    params: { tab },
-    refreshInterval: 30_000,
-  });
-  // The notice count on its tab, whichever tab is open.
-  const { data: waiting } = useDashboardData<Row[]>({
-    url: "/api/field-work",
-    params: { tab: "incoming" },
-    refreshInterval: 30_000,
-  });
-  const refresh = useCallback(() => void refetch(), [refetch]);
+  // A search arriving from the header or a notice names an order, not a tab.
+  const seeking = q !== "" && chosen === null;
+  // The notices always: their count stands on the tab, whichever is open.
+  const incoming = useDashboardData<Row[]>({ ...LIST, params: { tab: "incoming" } });
+  const current = useDashboardData<Row[]>({ ...LIST, params: { tab: "current" }, enabled: seeking || chosen === "current" });
+  const done = useDashboardData<Row[]>({ ...LIST, params: { tab: "done" }, enabled: seeking || chosen === "done" });
+  const lists = { incoming, current, done };
+  const holding = (["current", "incoming", "done"] as const).find((t) =>
+    lists[t].data?.some((r) => matchesArabic(searchText(r), q))
+  );
+  const tab: Tab = chosen ?? (q ? (holding ?? "current") : "incoming");
+  const { data, isLoading, error, refetch } = lists[tab];
+
+  // Every tab: a press moves a job from one to the next, and the one it lands
+  // in was served from before the press.
+  const refetchIncoming = incoming.refetch;
+  const refetchCurrent = current.refetch;
+  const refetchDone = done.refetch;
+  const refresh = useCallback(() => {
+    invalidate("/api/field-work");
+    invalidate("/api/dashboard");
+    void refetchIncoming();
+    void refetchCurrent();
+    void refetchDone();
+  }, [refetchIncoming, refetchCurrent, refetchDone]);
 
   const { mutate: act, isPending } = useMutation(
     async (id: string, body: Record<string, unknown>) =>
       apiFetch(`/api/field-work/${id}`, { method: "POST", body: JSON.stringify(body) }),
-    { successMessage: null, onSuccess: refresh }
+    // On a refusal too: «الطلب معلّق» or «لم يعد قائماً» means the row is stale.
+    { successMessage: null, onSuccess: refresh, onError: refresh }
   );
 
   const columns: Column<Row>[] = useMemo(() => {
@@ -107,6 +158,7 @@ export function FieldWorkScreen({ kind }: { kind: "visits" | "trips" }) {
       render: (r) => (
         <div className="min-w-0">
           <p className="truncate font-medium text-foreground">{r.patientName}</p>
+          <p className="text-[11px] text-muted-foreground"><bdi>#{r.orderNumber}</bdi></p>
           {r.patientPhone ? (
             <a href={`tel:${publicPhone(r.patientPhone)}`} className="text-xs text-primary hover:underline" dir="ltr">
               {publicPhone(r.patientPhone)}
@@ -125,7 +177,8 @@ export function FieldWorkScreen({ kind }: { kind: "visits" | "trips" }) {
       render: (r) => (
         <div className="text-end">
           <p className="whitespace-nowrap text-foreground">{money(r.amount)}</p>
-          {r.prepaid ? <p className="text-[11px] text-emerald-600">مدفوع من المحفظة</p> : null}
+          {/* Cash collected at «مكتمل» marks the order paid too; that is not the wallet. */}
+          {r.prepaid && !r.cashCollectedAt ? <p className="text-[11px] text-emerald-600">مدفوع من المحفظة</p> : null}
         </div>
       ),
       sortValue: (r) => r.amount ?? -1,
@@ -185,7 +238,7 @@ export function FieldWorkScreen({ kind }: { kind: "visits" | "trips" }) {
   }, [tab]);
 
   const Icon = kind === "trips" ? Truck : Stethoscope;
-  const count = waiting?.length ?? 0;
+  const count = incoming.data?.length ?? 0;
 
   return (
     <div className="space-y-5">
@@ -208,7 +261,7 @@ export function FieldWorkScreen({ kind }: { kind: "visits" | "trips" }) {
             type="button"
             role="tab"
             aria-selected={tab === key}
-            onClick={() => setTab(key)}
+            onClick={() => setChosen(key)}
             className={`flex-1 rounded-lg px-3 py-2 text-sm font-semibold transition-colors ${
               tab === key ? "bg-[hsl(var(--primary))] text-primary-foreground" : "text-muted-foreground hover:bg-muted"
             }`}
@@ -219,13 +272,15 @@ export function FieldWorkScreen({ kind }: { kind: "visits" | "trips" }) {
       </div>
 
       <DataTable
+        key={tab}
+        initialQuery={q}
         rows={data}
         columns={columns}
         isLoading={isLoading}
         error={error}
         onRetry={refetch}
-        searchable={(r) => `${r.patientName} ${r.patientPhone ?? ""} ${r.address ?? ""} ${r.destination ?? ""}`}
-        searchPlaceholder="بحث بالمريض أو العنوان..."
+        searchable={searchText}
+        searchPlaceholder="بحث برقم الطلب أو المريض أو العنوان..."
         emptyMessage={tab === "incoming" ? "لا طلبات جديدة" : tab === "current" ? "لا مهام جارية" : "لا مهام مكتملة بعد"}
         actions={
           tab === "done"
@@ -357,7 +412,22 @@ function CompleteDialog({ row, onClose, onDone }: { row: Row; onClose: () => voi
           ...(note.trim() ? { note: note.trim() } : {}),
         }),
       }),
-    { successMessage: "اكتمل الطلب", onSuccess: onDone }
+    {
+      successMessage: null,
+      // Finished and paid out are two things: with an ended contract the order
+      // completes, the debt is recorded, and no share arrives. It said only
+      // «اكتمل الطلب», and the missing share was found days later or never.
+      onSuccess: ({ settled, settlementError }) => {
+        if (settled) toast.success("اكتمل الطلب");
+        else {
+          toast.warning("اكتمل الطلب، ولم تُضَف حصتك إلى محفظتك بعد", {
+            description: `${settlementError ?? "تعذّرت التسوية"} — راجع إدارة وريد`,
+            duration: 12_000,
+          });
+        }
+        onDone();
+      },
+    }
   );
   const priced = row.amount !== null;
 

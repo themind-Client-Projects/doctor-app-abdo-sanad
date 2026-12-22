@@ -4,7 +4,6 @@ import { Resend } from "resend";
 // Resend — Email notification service
 // ─────────────────────────────────────────────────────────────
 
-const resend = new Resend(process.env.RESEND_API_KEY);
 const fromEmail = process.env.RESEND_FROM_EMAIL || "noreply@warid.app";
 
 /**
@@ -15,7 +14,10 @@ export async function sendEmail(
   subject: string,
   html: string
 ) {
-  const { data, error } = await resend.emails.send({
+  // Built when first needed: the constructor throws without a key, and at module
+  // load that failed the whole production build of a copy with email switched off.
+  if (!process.env.RESEND_API_KEY) throw new Error("Email is not configured");
+  const { data, error } = await new Resend(process.env.RESEND_API_KEY).emails.send({
     from: `وريد <${fromEmail}>`,
     to,
     subject,

@@ -3,6 +3,8 @@ import { prisma, TX_OPTIONS } from "@/lib/prisma";
 import { OFFER_SERVICES_BY_ROLE } from "@/lib/offer-services";
 import { CASH_DUE_DAYS, TIMELINE_STEPS, priceOrder } from "@/server/services/orders";
 import { settleOrder } from "@/server/services/commission";
+import { formatCurrency } from "@/lib/format";
+import { withdrawable } from "@/server/services/request-orders";
 import { orderChanged } from "./patient-notices";
 
 /**
@@ -139,17 +141,39 @@ export async function openReferralOrder(
   return order.id;
 }
 
-/** Price the order a referral opened — after its transaction commits. Best effort. */
+/**
+ * Price the order a referral opened — after its transaction commits — and tell
+ * the patient, amount included. They booked nothing: a priced order appeared in
+ * their list with no word of where it came from. Best effort.
+ */
 export async function priceReferralOrder(orderId: string | null): Promise<string | null> {
   if (!orderId) return null;
+  let amount: string | null = null;
+  let failed: string | null = null;
   try {
-    await priceOrder({ orderId });
-    return null;
+    amount = formatCurrency(Number((await priceOrder({ orderId })).quote.totalAmount));
   } catch (error) {
     // Left unpriced, it is visible to operations, who can price it; the
     // referral itself is never blocked by a missing price.
-    return error instanceof Error ? error.message : "تعذّر تسعير طلب الإحالة";
+    failed = error instanceof Error ? error.message : "تعذّر تسعير طلب الإحالة";
   }
+  await announceReferralOrder(orderId, amount);
+  return failed;
+}
+
+/** Said once: the section's next press prices an order still without a price. */
+async function announceReferralOrder(orderId: string, amount: string | null) {
+  const order = await prisma.order.findUnique({
+    where: { id: orderId },
+    select: { patientId: true, orderNumber: true, status: true, referringPartner: { select: { name: true } } },
+  });
+  if (!order || order.status === "CANCELLED") return;
+  const detail = `بإحالة من ${order.referringPartner?.name ?? "طبيبك"} — ${amount ? `المبلغ ${amount}` : "لم يُحدَّد السعر بعد"}`;
+  const told = await prisma.notification.findFirst({
+    where: { userId: order.patientId, type: "order_update", body: { endsWith: `#${order.orderNumber.slice(-8)} — ${detail}` } },
+    select: { id: true },
+  });
+  if (!told) await orderChanged(orderId, "PLACED", detail);
 }
 
 /**
@@ -263,18 +287,24 @@ export async function withdrawReferralOrder(
   if (!r?.orderId) return { ok: true, orderId: null };
   const order = await tx.order.findUnique({
     where: { id: r.orderId },
-    select: { orderNumber: true, status: true },
+    select: { orderNumber: true, status: true, paymentStatus: true },
   });
-  const n = await tx.order.updateMany({
-    where: { id: r.orderId, status: "ASSIGNED", paymentStatus: { not: "PAID" } },
-    data: { status: "CANCELLED" },
-  });
+  // The call centre or the patient cancelled it already: there is nothing left
+  // to take back. It read as «started or paid», so the sender was sent to the
+  // call centre to cancel an order the call centre had cancelled.
+  if (!order || order.status === "CANCELLED") return { ok: true, orderId: null };
+  const n = withdrawable(order)
+    ? await tx.order.updateMany({
+        where: { id: r.orderId, status: order.status, paymentStatus: order.paymentStatus },
+        data: { status: "CANCELLED" },
+      })
+    : { count: 0 };
   if (n.count === 0) {
     // Already worked on or paid: cancelling it here would move money and undo
     // work this document no longer speaks for.
     return {
       ok: false,
-      reason: `بدأ تنفيذ الطلب ${order ? `#${order.orderNumber.slice(-8)}` : ""} أو دُفع — تواصل مع مركز الاتصال لإلغائه`.replace(/\s+/g, " ").trim(),
+      reason: `بدأ تنفيذ الطلب #${order.orderNumber.slice(-8)} أو دُفع — تواصل مع مركز الاتصال لإلغائه`,
     };
   }
   await tx.complexReferral.update({ where: { id: r.id }, data: { orderId: null } });

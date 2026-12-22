@@ -99,19 +99,23 @@ export async function complexContextFor(identity: Identity): Promise<ComplexCont
 export async function eligibleRecipients(ctx: ComplexContext) {
   const [members, complex] = await Promise.all([
     prisma.partner.findMany({
-      where: { complexId: ctx.complexId, deletedAt: null, id: { not: ctx.partnerId } },
+      // A suspended partner cannot be sent anyone: nobody would be there to receive them.
+      where: { complexId: ctx.complexId, deletedAt: null, status: "ACTIVE", id: { not: ctx.partnerId } },
       select: { id: true, name: true, type: true, phone: true },
       orderBy: [{ type: "asc" }, { name: "asc" }],
     }),
     // The complex's own Partner row, so a member can refer back to reception.
     prisma.medicalComplex.findUnique({
       where: { id: ctx.complexId },
-      select: { partner: { select: { id: true, name: true, type: true, phone: true } } },
+      select: { partner: { select: { id: true, name: true, type: true, phone: true, status: true, deletedAt: true } } },
     }),
   ]);
 
   const owner = complex?.partner;
-  const all = owner && owner.id !== ctx.partnerId ? [owner, ...members] : members;
+  const open = owner && owner.id !== ctx.partnerId && owner.status === "ACTIVE" && !owner.deletedAt;
+  const all = open
+    ? [{ id: owner.id, name: owner.name, type: owner.type, phone: owner.phone }, ...members]
+    : members;
 
   // Deduplicate: the owner could also appear via `complexId` on bad legacy data.
   const seen = new Set<string>();

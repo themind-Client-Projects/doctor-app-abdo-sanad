@@ -2,7 +2,7 @@
 
 import { signOut } from "next-auth/react";
 
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { usePathname } from "next/navigation";
 import Link from "next/link";
 import {
@@ -26,12 +26,19 @@ import {
   Package,
 } from "lucide-react";
 import { usePartnerMe } from "@/hooks/use-partner-me";
+import { USER_ROLE_LABELS, labelOf } from "@/lib/labels";
 
 interface SidebarProps {
   role: string;
   userName: string;
   entityName: string;
   avatarUrl?: string;
+  /** Icons only, on a wide screen. */
+  collapsed: boolean;
+  onToggle: () => void;
+  /** The drawer, on a narrow one. */
+  open: boolean;
+  onClose: () => void;
 }
 
 const roleMenus: Record<string, { label: string; icon: React.ReactNode; href: string }[]> = {
@@ -109,8 +116,18 @@ const REFERRALS_ITEM = {
   href: "/dashboard/referrals",
 };
 
-export function DashboardSidebar({ role, userName, entityName, avatarUrl }: SidebarProps) {
-  const [isCollapsed, setIsCollapsed] = useState(false);
+export function DashboardSidebar({
+  role,
+  userName,
+  entityName,
+  avatarUrl,
+  collapsed,
+  onToggle,
+  open,
+  onClose,
+}: SidebarProps) {
+  // The drawer always shows its labels, whatever was chosen on a wide screen.
+  const isCollapsed = collapsed && !open;
   const pathname = usePathname();
   const { isComplexMember } = usePartnerMe();
 
@@ -127,10 +144,19 @@ export function DashboardSidebar({ role, userName, entityName, avatarUrl }: Side
   }, [role, isComplexMember]);
 
   return (
+    <>
+    {open ? (
+      <button
+        type="button"
+        aria-label="إغلاق القائمة"
+        onClick={onClose}
+        className="fixed inset-0 z-40 bg-black/40 lg:hidden"
+      />
+    ) : null}
     <aside
-      className={`fixed right-0 top-0 z-40 h-screen border-l border-border bg-card transition-all duration-300 ${
-        isCollapsed ? "w-[68px]" : "w-64"
-      }`}
+      className={`fixed right-0 top-0 z-50 h-screen border-l border-border bg-card transition-all duration-300 lg:visible lg:z-40 lg:translate-x-0 ${
+        open ? "visible translate-x-0" : "invisible translate-x-full"
+      } ${isCollapsed ? "w-[68px]" : "w-64"}`}
       dir="rtl"
     >
       {/* Logo + Toggle */}
@@ -145,8 +171,8 @@ export function DashboardSidebar({ role, userName, entityName, avatarUrl }: Side
         </div>
         <button
           className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
-          onClick={() => setIsCollapsed(!isCollapsed)}
-          aria-label={isCollapsed ? "توسيع القائمة" : "طي القائمة"}
+          onClick={open ? onClose : onToggle}
+          aria-label={open ? "إغلاق القائمة" : isCollapsed ? "توسيع القائمة" : "طي القائمة"}
         >
           {isCollapsed ? <Menu size={18} /> : <X size={18} />}
         </button>
@@ -162,7 +188,9 @@ export function DashboardSidebar({ role, userName, entityName, avatarUrl }: Side
       {/* Navigation */}
       <nav className="flex flex-col gap-1 p-3 overflow-y-auto" style={{ maxHeight: "calc(100vh - 180px)" }}>
         {menu.map((item) => {
-          const isActive = pathname === item.href || pathname.startsWith(item.href + "/");
+          // Every page is under /dashboard, so by prefix الرئيسية was lit on all.
+          const isActive =
+            pathname === item.href || (item.href !== "/dashboard" && pathname.startsWith(item.href + "/"));
           return (
             <Link
               key={item.href}
@@ -195,7 +223,7 @@ export function DashboardSidebar({ role, userName, entityName, avatarUrl }: Side
               </div>
               <div className="flex flex-col">
                 <span className="text-sm font-medium text-foreground truncate max-w-[120px]">{userName}</span>
-                <span className="text-xs text-muted-foreground">{role}</span>
+                <span className="text-xs text-muted-foreground">{labelOf(USER_ROLE_LABELS, role)}</span>
               </div>
             </div>
             {/* Had no handler: no partner could end their session. On a shared
@@ -213,5 +241,6 @@ export function DashboardSidebar({ role, userName, entityName, avatarUrl }: Side
         </div>
       )}
     </aside>
+    </>
   );
 }

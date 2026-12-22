@@ -10,6 +10,7 @@ import { ScheduleEditor } from "@/components/features/settings/schedule-editor";
 import { ProviderMediaCard } from "@/components/features/settings/provider-media-card";
 import { Field, fieldClass } from "@/components/data/form-dialog";
 import { PageHeader, Pill, toneForStatus } from "@/components/data/crud-kit";
+import { LoadError } from "@/components/shared/load-error";
 import {
   CHANNEL_LABELS,
   PARTNER_STATUS_LABELS,
@@ -65,10 +66,8 @@ function Row({ label, value }: { label: string; value: React.ReactNode }) {
 }
 
 export default function PartnerSettingsPage() {
-  const { data: me, isLoading } = useDashboardData<Me>({ url: "/api/v1/me" });
-  // `/api/partners/me` does not exist; the partner's own record comes back on
-  // the identity endpoint the rest of the dashboard already uses.
-  const { data: partner } = useDashboardData<Partner>({ url: "/api/partners/me" });
+  const { data: me, isLoading, error, refetch } = useDashboardData<Me>({ url: "/api/v1/me" });
+  const { data: partner, error: partnerError, refetch: refetchPartner } = useDashboardData<Partner>({ url: "/api/partners/me" });
 
   const user = me?.user;
 
@@ -91,6 +90,9 @@ export default function PartnerSettingsPage() {
               <div key={i} className="h-6 animate-pulse rounded bg-muted" />
             ))}
           </div>
+        ) : error && !user ? (
+          // «—» against every line read as an account with nothing in it.
+          <LoadError message="تعذّر تحميل بيانات حسابك" onRetry={() => void refetch()} />
         ) : (
           <div>
             <Row label="الاسم" value={user?.name ?? "—"} />
@@ -109,6 +111,9 @@ export default function PartnerSettingsPage() {
 
       {user?.id ? <PasswordCard userId={user.id} /> : null}
 
+      {partnerError && !partner ? (
+        <LoadError message="تعذّر تحميل بيانات المزوّد" onRetry={() => void refetchPartner()} />
+      ) : null}
       {partner ? (
         <>
           <section className="rounded-xl border border-border bg-card p-5">

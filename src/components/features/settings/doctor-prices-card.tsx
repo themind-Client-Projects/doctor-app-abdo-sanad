@@ -27,8 +27,14 @@ export function DoctorPricesCard() {
     setOnline(data.onlinePrice === null ? "" : String(data.onlinePrice));
   }, [data]);
 
-  const parse = (v: string) => (v.trim() === "" ? null : Number(v));
-  const valid = [inPerson, online].every((v) => v.trim() === "" || (Number.isFinite(Number(v)) && Number(v) > 0));
+  // «٢٥٠٠٠» and «25,000» are how the price is written on an Arabic keyboard; both
+  // only greyed the button out, with nothing to say why.
+  const digits = (v: string) => v.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/[,٬،\s]/g, "");
+  const parse = (v: string) => (digits(v) === "" ? null : Number(digits(v)));
+  const valid = [inPerson, online].every((v) => {
+    const n = parse(v);
+    return n === null || (Number.isFinite(n) && n > 0);
+  });
 
   const { mutate: save, isPending } = useMutation(
     async () =>
@@ -77,6 +83,11 @@ export function DoctorPricesCard() {
             <input id="price-online" inputMode="numeric" className={fieldClass} value={online} onChange={(e) => setOnline(e.target.value)} />
           </Field>
           <div className="sm:col-span-2">
+            {!valid ? (
+              <p role="alert" className="mb-2 text-xs text-destructive">
+                اكتب السعر رقماً أكبر من صفر، أو اتركه فارغاً
+              </p>
+            ) : null}
             <button
               type="submit"
               disabled={!valid || isPending}

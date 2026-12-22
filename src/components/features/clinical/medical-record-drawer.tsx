@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { HeartPulse, Stethoscope } from "lucide-react";
+import { useAllRows } from "@/hooks/use-all-rows";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
 import { apiFetch, useMutation } from "@/hooks/use-mutation";
 import { FormDialog, Field, fieldClass } from "@/components/data/form-dialog";
@@ -73,11 +74,19 @@ export function MedicalRecordDrawer({
     enabled: open,
   });
 
-  const { data: doctors } = useDashboardData<{ id: string; name: string }[]>({
+  const { data: doctors, error: doctorsError } = useAllRows<{ id: string; name: string }>({
     url: "/api/public/doctors",
-    params: { limit: "100" },
     enabled: open,
   });
+  // The directory lists only doctors on sale now: one the file already names,
+  // suspended since, read as «اختر الطبيب» as if none were set.
+  const doctorOptions = useMemo<SelectOption[]>(() => {
+    const list = (doctors ?? []).map((d) => ({ value: d.id, label: d.name }));
+    const current = data?.treatingDoctorId;
+    return current && !list.some((d) => d.value === current)
+      ? [{ value: current, label: data?.treatingDoctorName ?? "الطبيب الحالي" }, ...list]
+      : list;
+  }, [doctors, data?.treatingDoctorId, data?.treatingDoctorName]);
 
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
   const [history, setHistory] = useState("");
@@ -193,9 +202,9 @@ export function MedicalRecordDrawer({
           id="mr-doctor"
           value={doctorId}
           onChange={setDoctorId}
-          options={(doctors ?? []).map<SelectOption>((d) => ({ value: d.id, label: d.name }))}
+          options={doctorOptions}
           placeholder="اختر الطبيب"
-          emptyMessage="لا أطباء"
+          emptyMessage={doctorsError ? "تعذّر تحميل قائمة الأطباء" : "لا أطباء"}
         />
       </Field>
 

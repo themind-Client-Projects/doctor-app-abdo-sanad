@@ -226,6 +226,26 @@ export async function tellProvidersEdited(orderId: string) {
   await notifyProviders(providers.map((p) => p.userId), "عُدّلت بيانات طلب مسند إليك", describe(order));
 }
 
+/** The patient called it off: whoever held the job, and the employee on it. */
+export async function tellPatientCancelled(orderId: string, { doctorTold }: { doctorTold: boolean }) {
+  const order = await prisma.order.findUnique({ where: { id: orderId }, select: SELECT });
+  if (!order) return;
+  const providers = (await partnersOf(order)).filter((p) => sees(p, order) && !(doctorTold && p.type === "DOCTOR"));
+  await notifyProviders(
+    [...providers.map((p) => p.userId), ...(order.operationsEmployeeId ? [order.operationsEmployeeId] : [])],
+    "ألغى المريض طلباً كان لديك",
+    describe(order)
+  );
+}
+
+/** The patient picked this section and booked it: theirs from this moment. */
+export async function tellSectionBooked(orderId: string) {
+  const order = await prisma.order.findUnique({ where: { id: orderId }, select: SELECT });
+  if (!order) return;
+  const sections = (await partnersOf(order)).filter((p) => ["LAB", "PHARMACY", "RADIOLOGY"].includes(p.type));
+  await notifyProviders(sections.map((p) => p.userId), "طلب جديد من مريض", describe(order));
+}
+
 /* --------------------------------- price ---------------------------------- */
 
 /** Price an order now that someone holds it. The reason it could not, or null. */

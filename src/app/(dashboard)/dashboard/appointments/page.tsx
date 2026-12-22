@@ -3,13 +3,14 @@
 import { publicPhone } from "@/lib/phone";
 import { useCallback, useMemo, useState } from "react";
 import { CalendarDays } from "lucide-react";
-import { useDashboardData } from "@/hooks/use-dashboard-data";
+import { useAllRows } from "@/hooks/use-all-rows";
 import { apiFetch, useMutation } from "@/hooks/use-mutation";
 import { useRole } from "@/hooks/use-role";
 import { DataTable, type Column } from "@/components/data/data-table";
 import { Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
 import { PageHeader, Pill } from "@/components/data/crud-kit";
-import { formatDate } from "@/lib/format";
+import { formatCurrency, formatDate } from "@/lib/format";
+import { baghdadDayKey, startOfBaghdadDay } from "@/lib/time";
 
 // ─────────────────────────────────────────────────────────────
 // مواعيدي — the doctor's appointment book.
@@ -61,27 +62,45 @@ type Appointment = {
   status: string;
   type: string;
   notes: string | null;
+  price: number | string | null;
+  order: { status: string; totalAmount: number | string | null; paymentStatus: string } | null;
   patientId: string;
   patient: { id: string; name: string | null; phone: string | null } | null;
 };
 
-/** `2026-09-23T00:00:00.000Z` → `2026-09-23`, for `<input type="date">`. */
+/** The visit's Baghdad day, for `<input type="date">`. The UTC day read one early
+ *  for every visit before 03:00. */
 const dateInputValue = (iso: string) => {
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? "" : d.toISOString().slice(0, 10);
+  return Number.isNaN(d.getTime()) ? "" : baghdadDayKey(d);
 };
+
+/** What the server will record: a visit's day has come, or its hour has passed. */
+const mayComplete = (a: Appointment) => dateInputValue(a.date) <= baghdadDayKey(new Date());
+const mayMiss = (a: Appointment) => new Date(a.date).getTime() <= Date.now();
+
+const feeOf = (a: Appointment) => {
+  const fee = a.order?.totalAmount ?? a.price;
+  return fee === null || fee === undefined ? null : Number(fee);
+};
+
+/** An online visit's money moves with its order, which the call centre closes. */
+const awaitsCentre = (a: Appointment) =>
+  a.status === "completed" && a.order !== null && !["COMPLETED", "CANCELLED"].includes(a.order.status);
 
 export default function AppointmentsPage() {
   const [upcomingOnly, setUpcomingOnly] = useState(true);
   const [editing, setEditing] = useState<Appointment | null>(null);
+  const [missed, setMissed] = useState<Appointment | null>(null);
 
   const { role, doctorProfileId, isLoading: roleLoading } = useRole();
 
   // No `?doctorId=` — `appointmentScope` pins a doctor to their own book
   // server-side, and a client-supplied filter can only ever narrow within it.
-  const { data, isLoading, error, refetch } = useDashboardData<Appointment[]>({
+  // Every row, not the newest hundred: the search and «القادمة» run here, and a
+  // visit booked early for next week was past the hundredth and missing.
+  const { data, isLoading, error, refetch, complete } = useAllRows<Appointment>({
     url: "/api/appointments",
-    params: { limit: "100" },
     refreshInterval: 60_000,
   });
 
@@ -95,11 +114,14 @@ export default function AppointmentsPage() {
 
   const rows = useMemo(() => {
     const all = data ?? [];
-    if (!upcomingOnly) return all;
+    if (!upcomingOnly) {
+      return [...all].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+    }
     // From the start of today: a visit under way is still on today's list.
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    return all.filter((a) => new Date(a.date).getTime() >= today.getTime() && a.status === "scheduled");
+    const today = startOfBaghdadDay().getTime();
+    return all
+      .filter((a) => new Date(a.date).getTime() >= today && a.status === "scheduled")
+      .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
   }, [data, upcomingOnly]);
 
   const columns: Column<Appointment>[] = useMemo(
@@ -145,10 +167,26 @@ export default function AppointmentsPage() {
         render: (r) => <span className="text-foreground">{TYPE_LABELS[r.type] ?? r.type}</span>,
       },
       {
+        key: "fee",
+        header: "الكشفية",
+        secondary: true,
+        render: (r) => {
+          const fee = feeOf(r);
+          return <span className="whitespace-nowrap text-foreground">{fee === null ? "—" : formatCurrency(fee)}</span>;
+        },
+      },
+      {
         key: "status",
         header: "الحالة",
         render: (r) => (
-          <Pill tone={TONE[r.status] ?? "neutral"}>{STATUS_LABELS[r.status] ?? r.status}</Pill>
+          <div className="space-y-1">
+            <Pill tone={TONE[r.status] ?? "neutral"}>{STATUS_LABELS[r.status] ?? r.status}</Pill>
+            {awaitsCentre(r) ? (
+              <p className="max-w-[14rem] text-xs text-muted-foreground">
+                يُغلق مركز الاتصال طلبها، ثم تُضاف حصتك
+              </p>
+            ) : null}
+          </div>
         ),
       },
     ],
@@ -192,38 +230,44 @@ export default function AppointmentsPage() {
           }`
         }
         searchPlaceholder="بحث بالمريض أو الوقت أو الحالة..."
-        filters={[
-          {
-            key: "status",
-            label: "كل الحالات",
-            options: Object.entries(STATUS_LABELS).map(([value, label]) => ({ value, label })),
-            match: (r, v) => r.status === v,
-          },
-        ]}
+        isPartial={!isLoading && !complete}
+        filters={
+          // Every row of «القادمة» is «مجدول»: any other choice emptied it.
+          upcomingOnly
+            ? undefined
+            : [
+                {
+                  key: "status",
+                  label: "كل الحالات",
+                  options: Object.entries(STATUS_LABELS).map(([value, label]) => ({ value, label })),
+                  match: (r, v) => r.status === v,
+                },
+              ]
+        }
         emptyMessage={upcomingOnly ? "لا مواعيد قادمة" : "لا مواعيد بعد"}
         actions={(r) => (
           <div className="flex items-center justify-end gap-1.5">
             {/* The two outcomes a clinic records dozens of times a day get a
                 button each; everything else is behind إدارة. */}
-            {r.status === "scheduled" ? (
-              <>
-                <button
-                  type="button"
-                  disabled={isPending}
-                  onClick={() => void save(r.id, { status: "completed" })}
-                  className="whitespace-nowrap rounded-lg bg-primary/10 px-2.5 py-1.5 text-xs font-medium text-primary transition-colors hover:bg-primary/20 disabled:opacity-40"
-                >
-                  تم الكشف
-                </button>
-                <button
-                  type="button"
-                  disabled={isPending}
-                  onClick={() => void save(r.id, { status: "no_show" })}
-                  className="whitespace-nowrap rounded-lg border border-border px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent disabled:opacity-40"
-                >
-                  لم يحضر
-                </button>
-              </>
+            {r.status === "scheduled" && mayComplete(r) ? (
+              <button
+                type="button"
+                disabled={isPending}
+                onClick={() => void save(r.id, { status: "completed" })}
+                className="whitespace-nowrap rounded-lg bg-primary/10 px-2.5 py-1.5 text-xs font-medium text-primary transition-colors hover:bg-primary/20 disabled:opacity-40"
+              >
+                تم الكشف
+              </button>
+            ) : null}
+            {r.status === "scheduled" && mayMiss(r) ? (
+              <button
+                type="button"
+                disabled={isPending}
+                onClick={() => setMissed(r)}
+                className="whitespace-nowrap rounded-lg border border-border px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent disabled:opacity-40"
+              >
+                لم يحضر
+              </button>
             ) : null}
             <button
               type="button"
@@ -234,6 +278,22 @@ export default function AppointmentsPage() {
             </button>
           </div>
         )}
+      />
+
+      <FormDialog
+        open={missed !== null}
+        title="تسجيل عدم الحضور"
+        description={`${missed?.patient?.name ?? "المريض"} — يُبلَّغ المريض بأنه لم يحضر موعده.`}
+        onClose={() => setMissed(null)}
+        onSubmit={() => {
+          if (!missed) return;
+          void save(missed.id, { status: "no_show" }).then((result) => {
+            if (result) setMissed(null);
+          });
+        }}
+        isPending={isPending}
+        submitLabel="لم يحضر"
+        submitTone="danger"
       />
 
       <ManageDialog
@@ -300,14 +360,28 @@ function ManageForm({
   const [time, setTime] = useState(appointment.time);
   const [notes, setNotes] = useState(appointment.notes ?? "");
 
+  // Cancelled is final — the patient was told and refunded; a finished visit is
+  // corrected, not cancelled. The server refuses the same.
+  const closed = appointment.status === "cancelled";
+  const choices = Object.entries(STATUS_LABELS).filter(
+    ([value]) =>
+      value === appointment.status ||
+      (!closed &&
+        (value === "scheduled" ||
+          (value === "completed" && mayComplete(appointment)) ||
+          (value === "no_show" && mayMiss(appointment)) ||
+          (value === "cancelled" && appointment.status !== "completed")))
+  );
+  const cancelling = status === "cancelled" && !closed;
+
   const submit = () => {
     // Only what actually changed. `.strict()` accepts the extra keys, but
     // sending an unchanged `date` would still bump `updatedAt` and make the
     // audit trail claim a reschedule that never happened.
     const patch: Record<string, unknown> = {};
     if (status !== appointment.status) patch.status = status;
-    if (date && date !== dateInputValue(appointment.date)) patch.date = date;
-    if (time.trim() && time.trim() !== appointment.time) patch.time = time.trim();
+    if (status === "scheduled" && date && date !== dateInputValue(appointment.date)) patch.date = date;
+    if (status === "scheduled" && time.trim() && time.trim() !== appointment.time) patch.time = time.trim();
     if (notes !== (appointment.notes ?? "")) patch.notes = notes;
 
     if (Object.keys(patch).length === 0) {
@@ -325,7 +399,8 @@ function ManageForm({
       onClose={onClose}
       onSubmit={submit}
       isPending={isPending}
-      submitLabel="حفظ التغييرات"
+      submitLabel={cancelling ? "إلغاء الموعد" : "حفظ التغييرات"}
+      submitTone={cancelling ? "danger" : "primary"}
     >
       <Field label="الحالة" htmlFor="ap-status">
         <select
@@ -334,7 +409,7 @@ function ManageForm({
           value={status}
           onChange={(e) => setStatus(e.target.value)}
         >
-          {Object.entries(STATUS_LABELS).map(([value, label]) => (
+          {choices.map(([value, label]) => (
             <option key={value} value={value}>
               {label}
             </option>
@@ -342,6 +417,15 @@ function ManageForm({
         </select>
       </Field>
 
+      {cancelling ? (
+        <p role="alert" className="rounded-xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive">
+          {appointment.order
+            ? `يُلغى طلب الاستشارة معه${appointment.order.paymentStatus === "PAID" ? "، ويعود للمريض ما دفعه" : ""}. لا رجوع عن الإلغاء.`
+            : "يُبلَّغ المريض ويتحرّر الوقت لغيره. لا رجوع عن الإلغاء."}
+        </p>
+      ) : null}
+
+      {status === "scheduled" ? (
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="التاريخ" htmlFor="ap-date">
           <input
@@ -363,6 +447,7 @@ function ManageForm({
           />
         </Field>
       </div>
+      ) : null}
 
       <Field label="ملاحظات" htmlFor="ap-notes" hint="اختياري — تُحفظ على الموعد">
         <textarea

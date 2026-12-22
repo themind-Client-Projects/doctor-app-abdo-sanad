@@ -17,6 +17,7 @@ import {
   REFERRAL_STATUS_LABELS,
   labelOf,
 } from "@/lib/labels";
+import { LoadError } from "@/components/shared/load-error";
 import { formatDate, formatNumber } from "@/lib/format";
 import {
   PRESCRIPTION_KIND_TITLES,
@@ -106,6 +107,7 @@ const TONE: Record<string, PillTone> = {
   sent_to_patient: "positive",
   returned: "danger",
   cancelled: "danger",
+  rejected: "danger",
 };
 
 function medicationNames(value: unknown): string {
@@ -132,7 +134,7 @@ export function PatientFileDrawer({
   onClose: () => void;
 }) {
   const open = patientId !== null;
-  const { data, isLoading, error } = useDashboardData<PatientFile>({
+  const { data, isLoading, error, refetch } = useDashboardData<PatientFile>({
     url: patientId ? `/api/patients/${patientId}/file` : "",
     enabled: open,
   });
@@ -262,9 +264,7 @@ export function PatientFileDrawer({
       ) : error ? (
         // Never an empty state on an error: "لا سجلات" would be a claim about
         // this patient that the failed request cannot support.
-        <p className="py-8 text-center text-sm text-destructive">
-          تعذّر فتح الملف — حدّث الصفحة وحاول مرة أخرى
-        </p>
+        <LoadError message="تعذّر فتح الملف" onRetry={() => void refetch()} />
       ) : !data || groups.length === 0 ? (
         <p className="py-8 text-center text-sm text-muted-foreground">
           لا توجد سجلات في هذا الملف بعد

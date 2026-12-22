@@ -7,6 +7,7 @@ import { tripColumns, type TripFields } from "@/lib/trip-fields";
 import { SLOT_TAKEN, SlotError, assertBookable, lockDoctor, slotNote, slotTaken } from "./appointments";
 import { PROVIDER_SELECT, mismatchOf, unavailable, type VisitSlot } from "./order-dispatch";
 import { OrderError, priceOrder } from "./orders";
+import { tellDoctor } from "./appointment-notices";
 import { appointmentChanged, orderChanged } from "./patient-notices";
 import { InsufficientBalance, payOrderFromWallet } from "./patient-wallet";
 
@@ -153,8 +154,10 @@ export async function createPhoneOrder(
     }
   }
 
-  if (appointmentId) await appointmentChanged(appointmentId, "BOOKED", `#${order.orderNumber.slice(-8)}`);
-  else await orderChanged(order.id, "PLACED");
+  if (appointmentId) {
+    await appointmentChanged(appointmentId, "BOOKED", `#${order.orderNumber.slice(-8)}`);
+    await tellDoctor(appointmentId, "BOOKED");
+  } else await orderChanged(order.id, "PLACED");
 
   return { ...order, appointmentId, totalAmount, pricingError, paid, paymentError };
 }

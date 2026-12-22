@@ -2,6 +2,7 @@
 
 import { useCallback, useMemo, useState } from "react";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
+import { useAllRows } from "@/hooks/use-all-rows";
 import { apiFetch, useMutation } from "@/hooks/use-mutation";
 
 /**
@@ -130,9 +131,10 @@ export function useReferrals(initialBox: ReferralBox = "inbox") {
   const [box, setBox] = useState<ReferralBox>(initialBox);
   const [stage, setStage] = useState<string | null>(null);
 
-  const list = useDashboardData<Referral[]>({
+  // Every page: the stage counts and the search ran over the newest 100 only.
+  const list = useAllRows<Referral>({
     url: "/api/referrals",
-    params: { box, limit: "100" },
+    params: { box },
     // A referral is someone waiting on an answer, so the list should not need a
     // manual reload to show one arriving.
     refreshInterval: 30_000,

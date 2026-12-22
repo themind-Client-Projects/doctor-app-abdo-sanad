@@ -42,6 +42,20 @@ export async function withPatients<T extends { patientId: string }>(
 }
 
 /**
+ * Whose study is it? RadiologyRequest has no patientId: it reaches a patient
+ * through its order, or through the doctor's request it was opened from.
+ */
+export async function withStudyPatient<
+  T extends { order: { patientName: string } | null; prescription: { patientId: string } | null },
+>(rows: T[]): Promise<(T & { patientName: string | null })[]> {
+  const byId = await patientSummaries(rows.flatMap((r) => (r.prescription ? [r.prescription.patientId] : [])));
+  return rows.map((row) => ({
+    ...row,
+    patientName: row.order?.patientName || (row.prescription && byId.get(row.prescription.patientId)?.name) || null,
+  }));
+}
+
+/**
  * Where does each patient live, as one line a driver can act on?
  *
  * For work that carries no address of its own — a prescription, a referral —

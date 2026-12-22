@@ -1,12 +1,16 @@
 "use client";
 
+import { useState } from "react";
+import { usePathname } from "next/navigation";
 import { SessionProvider } from "next-auth/react";
 import type { UserRole } from "@/types/dashboard";
 import { DashboardSidebar } from "@/components/dashboard/dashboard-sidebar";
 import { DashboardHeader } from "@/components/dashboard/dashboard-header";
+import { usePartnerMe } from "@/hooks/use-partner-me";
 import { useRole } from "@/hooks/use-role";
 
-// Hoisted: static config does not belong in the render body.
+// What the chrome says until the partner's own name has loaded, and for a
+// platform role, which has none.
 const ENTITY_NAMES: Record<UserRole, string> = {
   DOCTOR: "عيادة طبية",
   LAB: "مختبر طبي",
@@ -22,23 +26,30 @@ const ENTITY_NAMES: Record<UserRole, string> = {
 /**
  * Where the header's search box sends a query, per role.
  *
- * "مرضاي" is the only list a partner holds that is worth searching from the
- * chrome, and a DRIVER does not have one — their work is trips, and a driver
- * is deliberately outside clinical scope everywhere else in the app. A role
- * with no entry gets no search box rather than one that leads nowhere.
+ * The nurse and the driver search their own jobs. She was sent to the patient
+ * directory, which is closed to her (#32), so every search ended on «ليس لديك
+ * صلاحية»; he had no box at all.
  */
-const SEARCH_HREF: Partial<Record<UserRole, string>> = {
-  DOCTOR: "/dashboard/patients",
-  LAB: "/dashboard/patients",
-  PHARMACY: "/dashboard/patients",
-  NURSE: "/dashboard/patients",
-  RADIOLOGY: "/dashboard/patients",
+const PATIENTS = { href: "/dashboard/patients", placeholder: "ابحث في مرضاك..." };
+const SEARCH: Partial<Record<UserRole, { href: string; placeholder: string }>> = {
+  DOCTOR: PATIENTS,
+  LAB: PATIENTS,
+  PHARMACY: PATIENTS,
+  RADIOLOGY: PATIENTS,
+  NURSE: { href: "/dashboard/visits", placeholder: "ابحث في زياراتك..." },
+  DRIVER: { href: "/dashboard/trips", placeholder: "ابحث في رحلاتك..." },
 };
 
 function DashboardShell({ children }: { children: React.ReactNode }) {
   const { role, userName, isLoading } = useRole();
 
-  const entityName = role ? ENTITY_NAMES[role] : "وريد";
+  const { partner } = usePartnerMe();
+  const pathname = usePathname();
+  const [collapsed, setCollapsed] = useState(false);
+  // The page the drawer was opened on: moving to another closes it.
+  const [openOn, setOpenOn] = useState<string | null>(null);
+
+  const entityName = partner?.name ?? (role ? ENTITY_NAMES[role] : "وريد");
 
   // No resolved role means the session is missing or expired. Middleware will
   // redirect, but the shell must not render staff chrome in the meantime.
@@ -61,15 +72,23 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
         role={role}
         userName={userName}
         entityName={entityName}
+        collapsed={collapsed}
+        onToggle={() => setCollapsed((v) => !v)}
+        open={openOn === pathname}
+        onClose={() => setOpenOn(null)}
       />
-      {/* Main content area — offset by sidebar width */}
-      <div className="mr-64 min-h-screen flex flex-col">
+      {/* Offset by the menu's width where it stands beside the page. On a phone
+          it is a drawer: a fixed 256px left 134px of a 390px screen. */}
+      <div
+        className={`flex min-h-screen min-w-0 flex-col transition-[margin] duration-300 ${collapsed ? "lg:mr-[68px]" : "lg:mr-64"}`}
+      >
         <DashboardHeader
           entityName={entityName}
           userName={userName}
-          searchHref={SEARCH_HREF[role]}
+          search={SEARCH[role]}
+          onMenu={() => setOpenOn(pathname)}
         />
-        <main className="flex-1 p-6">
+        <main className="min-w-0 flex-1 p-4 sm:p-6">
           {children}
         </main>
       </div>

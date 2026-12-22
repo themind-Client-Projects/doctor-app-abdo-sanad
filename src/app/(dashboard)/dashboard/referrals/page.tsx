@@ -32,6 +32,7 @@ import {
   REFERRAL_KIND_LABELS,
   type ReferralKind,
 } from "@/server/services/referral-forms";
+import { REFERRAL_EVENT_LABELS, type ReferralEventStatus } from "@/server/services/referral-rules";
 import { formatDateTime } from "@/lib/format";
 
 // ─────────────────────────────────────────────────────────────
@@ -61,6 +62,7 @@ const RECIPIENT_NEXT: Record<string, string[]> = {
   in_progress: ["completed"],
   completed: [],
   cancelled: [],
+  rejected: [],
 };
 
 /** عادي / مهم / عاجل — from `labels.ts`, so the form and the printed sheet agree. */
@@ -125,6 +127,8 @@ export default function ReferralsPage() {
   const [sendResetKey, setSendResetKey] = useState(0);
   const [replyTo, setReplyTo] = useState<Referral | null>(null);
   const [reReferFrom, setReReferFrom] = useState<Referral | null>(null);
+  const [viewing, setViewing] = useState<Referral | null>(null);
+  const [withdrawing, setWithdrawing] = useState<Referral | null>(null);
 
   const counts = useStageCounts(all, STAGES, (r) => r.status);
 
@@ -148,7 +152,19 @@ export default function ReferralsPage() {
         header: "الطلب",
         render: (r) => (
           <div className="min-w-0">
-            <p className="truncate font-medium text-foreground">{r.title}</p>
+            <p className="truncate font-medium text-foreground">
+              {r.title}
+              {/* «عاجل» was on the printed sheet and nowhere in the list. */}
+              {r.priority !== "NORMAL" ? (
+                <span
+                  className={`ms-1.5 rounded-md px-1.5 py-0.5 text-[11px] font-bold ${
+                    r.priority === "CRITICAL" ? "bg-destructive/10 text-destructive" : "bg-amber-500/10 text-amber-700 dark:text-amber-400"
+                  }`}
+                >
+                  {REFERRAL_PRIORITY_LABELS[r.priority as keyof typeof REFERRAL_PRIORITY_LABELS] ?? r.priority}
+                </span>
+              ) : null}
+            </p>
             <p className="truncate text-xs text-muted-foreground">{serviceLabel(r.serviceType)}</p>
             {/* The chain, in whichever direction it exists. Without this a
                 re-referral is invisible in the list and the two documents look
@@ -212,12 +228,17 @@ export default function ReferralsPage() {
         render: (r) => {
           const files = readAttachments(r.attachments);
           if (!r.resultSummary && files.length === 0) {
-            return <span className="text-xs text-muted-foreground">بانتظار الرد</span>;
+            // Closed with nothing written: nobody is going to answer it.
+            return (
+              <span className="text-xs text-muted-foreground">
+                {RECIPIENT_NEXT[r.status]?.length ? "بانتظار الرد" : "—"}
+              </span>
+            );
           }
           return (
             <div className="min-w-0">
               {r.resultSummary ? (
-                <p className="truncate text-xs text-foreground">{r.resultSummary}</p>
+                <p className="max-w-[170px] truncate text-xs text-foreground">{r.resultSummary}</p>
               ) : null}
               {files.length > 0 ? (
                 <p className="text-xs text-muted-foreground">{files.length} مرفق</p>
@@ -231,7 +252,7 @@ export default function ReferralsPage() {
         header: "التاريخ",
         secondary: true,
         render: (r) => (
-          <span className="whitespace-nowrap text-xs text-muted-foreground">
+          <span className="block w-[88px] whitespace-normal text-xs text-muted-foreground">
             {formatDateTime(r.createdAt)}
           </span>
         ),
@@ -239,11 +260,6 @@ export default function ReferralsPage() {
       },
     ],
     []
-  );
-
-  const withdraw = useCallback(
-    (r: Referral) => void respond(r.id, { status: "cancelled" }),
-    [respond]
   );
 
   // A FAILED context read is not a non-member. This branch used to fire on
@@ -360,7 +376,8 @@ export default function ReferralsPage() {
                 : "لا إحالات بعد"
         }
         actions={(r) => (
-          <div className="flex items-center justify-end gap-1.5">
+          // Two to a line: four in a row ran off the table on a laptop.
+          <div className="flex flex-wrap items-center justify-end gap-1.5 lg:w-[172px]">
             {/* `isExpired` has always been on the row (referral.ts:271) and was
                 read nowhere. The server refuses EVERY patch on an expired
                 referral except a cancellation ([id]/route.ts:110-118), so the
@@ -377,6 +394,16 @@ export default function ReferralsPage() {
                 الرد
               </button>
             ) : null}
+
+            {/* The result was one cut-off line and «2 مرفق» with no link: the
+                doctor who asked could not open what came back. */}
+            <button
+              type="button"
+              onClick={() => setViewing(r)}
+              className={`${rowActionClass} text-foreground`}
+            >
+              عرض
+            </button>
 
             {/* إعادة الإحالة — available to whichever side is holding the case
                 now. A lab that finished a test sends the patient on to the
@@ -414,7 +441,7 @@ export default function ReferralsPage() {
             {r.direction === "outgoing" && (r.status === "sent" || r.status === "received") ? (
               <button
                 type="button"
-                onClick={() => withdraw(r)}
+                onClick={() => setWithdrawing(r)}
                 disabled={isResponding}
                 className={`${rowActionClass} text-muted-foreground`}
               >
@@ -451,6 +478,30 @@ export default function ReferralsPage() {
           }
         }}
       />
+
+      <FormDialog
+        open={withdrawing !== null}
+        title="سحب الإحالة"
+        description={
+          withdrawing
+            ? `${withdrawing.patientName} — ${withdrawing.title}. يُبلَّغ «${withdrawing.toPartner.name}»${
+                withdrawing.orderId ? "، ويُلغى الطلب الذي فُتح للمريض" : ""
+              }. لا يمكن التراجع.`
+            : undefined
+        }
+        submitLabel="سحب الإحالة"
+        submitTone="danger"
+        isPending={isResponding}
+        onClose={() => setWithdrawing(null)}
+        onSubmit={() => {
+          if (!withdrawing) return;
+          void respond(withdrawing.id, { status: "cancelled" }).then((done) => {
+            if (done) setWithdrawing(null);
+          });
+        }}
+      />
+
+      <ViewDialog referral={viewing} onClose={() => setViewing(null)} />
 
       <RespondDialog
         referral={replyTo}
@@ -665,6 +716,62 @@ function SendReferralDialog({
   );
 }
 
+/* ------------------------------ view dialog ------------------------------ */
+
+/** What was asked, what came back in full with its files, and when. */
+function ViewDialog({ referral, onClose }: { referral: Referral | null; onClose: () => void }) {
+  if (!referral) return null;
+  const files = readAttachments(referral.attachments);
+  return (
+    <FormDialog
+      open
+      readOnly
+      title={referral.title}
+      description={`${referral.patientName} — ${referral.fromPartner.name} ← ${referral.toPartner.name}`}
+      onClose={onClose}
+      onSubmit={onClose}
+    >
+      {referral.description ? (
+        <section>
+          <h3 className="mb-1 text-xs font-semibold text-muted-foreground">سبب الطلب</h3>
+          <p className="whitespace-pre-wrap text-sm text-foreground">{referral.description}</p>
+        </section>
+      ) : null}
+      <section>
+        <h3 className="mb-1 text-xs font-semibold text-muted-foreground">النتيجة</h3>
+        <p className="whitespace-pre-wrap text-sm text-foreground">
+          {referral.resultSummary || (RECIPIENT_NEXT[referral.status]?.length ? "بانتظار الرد" : "لا نتيجة")}
+        </p>
+        {files.length > 0 ? (
+          <ul className="mt-2 space-y-1">
+            {files.map((f, i) => (
+              <li key={`${f.url}-${i}`}>
+                <a href={f.url} target="_blank" rel="noopener noreferrer" className="text-sm text-primary hover:underline">
+                  {f.name}
+                </a>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </section>
+      <section>
+        <h3 className="mb-1 text-xs font-semibold text-muted-foreground">المسار</h3>
+        <ol className="space-y-1.5">
+          {referral.events.map((e) => (
+            <li key={e.id} className="text-sm text-foreground">
+              {REFERRAL_EVENT_LABELS[e.status as ReferralEventStatus] ?? e.status}
+              <span className="ms-2 text-xs text-muted-foreground">{formatDateTime(e.at)}</span>
+              {e.note && e.note !== referral.resultSummary?.slice(0, 500) ? (
+                <span className="block text-xs text-muted-foreground">{e.note}</span>
+              ) : null}
+            </li>
+          ))}
+        </ol>
+      </section>
+    </FormDialog>
+  );
+}
+
 /* ----------------------------- respond dialog ---------------------------- */
 
 function RespondDialog({
@@ -723,7 +830,13 @@ function RespondDialog({
     referral !== null &&
     ["LAB", "RADIOLOGY", "PHARMACY"].includes(referral.toPartner.type) &&
     (referral.orderId !== null || referral.status === "sent");
-  const blocked = (status === "completed" && resultSummary.trim() === "") || (billed && !cashReceived);
+  const needsResult = status === "completed" && resultSummary.trim() === "";
+  const blocked = needsResult || (billed && !cashReceived);
+  // Sent only when they changed: any attachments — an empty list too — stamp the
+  // referral as answered, and «تم الاستلام» alone is not an answer.
+  const filesChanged =
+    referral !== null && JSON.stringify(files) !== JSON.stringify(readAttachments(referral.attachments));
+  const resultChanged = resultSummary.trim() !== (referral?.resultSummary ?? "").trim();
 
   return (
     <FormDialog
@@ -733,12 +846,12 @@ function RespondDialog({
       onClose={onClose}
       isPending={isPending}
       submitLabel="حفظ الرد"
-      submitDisabled={blocked || (status === "" && resultSummary.trim() === "" && files.length === 0)}
+      submitDisabled={blocked || (status === "" && !resultChanged && !filesChanged)}
       onSubmit={() =>
         onSubmit({
           status: status || undefined,
           resultSummary: resultSummary.trim() || undefined,
-          attachments: files,
+          ...(filesChanged ? { attachments: files } : {}),
           ...(billed && cashReceived ? { cashReceived: true } : {}),
         })
       }
@@ -769,7 +882,7 @@ function RespondDialog({
       <Field
         label="النتيجة أو الوصف"
         htmlFor="ref-result"
-        hint={blocked ? "مطلوب قبل إنهاء الإحالة" : "ما تم للمريض — صرف العلاج، نتيجة الفحص"}
+        hint={needsResult ? "مطلوب قبل إنهاء الإحالة" : "ما تم للمريض — صرف العلاج، نتيجة الفحص"}
       >
         <textarea
           id="ref-result"

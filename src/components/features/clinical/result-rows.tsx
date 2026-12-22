@@ -24,10 +24,21 @@ export type ResultRow = {
   reference?: string;
 };
 
+/**
+ * A name typed twice. The names are the stored object's keys, so the second
+ * row silently replaced the first one's value.
+ */
+export function repeatedName(rows: readonly ResultRow[]): string | null {
+  const names = rows.map((r) => r.name.trim()).filter(Boolean);
+  return names.find((n, i) => names.indexOf(n) !== i) ?? null;
+}
+
 /** A name with no value is a row somebody started and did not finish. */
 export function resultsComplete(rows: readonly ResultRow[]): boolean {
   return (
-    rows.length > 0 && rows.every((r) => r.name.trim() !== "" && r.value.trim() !== "")
+    rows.length > 0 &&
+    rows.every((r) => r.name.trim() !== "" && r.value.trim() !== "") &&
+    repeatedName(rows) === null
   );
 }
 
@@ -75,6 +86,7 @@ export const ResultRows = memo(function ResultRows({
   onChange: (next: ResultRow[]) => void;
   disabled?: boolean;
 }) {
+  const repeated = repeatedName(value);
   const update = (i: number, patch: Partial<ResultRow>) =>
     onChange(value.map((r, index) => (index === i ? { ...r, ...patch } : r)));
 
@@ -95,6 +107,12 @@ export const ResultRows = memo(function ResultRows({
       {value.length === 0 ? (
         <p className="rounded-xl border border-dashed border-border p-4 text-center text-sm text-muted-foreground">
           لا قياسات بعد — النتيجة لا تُحفظ فارغة
+        </p>
+      ) : null}
+
+      {repeated ? (
+        <p role="alert" className="mb-2 text-xs text-destructive">
+          «{repeated}» مكتوب مرتين — ميّز الاسمين (مثال: «{repeated} 2») حتى تُحفظ القيمتان
         </p>
       ) : null}
 

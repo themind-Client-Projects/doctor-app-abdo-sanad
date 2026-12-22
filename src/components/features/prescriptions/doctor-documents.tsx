@@ -2,6 +2,7 @@
 
 import { useCallback, useMemo, useState } from "react";
 import { Pill as PillIcon, Plus, Trash2 } from "lucide-react";
+import { useAllRows } from "@/hooks/use-all-rows";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
 import { apiFetch, useMutation } from "@/hooks/use-mutation";
 import { DataTable, type Column } from "@/components/data/data-table";
@@ -115,9 +116,9 @@ const patientName = (d: Doc) => d.order?.patientName ?? d.patient?.name ?? "مر
 const printUrl = (id: string) => `/prescriptions/${id}/print`;
 
 export function DoctorDocuments({ openNew }: { openNew: boolean }) {
-  const { data, isLoading, error, refetch } = useDashboardData<Doc[]>({
+  // Every row: the search and filters run here, and only saw the newest hundred.
+  const { data, isLoading, error, refetch, complete } = useAllRows<Doc>({
     url: "/api/prescriptions",
-    params: { limit: "100" },
     refreshInterval: 30_000,
   });
   const refresh = useCallback(() => void refetch(), [refetch]);
@@ -137,8 +138,15 @@ export function DoctorDocuments({ openNew }: { openNew: boolean }) {
   const [withdrawing, setWithdrawing] = useState<Doc | null>(null);
   const { mutate: discard, isPending: discarding } = useMutation(
     async (id: string) => apiFetch(`/api/prescriptions/${id}`, { method: "DELETE" }),
-    { successMessage: "حُذفت المسودة", onSuccess: refresh }
+    {
+      successMessage: "حُذفت المسودة",
+      onSuccess: () => {
+        setDiscardOf(null);
+        refresh();
+      },
+    }
   );
+  const [discardOf, setDiscardOf] = useState<Doc | null>(null);
 
   const columns: Column<Doc>[] = useMemo(
     () => [
@@ -208,14 +216,26 @@ export function DoctorDocuments({ openNew }: { openNew: boolean }) {
         isLoading={isLoading}
         error={error}
         onRetry={refetch}
-        searchable={(d) => `${patientName(d)} ${PRESCRIPTION_KIND_LABELS[d.kind]} ${recipientLabel(d)}`}
-        searchPlaceholder="بحث بالمريض أو النوع أو الجهة..."
+        isPartial={!isLoading && !complete}
+        searchable={(d) =>
+          `${patientName(d)} ${d.patient?.phone ?? ""} ${PRESCRIPTION_KIND_LABELS[d.kind]} ${recipientLabel(d)} ${summaryOf(
+            readBody(d.kind, d.medications, d.details)
+          )}`
+        }
+        searchPlaceholder="بحث بالمريض أو الهاتف أو الدواء أو الجهة..."
         filters={[
           {
             key: "kind",
             label: "كل الأنواع",
             options: PRESCRIPTION_KINDS.map((k) => ({ value: k, label: PRESCRIPTION_KIND_LABELS[k] })),
             match: (d, v) => d.kind === v,
+          },
+          {
+            key: "state",
+            label: "كل الحالات",
+            // The states present, by the label the column shows.
+            options: [...new Set((data ?? []).map(stateLabel))].map((s) => ({ value: s, label: s })),
+            match: (d, v) => stateLabel(d) === v,
           },
         ]}
         emptyMessage="لم تكتب وصفات بعد"
@@ -232,7 +252,7 @@ export function DoctorDocuments({ openNew }: { openNew: boolean }) {
                 </button>
                 <button
                   type="button"
-                  onClick={() => void discard(d.id)}
+                  onClick={() => setDiscardOf(d)}
                   disabled={discarding}
                   aria-label={`حذف مسودة ${patientName(d)}`}
                   className="rounded-lg border border-border p-1.5 text-muted-foreground hover:bg-accent disabled:opacity-50"
@@ -282,6 +302,16 @@ export function DoctorDocuments({ openNew }: { openNew: boolean }) {
         onClose={() => setWithdrawing(null)}
         onSubmit={() => void (withdrawing && cancel(withdrawing.id))}
       />
+      <FormDialog
+        open={discardOf !== null}
+        title="حذف المسودة"
+        description={discardOf ? `${patientName(discardOf)} — ${PRESCRIPTION_KIND_LABELS[discardOf.kind]}. لا يمكن استرجاعها.` : undefined}
+        submitLabel="حذف"
+        submitTone="danger"
+        isPending={discarding}
+        onClose={() => setDiscardOf(null)}
+        onSubmit={() => void (discardOf && discard(discardOf.id))}
+      />
       {editing ? (
         <DocumentDialog
           key={editing === "new" ? "new" : editing.id}
@@ -303,6 +333,7 @@ type Med = { name: string; dose: string; form: string; route: string; duration: 
 type Exam = { exam: string; region: string };
 
 const BLANK_MED: Med = { name: "", dose: "", form: "", route: "", duration: "" };
+const blankMed = (m: Med) => Object.values(m).every((v) => !v.trim());
 const BLANK_EXAM: Exam = { exam: "", region: "" };
 
 /**
@@ -385,10 +416,10 @@ function DocumentDialog({ draft, onClose, onDone }: { draft: Doc | null; onClose
   const routes = ROUTES_FOR[kind];
   const route: PrescriptionRoute | "" = via && routes.includes(via) ? via : "";
 
-  const { data: patients, isLoading: patientsLoading } = useDashboardData<MyPatient[]>({
+  const { data: patients, isLoading: patientsLoading, error: patientsError } = useDashboardData<MyPatient[]>({
     url: "/api/dashboard/patients",
   });
-  const { data: recipients, isLoading: recipientsLoading } = useDashboardData<Recipient[]>({
+  const { data: recipients, isLoading: recipientsLoading, error: recipientsError } = useDashboardData<Recipient[]>({
     url: "/api/prescriptions/recipients",
     params: { kind },
     enabled: routes.includes("DIRECT"),
@@ -422,7 +453,7 @@ function DocumentDialog({ draft, onClose, onDone }: { draft: Doc | null; onClose
         return {
           ...base,
           medications: meds
-            .filter((m) => m.name.trim() || m.dose.trim())
+            .filter((m) => !blankMed(m))
             .map((m) => ({
               name: m.name.trim(),
               ...(m.dose.trim() ? { dose: m.dose.trim() } : {}),
@@ -474,11 +505,17 @@ function DocumentDialog({ draft, onClose, onDone }: { draft: Doc | null; onClose
         return [title, instructions].filter((v) => v.trim()).length;
     }
   })();
-  // A row with a dose but no name is the one half-filled row the server refuses.
-  const medsValid = kind !== "PHARMACY" || meds.every((m) => !m.dose.trim() || m.name.trim());
+  // A half-filled row is said, never dropped: a medicine with a duration and no
+  // name, or a region with no exam chosen, vanished from what was sent.
+  const incomplete =
+    kind === "PHARMACY" && meds.some((m) => !blankMed(m) && !m.name.trim())
+      ? "اكتب اسم الدواء في كل سطر بدأت تعبئته، أو احذف السطر"
+      : kind === "RADIOLOGY" && exams.some((e) => e.region.trim() && !e.exam)
+        ? "اختر نوع الفحص لكل منطقة كتبتها، أو احذف السطر"
+        : null;
   const routeChosen = route !== "" && (route !== "DIRECT" || recipientId !== "");
-  const canSend = patientId !== "" && items > 0 && medsValid && routeChosen;
-  const canSave = patientId !== "" && medsValid;
+  const canSend = patientId !== "" && items > 0 && !incomplete && routeChosen;
+  const canSave = patientId !== "" && !incomplete;
 
   /** Writes the document — a new one by POST, a draft by PUT — and returns its id. */
   const write = async (status: "draft" | "new") => {
@@ -553,7 +590,7 @@ function DocumentDialog({ draft, onClose, onDone }: { draft: Doc | null; onClose
           onChange={setPatientId}
           placeholder={patientsLoading ? "جارِ التحميل..." : "— اختر مريضاً —"}
           searchPlaceholder="ابحث بالاسم أو الهاتف..."
-          emptyMessage="لا مرضى مرتبطين بك بعد"
+          emptyMessage={patientsError ? "تعذّر تحميل مرضاك — حدّث الصفحة" : "لا مرضى مرتبطين بك بعد"}
           disabled={patientsLoading}
         />
       </Field>
@@ -747,6 +784,12 @@ function DocumentDialog({ draft, onClose, onDone }: { draft: Doc | null; onClose
         </>
       ) : null}
 
+      {incomplete ? (
+        <p role="alert" className="text-xs text-destructive">
+          {incomplete}
+        </p>
+      ) : null}
+
       <Field label="ملاحظات" htmlFor="doc-notes" hint="اختياري — تُطبع على الوصفة">
         <textarea
           id="doc-notes"
@@ -779,7 +822,7 @@ function DocumentDialog({ draft, onClose, onDone }: { draft: Doc | null; onClose
             onChange={setRecipientId}
             placeholder={recipientsLoading ? "جارِ التحميل..." : "— اختر الجهة —"}
             searchPlaceholder="ابحث بالاسم..."
-            emptyMessage={kind === "PHARMACY" ? "لا صيدليات متاحة" : "لا يوجد هذا القسم في مجمعك — استخدم التوجيه العام"}
+            emptyMessage={recipientsError ? "تعذّر تحميل الجهات — حدّث الصفحة" : kind === "PHARMACY" ? "لا صيدليات متاحة" : "لا يوجد هذا القسم في مجمعك — استخدم التوجيه العام"}
             disabled={recipientsLoading}
           />
         ) : null}

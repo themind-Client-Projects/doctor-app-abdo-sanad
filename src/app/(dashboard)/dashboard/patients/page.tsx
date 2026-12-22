@@ -193,6 +193,8 @@ function PatientsTable() {
       />
 
       <DataTable
+        // A second search from the header, with this page already open.
+        key={initialQuery}
         rows={data}
         columns={columns}
         isLoading={isLoading}

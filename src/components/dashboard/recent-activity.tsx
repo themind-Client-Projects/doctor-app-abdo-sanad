@@ -27,10 +27,17 @@ export function RecentActivity({ activities }: RecentActivityProps) {
               <div className="flex-1 min-w-0">
                 <p className="text-sm text-foreground">
                   {item.action}
+                  {item.subject ? (
+                    <>
+                      {" "}
+                      <bdi className="inline-block font-medium">{item.subject}</bdi>
+                    </>
+                  ) : null}
                   {item.userName && (
                     <span className="text-muted-foreground"> — {item.userName}</span>
                   )}
                 </p>
+                {item.details ? <p className="text-xs text-muted-foreground">{item.details}</p> : null}
                 <span className="text-xs text-muted-foreground">{formatRelative(item.timestamp)}</span>
               </div>
             </div>

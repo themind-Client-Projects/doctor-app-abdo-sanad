@@ -7,6 +7,7 @@ import { startOfBaghdadDay, startOfBaghdadMonth } from "@/lib/time";
 import { orderScopeFor } from "@/lib/order-slots";
 import { unsettledOrderWhere } from "@/server/services/commission";
 import { debtState } from "@/server/services/partner-wallet";
+import { earnedSince } from "../earned";
 
 const D = Prisma.Decimal;
 
@@ -20,7 +21,7 @@ const D = Prisma.Decimal;
  * is owed.
  *
  * `balance` is the wallet's own figure and `today`/`month` are sums over its
- * CREDIT rows — the same ledger, so they cannot disagree.
+ * rows tied to an order — the same ledger, so they cannot disagree.
  *
  * `upcoming` is deliberately NOT `Wallet.pendingAmount`: that column is a
  * number nothing maintains. It is counted from the orders this partner has
@@ -75,38 +76,11 @@ export const GET = withAuth({ roles: ROLES.STAFF }, async (req, _ctx, identity) 
     invoices: invoiceRows.map((i) => ({ ...i, number: invoiceNumber(i.seq), state: invoiceState(i) })),
   };
 
-  if (!wallet) {
-    return ok(
-      { today: 0, month: 0, upcoming: 0, balance: 0, ...account, currency: "د.ع", hasWallet: false },
-      { requestId }
-    );
-  }
-
-  const dayStart = startOfBaghdadDay();
-  const monthStart = startOfBaghdadMonth();
-
-  // Earnings are settlement shares — credits tied to an order — net of their
-  // reversals, the debits tied to an order. Every CREDIT was summed, so an
-  // admin top-up counted as earnings and a reversed then re-settled order
-  // counted twice («الشهر» 70,000 against a 35,000 balance). Payouts and debt
-  // settlements carry no order and are not earnings either way.
-  const earned = async (from: Date) => {
-    const [credit, debit] = await Promise.all([
-      prisma.transaction.aggregate({
-        where: { walletId: wallet.id, type: "CREDIT", orderId: { not: null }, createdAt: { gte: from } },
-        _sum: { amount: true },
-      }),
-      prisma.transaction.aggregate({
-        where: { walletId: wallet.id, type: "DEBIT", orderId: { not: null }, createdAt: { gte: from } },
-        _sum: { amount: true },
-      }),
-    ]);
-    return { _sum: { amount: Number(credit._sum.amount ?? 0) - Number(debit._sum.amount ?? 0) } };
-  };
-
+  // Read whether or not there is a wallet yet: a first collection whose
+  // settlement failed is exactly the work «قيد التسوية» is there to show.
   const [today, month, unsettled] = await Promise.all([
-    earned(dayStart),
-    earned(monthStart),
+    earnedSince(identity.partnerId, startOfBaghdadDay()),
+    earnedSince(identity.partnerId, startOfBaghdadMonth()),
     // Delivered, priced, and not yet settled — the honest meaning of "owed".
     prisma.order.aggregate({
       where: unsettledOrderWhere(orderScopeFor(identity)),
@@ -116,16 +90,16 @@ export const GET = withAuth({ roles: ROLES.STAFF }, async (req, _ctx, identity) 
 
   return ok(
     {
-      today: Number(today._sum.amount ?? 0),
-      month: Number(month._sum.amount ?? 0),
+      today,
+      month,
       // The gross value of unsettled work. The partner's share of it depends on
       // the commission rule that will apply, so this is labelled as the value
       // pending settlement rather than as a payout figure.
       upcoming: Number(new D(unsettled._sum.totalAmount ?? 0)),
-      balance: Number(wallet.balance),
+      balance: Number(wallet?.balance ?? 0),
       ...account,
       currency: "د.ع",
-      hasWallet: true,
+      hasWallet: wallet !== null,
     },
     { requestId }
   );

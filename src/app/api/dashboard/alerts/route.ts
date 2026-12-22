@@ -2,6 +2,9 @@ import { prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ok } from "@/lib/api-response";
 import { orderScopeFor } from "@/lib/order-slots";
+import { formatCurrency, formatDate } from "@/lib/format";
+import { FIELD_ROLES, acceptedOrderIds } from "@/server/services/field-work";
+import type { Identity } from "@/lib/api-auth";
 
 type Alert = {
   id: string;
@@ -10,7 +13,28 @@ type Alert = {
   description: string;
   timestamp: Date;
   isRead: boolean;
+  /** Where the thing can be dealt with. Absent when no screen of theirs shows it. */
+  href?: string;
 };
+
+/** The screen that lists this order for this caller. */
+function orderHref(identity: Identity, orderNumber: string): string | undefined {
+  const q = `?q=${encodeURIComponent(orderNumber)}`;
+  switch (identity.role) {
+    case "NURSE":
+      return `/dashboard/visits${q}`;
+    case "DRIVER":
+      return `/dashboard/trips${q}`;
+    case "LAB":
+    case "PHARMACY":
+    case "RADIOLOGY":
+      return "/dashboard/incoming";
+    case "DOCTOR":
+      return "/dashboard/appointments";
+    default:
+      return undefined;
+  }
+}
 
 /**
  * GET /api/dashboard/alerts — Active alerts (req L60-68)
@@ -29,8 +53,11 @@ type Alert = {
 export const GET = withAuth({ roles: ROLES.STAFF }, async (req, _ctx, identity) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
 
-  // Get critical/urgent orders and recent issues
-  const [criticalOrders, delayedOrders, unreadAlerts] = await Promise.all([
+  // A nurse or driver is not told of an order the call centre has yet to send
+  // them, nor of one held before they ever said yes to it.
+  const field = (FIELD_ROLES as readonly string[]).includes(identity.role);
+
+  const [criticalOrders, held, unreadAlerts, overdueDebts] = await Promise.all([
     prisma.order.findMany({
       where: {
         AND: [
@@ -39,7 +66,7 @@ export const GET = withAuth({ roles: ROLES.STAFF }, async (req, _ctx, identity) 
             priority: "CRITICAL",
             // CANCELLED was counted as an open urgent order, so a cancelled
             // job kept raising an alarm nobody could clear.
-            status: { notIn: ["COMPLETED", "CANCELLED"] },
+            status: { notIn: field ? ["COMPLETED", "CANCELLED", "NEW", "ACCEPTED", "DELAYED"] : ["COMPLETED", "CANCELLED"] },
             deletedAt: null,
           },
         ],
@@ -66,7 +93,21 @@ export const GET = withAuth({ roles: ROLES.STAFF }, async (req, _ctx, identity) 
       orderBy: { createdAt: "desc" },
       take: 10,
     }),
+    // Money past its date holds up their payout, and only المالية said so.
+    prisma.debt.findMany({
+      where: {
+        partnerId: identity.partnerId ?? "",
+        status: { notIn: ["paid", "cancelled"] },
+        dueDate: { lt: new Date() },
+      },
+      select: { id: true, amount: true, reason: true, dueDate: true },
+      orderBy: { dueDate: "asc" },
+      take: 5,
+    }),
   ]);
+
+  const yes = field ? await acceptedOrderIds(identity, held.map((o) => o.id)) : null;
+  const delayedOrders = yes ? held.filter((o) => yes.has(o.id)) : held;
 
   const alerts: Alert[] = [
     ...criticalOrders.map((o) => ({
@@ -76,6 +117,7 @@ export const GET = withAuth({ roles: ROLES.STAFF }, async (req, _ctx, identity) 
       description: `طلب #${o.orderNumber} — ${o.patientName}`,
       timestamp: o.createdAt,
       isRead: false,
+      href: orderHref(identity, o.orderNumber),
     })),
     ...delayedOrders.map((o) => ({
       id: o.id,
@@ -85,6 +127,16 @@ export const GET = withAuth({ roles: ROLES.STAFF }, async (req, _ctx, identity) 
       description: `طلب #${o.orderNumber} — ${o.patientName}`,
       timestamp: o.createdAt,
       isRead: false,
+      href: orderHref(identity, o.orderNumber),
+    })),
+    ...overdueDebts.map((d) => ({
+      id: d.id,
+      type: "delay" as const,
+      title: "مبلغ متأخر السداد",
+      description: `${formatCurrency(Number(d.amount))} — ${d.reason ?? "مستحق للتطبيق"} — كان يُسدَّد قبل نهاية ${formatDate(d.dueDate)}`,
+      timestamp: d.dueDate,
+      isRead: false,
+      href: "/dashboard/finance",
     })),
     ...unreadAlerts.map((n) => ({
       id: n.id,

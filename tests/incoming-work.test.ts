@@ -142,6 +142,10 @@ afterAll(async () => {
     .map((r) => r.orderId)
     .filter((x): x is string => Boolean(x));
   if (billed.length) {
+    // What the patient was told of them, by the order's own number.
+    for (const o of await prisma.order.findMany({ where: { id: { in: billed } }, select: { orderNumber: true } })) {
+      await prisma.notification.deleteMany({ where: { createdAt: { gte: started }, body: { contains: o.orderNumber } } });
+    }
     const touched = await prisma.transaction.findMany({
       where: { orderId: { in: billed } },
       select: { walletId: true },
@@ -199,6 +203,34 @@ describe("an order assigned to a lab (#9–#14)", () => {
     expect(row!.amount).toBe(25000);
     // #12 — no referrer and no recorded author: the patient raised it.
     expect(row!.sender.kind).toBe("patient");
+  });
+
+  it("writes one receipt when two staff press «استلمت» together", async () => {
+    if (!lab?.partnerId) return console.warn("SKIP: no LAB partner");
+    const o = await makeOrder();
+    const codes = await Promise.all([1, 2, 3].map(() => press(lab!.token, "order", o.id, { action: "receive" })));
+    expect(codes.filter((r) => r.status === 200)).toHaveLength(1);
+    expect(await prisma.incomingWork.count({ where: { sourceId: o.id } })).toBe(1);
+  });
+
+  it("stops while the call centre holds it", async () => {
+    if (!lab?.partnerId) return console.warn("SKIP: no LAB partner");
+    const o = await makeOrder({ status: "DELAYED" });
+    expect((await press(lab.token, "order", o.id, { action: "receive" })).status).toBe(409);
+    expect(await prisma.incomingWork.count({ where: { sourceId: o.id } })).toBe(0);
+  });
+
+  it("does not leave the table while its sample still waits", async () => {
+    if (!lab?.partnerId) return console.warn("SKIP: no LAB partner");
+    const o = await makeOrder();
+    const s = await prisma.labSample.create({ data: { labId: lab.partnerId, orderId: o.id, sampleType: "CBC" } });
+    await press(lab.token, "order", o.id, { action: "receive" });
+    await press(lab.token, "order", o.id, { action: "prepare" });
+    const early = (await press(lab.token, "order", o.id, { action: "send" })).status;
+    await prisma.labSample.update({ where: { id: s.id }, data: { status: "sent_to_patient" } });
+    const after = (await press(lab.token, "order", o.id, { action: "send" })).status;
+    await prisma.labSample.delete({ where: { id: s.id } });
+    expect([early, after]).toEqual([422, 200]);
   });
 
   it("names the call-centre employee who created the order (#12)", async () => {
@@ -321,11 +353,14 @@ describe("a prescription sent to a pharmacy", () => {
     await press(pharmacy.token, "prescription", p.id, { action: "receive" });
     expect((await prisma.prescription.findUniqueOrThrow({ where: { id: p.id } })).status).toBe("preparing");
     await press(pharmacy.token, "prescription", p.id, { action: "prepare" });
-    await press(pharmacy.token, "prescription", p.id, { action: "send" });
+    // The same signature the الوصفات screen asks for.
+    expect((await press(pharmacy.token, "prescription", p.id, { action: "send" })).status).toBe(422);
+    await press(pharmacy.token, "prescription", p.id, { action: "send", pharmacistName: "صيدلي الاختبار" });
     const done = await prisma.prescription.findUniqueOrThrow({ where: { id: p.id } });
     expect(done.status).toBe("delivered");
     expect(done.dispensedAt).not.toBeNull();
     expect(done.dispensedById).toBe(pharmacy.userId);
+    expect(done.pharmacistName).toBe("صيدلي الاختبار");
   });
 
   it("will not dispense an expired prescription", async () => {
@@ -349,6 +384,33 @@ describe("a prescription sent to a pharmacy", () => {
       where: { userId: doctor.userId, title: "رُفضت وصفة", createdAt: { gte: started } },
     });
     expect(notice?.body).toContain("غير متوفر");
+  });
+
+  it("is taken or refused, never both, when two staff press at once", async () => {
+    if (!pharmacy?.partnerId || !doctor || !patientId) return console.warn("SKIP: fixtures missing");
+    for (let i = 0; i < 4; i++) {
+      const p = await makePrescription();
+      const codes = await Promise.all([
+        press(pharmacy.token, "prescription", p.id, { action: "receive" }),
+        press(pharmacy.token, "prescription", p.id, { action: "reject", reason: "busy" }),
+      ]);
+      expect(codes.filter((r) => r.status === 200)).toHaveLength(1);
+      const after = await prisma.prescription.findUniqueOrThrow({ where: { id: p.id } });
+      expect(after.status === "preparing").toBe(after.pharmacyId !== null);
+    }
+  });
+
+  it("a delivery opened for medicine already prepared does not come back as new", async () => {
+    if (!pharmacy?.partnerId || !doctor || !patientId) return console.warn("SKIP: fixtures missing");
+    const o = await makeOrder({ serviceType: "MEDICINE_DELIVERY", assignedLabId: null, assignedPharmacyId: pharmacy.partnerId, status: "NEW" });
+    const p = await makePrescription({ status: "ready", orderId: o.id });
+    const row = find(await list(pharmacy.token), o.id)!;
+    expect([row.stage, row.next, row.canReject]).toEqual(["prepared", "send", false]);
+    expect((await press(pharmacy.token, "order", o.id, { action: "reject", reason: "busy" })).status).toBe(409);
+    expect((await press(pharmacy.token, "order", o.id, { action: "send", pharmacistName: "صيدلي الاختبار" })).status).toBe(200);
+    expect((await prisma.prescription.findUniqueOrThrow({ where: { id: p.id } })).status).toBe("delivered");
+    const archived = (await list(pharmacy.token, "archive")).filter((r) => r.sourceId === o.id || r.sourceId === p.id);
+    expect(archived).toHaveLength(1);
   });
 
   it("is not a lab's to see", async () => {
@@ -427,6 +489,51 @@ describe("a referral addressed to a lab", () => {
     const archived = (await list(token, "archive")).filter((x) => x.sourceId === r2.id);
     expect(archived).toHaveLength(1);
     expect(archived[0].rejectReason).toContain("خارج المنطقة");
+  });
+});
+
+describe("a lab's referral that lapsed or was called off", () => {
+  async function lapsing(extra: Record<string, unknown>) {
+    const l = await prisma.partner.findFirst({
+      where: { type: "LAB", deletedAt: null, complexId: { not: null }, user: { isActive: true, deletedAt: null } },
+      select: { id: true, complexId: true, userId: true },
+    });
+    const from = l && (await prisma.partner.findFirst({ where: { complexId: l.complexId, type: "DOCTOR", deletedAt: null } }));
+    if (!l || !from || !patientId) return null;
+    const r = await prisma.complexReferral.create({
+      data: {
+        complexId: l.complexId!,
+        fromPartnerId: from.id,
+        toPartnerId: l.id,
+        patientId,
+        patientName: "اختبار الوارد",
+        patientPhone: "9647700000001",
+        kind: "LAB",
+        title: "CBC — اختبار",
+        ...extra,
+      },
+    });
+    referralIds.push(r.id);
+    return { id: r.id, token: (await who({ id: l.userId }))!.token };
+  }
+
+  it("is not taken up past its expiry", async () => {
+    const r = await lapsing({ expiresAt: new Date(Date.now() - 86_400_000) });
+    if (!r) return console.warn("SKIP: no lab shares a complex with a doctor");
+    expect((await press(r.token, "referral", r.id, { action: "receive" })).status).toBe(422);
+    expect((await prisma.complexReferral.findUniqueOrThrow({ where: { id: r.id } })).orderId).toBeNull();
+  });
+
+  it("asks for no cash once its order is cancelled", async () => {
+    const r = await lapsing({});
+    if (!r) return console.warn("SKIP: no lab shares a complex with a doctor");
+    await press(r.token, "referral", r.id, { action: "receive" });
+    const { orderId } = await prisma.complexReferral.findUniqueOrThrow({ where: { id: r.id } });
+    const told = await prisma.notification.count({ where: { userId: patientId!, createdAt: { gte: started }, body: { contains: "بإحالة من " } } });
+    expect(told).toBeGreaterThan(0);
+    await prisma.order.update({ where: { id: orderId! }, data: { status: "CANCELLED" } });
+    const row = find(await list(r.token), r.id) as (Row & { cashDue?: boolean }) | undefined;
+    expect([row?.amount, row?.cashDue]).toEqual([null, false]);
   });
 });
 

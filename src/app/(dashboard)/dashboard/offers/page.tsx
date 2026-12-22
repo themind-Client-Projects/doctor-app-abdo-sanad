@@ -9,6 +9,7 @@ import { Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
 import { PageHeader, Pill, type PillTone } from "@/components/data/crud-kit";
 import { SERVICE_TYPE_LABELS } from "@/lib/labels";
 import { formatCurrency, formatDate } from "@/lib/format";
+import { baghdadDayKey } from "@/lib/time";
 
 /**
  * عروضي — owner's answer #52: «أو يرفعه المزوّد ولا يظهر إلا بعد موافقة الأدمن».
@@ -27,6 +28,7 @@ type Offer = {
   startDate: string;
   endDate: string;
   status: "APPROVED" | "PENDING" | "REJECTED";
+  isActive: boolean;
   reviewNote: string | null;
 };
 
@@ -37,7 +39,21 @@ const STATUS: Record<Offer["status"], { label: string; tone: PillTone }> = {
 };
 
 const serviceLabel = (s: string) => SERVICE_TYPE_LABELS[s as keyof typeof SERVICE_TYPE_LABELS] ?? s;
-const today = () => new Date().toISOString().slice(0, 10);
+/** Baghdad's day: the UTC one is still yesterday until three in the morning. */
+const today = () => baghdadDayKey(new Date());
+/** The day's first and last moment in Baghdad, whatever zone the device keeps. */
+const dayStart = (day: string) => new Date(`${day}T00:00:00+03:00`).toISOString();
+const dayEnd = (day: string) => new Date(`${day}T23:59:59+03:00`).toISOString();
+
+/** «معتمد» is the admin's answer; whether patients see it also depends on the dates. */
+function standing(o: Offer): { label: string; tone: PillTone } {
+  if (o.status === "REJECTED") return STATUS.REJECTED;
+  if (new Date(o.endDate) < new Date()) return { label: "انتهت مدته", tone: "neutral" };
+  if (o.status === "PENDING") return STATUS.PENDING;
+  if (!o.isActive) return { label: "أوقفته الإدارة", tone: "neutral" };
+  if (new Date(o.startDate) > new Date()) return { label: `معتمد — يبدأ ${formatDate(o.startDate)}`, tone: "info" };
+  return STATUS.APPROVED;
+}
 
 const EMPTY = {
   name: "",
@@ -45,7 +61,7 @@ const EMPTY = {
   discountType: "PERCENTAGE" as "PERCENTAGE" | "FIXED",
   discountValue: "",
   serviceType: "",
-  startDate: today(),
+  startDate: "",
   endDate: "",
   imageUrl: "",
 };
@@ -70,8 +86,8 @@ export default function MyOffersPage() {
           discountType: form.discountType,
           discountValue: Number(form.discountValue),
           serviceType: form.serviceType,
-          startDate: new Date(form.startDate).toISOString(),
-          endDate: new Date(`${form.endDate}T23:59:59`).toISOString(),
+          startDate: dayStart(form.startDate),
+          endDate: dayEnd(form.endDate),
           ...(form.imageUrl.trim() ? { imageUrl: form.imageUrl.trim() } : {}),
         }),
       }),
@@ -96,6 +112,11 @@ export default function MyOffersPage() {
     }
   );
 
+  const startNew = () => {
+    setForm((f) => (f.startDate >= today() ? f : { ...f, startDate: today() }));
+    setOpen(true);
+  };
+
   const value = Number(form.discountValue);
   const ready =
     form.name.trim().length >= 3 &&
@@ -105,7 +126,8 @@ export default function MyOffersPage() {
     (form.discountType === "FIXED" || value <= 100) &&
     form.startDate !== "" &&
     form.endDate !== "" &&
-    form.endDate >= form.startDate;
+    form.endDate >= form.startDate &&
+    form.endDate >= today();
 
   const columns: Column<Offer>[] = [
     {
@@ -135,7 +157,7 @@ export default function MyOffersPage() {
       header: "الحالة",
       render: (o) => (
         <div className="space-y-1">
-          <Pill tone={STATUS[o.status].tone}>{STATUS[o.status].label}</Pill>
+          <Pill tone={standing(o).tone}>{standing(o).label}</Pill>
           {o.status === "REJECTED" && o.reviewNote ? <p className="text-xs text-muted-foreground">{o.reviewNote}</p> : null}
         </div>
       ),
@@ -162,7 +184,7 @@ export default function MyOffersPage() {
         title="عروضي"
         subtitle="اقترح خصماً على إحدى خدماتك — يظهر في العروض بعد موافقة الإدارة"
         icon={BadgePercent}
-        action={(data?.services ?? []).length > 0 ? { label: "عرض جديد", onClick: () => setOpen(true) } : undefined}
+        action={(data?.services ?? []).length > 0 ? { label: "عرض جديد", onClick: startNew } : undefined}
       />
 
       <DataTable
@@ -171,7 +193,11 @@ export default function MyOffersPage() {
         isLoading={isLoading}
         error={error}
         onRetry={refetch}
-        emptyMessage="لم ترسل أي عرض بعد"
+        emptyMessage={
+          data && data.services.length === 0
+            ? "لا خدمة مفعّلة لديك لتقدّم عليها عرضاً — تواصل مع الإدارة لتفعيل خدماتك"
+            : "لم ترسل أي عرض بعد"
+        }
       />
 
       <FormDialog

@@ -1,17 +1,20 @@
 "use client";
 
 import { Calendar, Clock } from "lucide-react";
-import type { CalendarItem } from "@/types/dashboard";
+import type { CalendarItem, UserRole } from "@/types/dashboard";
 import { LOCALE } from "@/lib/format";
+import { BAGHDAD_TZ } from "@/lib/time";
 import { APPOINTMENT_TYPE_LABELS, labelOf } from "@/lib/labels";
-import { StatusBadge } from "@/components/shared/status-badge";
+import { WorkStatus } from "./work-status";
 
 interface CalendarWidgetProps {
+  role: UserRole;
   appointments: CalendarItem[];
 }
 
-export function CalendarWidget({ appointments }: CalendarWidgetProps) {
+export function CalendarWidget({ role, appointments }: CalendarWidgetProps) {
   const today = new Date().toLocaleDateString(LOCALE, {
+    timeZone: BAGHDAD_TZ,
     weekday: "long",
     year: "numeric",
     month: "long",
@@ -42,12 +45,7 @@ export function CalendarWidget({ appointments }: CalendarWidgetProps) {
                 <span className="text-sm font-medium text-foreground block truncate">{apt.patientName}</span>
                 <span className="text-xs text-muted-foreground">{labelOf(APPOINTMENT_TYPE_LABELS, apt.type)}</span>
               </div>
-              {/* Was an inline chip comparing against "confirmed"/"pending",
-                  neither of which is in the appointment vocabulary
-                  (scheduled | completed | cancelled | no_show) — so every
-                  appointment fell through to grey and printed its raw English
-                  status. StatusBadge already maps the real values. */}
-              <StatusBadge status={apt.status} size="sm" />
+              <WorkStatus role={role} status={apt.status} />
             </div>
           ))
         )}

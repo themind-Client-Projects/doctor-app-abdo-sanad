@@ -128,7 +128,14 @@ function describe(row: Linked & { partnerId: string }, who: Awaited<ReturnType<t
   const account = id ? who.patients.get(id) : undefined;
   return {
     order: order
-      ? { id: order.id, orderNumber: order.orderNumber, patientName: order.patientName, patientPhone: order.patientPhone }
+      ? {
+          id: order.id,
+          orderNumber: order.orderNumber,
+          patientName: order.patientName,
+          patientPhone: order.patientPhone,
+          /** The visit was called off: the section should know before it goes on. */
+          cancelled: order.status === "CANCELLED",
+        }
       : null,
     prescription: undefined,
     request: prescription

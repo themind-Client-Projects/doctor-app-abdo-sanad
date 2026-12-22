@@ -17,7 +17,7 @@ export const GET = withAuth({ roles: ROLES.CLINICAL }, async (req, _ctx, identit
   // Scoped to the caller. Every clinical role could read the whole platform's
   // appointment book — a lab or a driver could page through today's patients
   // for every doctor. A doctor sees their own; a platform role sees all.
-  const where: Prisma.AppointmentWhereInput = { date: { gte: today, lt: tomorrow } };
+  const where: Prisma.AppointmentWhereInput = { deletedAt: null, date: { gte: today, lt: tomorrow } };
   if (!isPlatformRole(identity.role)) {
     // Appointment.doctorId references DoctorProfile.id, not Partner.id — using
     // partnerId here would match nothing and read as "no appointments".

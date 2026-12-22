@@ -40,6 +40,12 @@ export function emptyClinical(kind: ReferralKind): ClinicalDraft {
   }
 }
 
+/** The server's own bounds, so «إرسال» is not offered on a reading it refuses. */
+const PULSE = { min: 20, max: 300 };
+const TEMPERATURE = { min: 30, max: 45 };
+const vitalOk = (v: number | undefined, { min, max }: { min: number; max: number }) =>
+  v === undefined || (v >= min && v <= max);
+
 /** Is this draft complete enough for the server to accept it? */
 export function isClinicalComplete(kind: ReferralKind, draft: ClinicalDraft): boolean {
   if (kind === "RADIOLOGY") {
@@ -59,7 +65,8 @@ export function isClinicalComplete(kind: ReferralKind, draft: ClinicalDraft): bo
   // exactly this; /dashboard/prescriptions already calls it.
   if (kind === "PHARMACY") return medicationsComplete(readMedications(draft.medications));
   if (kind === "LAB") return ((draft.tests as string[]) ?? []).length > 0;
-  return true;
+  const vitals = (draft.vitals as { pulse?: number; temperature?: number } | undefined) ?? {};
+  return vitalOk(vitals.pulse, PULSE) && vitalOk(vitals.temperature, TEMPERATURE);
 }
 
 export function ClinicalFields({
@@ -281,6 +288,55 @@ function LabFields({ value, set }: { value: ClinicalDraft; set: SetFn }) {
   );
 }
 
+/**
+ * One reading. The typed text is held here: written back from the number, «37.»
+ * became «37» as it was typed, so 37.5 could only be entered as 375.
+ */
+function VitalInput({
+  id,
+  value,
+  onChange,
+  allowed,
+  bounds,
+  maxLength,
+}: {
+  id: string;
+  value: number | undefined;
+  onChange: (next: number | undefined) => void;
+  /** Characters to drop. */
+  allowed: RegExp;
+  bounds: { min: number; max: number };
+  maxLength: number;
+}) {
+  const [text, setText] = useState(value === undefined ? "" : String(value));
+  const bad = !vitalOk(value, bounds);
+  return (
+    <>
+      <input
+        id={id}
+        className={fieldClass}
+        inputMode="decimal"
+        dir="ltr"
+        value={text}
+        maxLength={maxLength}
+        aria-invalid={bad}
+        onChange={(e) => {
+          const raw = e.target.value.replace(allowed, "");
+          const n = Number(raw);
+          setText(raw);
+          // «3.7.» is no number: out of bounds, so it is said rather than dropped.
+          onChange(raw === "" ? undefined : Number.isFinite(n) ? n : 0);
+        }}
+      />
+      {bad ? (
+        <p className="mt-1 text-xs text-destructive">
+          بين {bounds.min} و{bounds.max}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
 /* ------------------------------ REF — إحالة ------------------------------- */
 
 function DoctorFields({ value, set }: { value: ClinicalDraft; set: SetFn }) {
@@ -314,29 +370,23 @@ function DoctorFields({ value, set }: { value: ClinicalDraft; set: SetFn }) {
           />
         </Field>
         <Field label="النبض" htmlFor="v-pulse">
-          <input
+          <VitalInput
             id="v-pulse"
-            className={fieldClass}
-            inputMode="numeric"
-            value={(vitals.pulse as number | undefined)?.toString() ?? ""}
-            onChange={(e) => {
-              const digits = e.target.value.replace(/\D/g, "");
-              set("vitals", { ...vitals, pulse: digits === "" ? undefined : Number(digits) });
-            }}
+            bounds={PULSE}
+            allowed={/\D/g}
             maxLength={3}
+            value={vitals.pulse as number | undefined}
+            onChange={(pulse) => set("vitals", { ...vitals, pulse })}
           />
         </Field>
         <Field label="الحرارة" htmlFor="v-temp">
-          <input
+          <VitalInput
             id="v-temp"
-            className={fieldClass}
-            inputMode="decimal"
-            value={(vitals.temperature as number | undefined)?.toString() ?? ""}
-            onChange={(e) => {
-              const raw = e.target.value.replace(/[^\d.]/g, "");
-              set("vitals", { ...vitals, temperature: raw === "" ? undefined : Number(raw) });
-            }}
+            bounds={TEMPERATURE}
+            allowed={/[^\d.]/g}
             maxLength={4}
+            value={vitals.temperature as number | undefined}
+            onChange={(temperature) => set("vitals", { ...vitals, temperature })}
           />
         </Field>
       </div>

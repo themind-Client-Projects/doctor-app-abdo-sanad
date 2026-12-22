@@ -3,6 +3,7 @@
 import Link from "next/link";
 import {
   CalendarDays,
+  ClipboardCheck,
   FileText,
   FlaskConical,
   Pill,
@@ -14,6 +15,7 @@ import {
   Users,
   Wallet,
 } from "lucide-react";
+import { usePartnerMe } from "@/hooks/use-partner-me";
 import type { UserRole } from "@/types/dashboard";
 
 // ─────────────────────────────────────────────────────────────
@@ -65,17 +67,20 @@ const roleActions: Record<string, ActionConfig[]> = {
     { label: "المالية", icon: <Wallet size={18} />, href: "/dashboard/finance", color: PURPLE },
   ],
   PHARMACY: [
-    { label: "الوصفات", icon: <Pill size={18} />, href: "/dashboard/prescriptions", color: BLUE },
+    { label: "تجهيز وصفة", icon: <Pill size={18} />, href: "/dashboard/prescriptions", color: BLUE },
     { label: "مرضاي", icon: <Users size={18} />, href: "/dashboard/patients", color: GREEN },
     { label: "المالية", icon: <Wallet size={18} />, href: "/dashboard/finance", color: PURPLE },
   ],
   DRIVER: [
-    { label: "رحلاتي", icon: <Truck size={18} />, href: "/dashboard/trips", color: GREEN },
+    // «بدء المهمة / إنهاء المهمة»: both are presses on the running trip's own row.
+    { label: "بدء وإنهاء المهمة", icon: <Truck size={18} />, href: "/dashboard/trips?status=current", color: GREEN },
+    { label: "بانتظار موافقتك", icon: <ClipboardCheck size={18} />, href: "/dashboard/trips?status=waiting", color: BLUE },
     { label: "المالية", icon: <Wallet size={18} />, href: "/dashboard/finance", color: PURPLE },
   ],
   NURSE: [
-    { label: "زياراتي", icon: <Stethoscope size={18} />, href: "/dashboard/visits", color: GREEN },
-    { label: "مرضاي", icon: <Users size={18} />, href: "/dashboard/patients", color: BLUE },
+    // No «مرضاي»: the patient directory is closed to the nurse (#32).
+    { label: "بدء وإنهاء المهمة", icon: <Stethoscope size={18} />, href: "/dashboard/visits?status=current", color: GREEN },
+    { label: "بانتظار موافقتك", icon: <ClipboardCheck size={18} />, href: "/dashboard/visits?status=waiting", color: BLUE },
     { label: "المالية", icon: <Wallet size={18} />, href: "/dashboard/finance", color: PURPLE },
   ],
   RADIOLOGY: [
@@ -85,7 +90,7 @@ const roleActions: Record<string, ActionConfig[]> = {
   ],
 };
 
-/** Offered to everyone; the page itself explains it to a non-complex partner. */
+/** Only inside a complex, and never to a driver — as the menu offers it. */
 const REFERRALS: ActionConfig = {
   label: "الإحالات",
   icon: <Share2 size={18} />,
@@ -94,13 +99,14 @@ const REFERRALS: ActionConfig = {
 };
 
 export function QuickActions({ role }: QuickActionsProps) {
+  const { isComplexMember } = usePartnerMe();
   const actions = roleActions[role] || roleActions.DOCTOR;
 
   return (
     <div className="rounded-xl border border-border bg-card p-4" dir="rtl">
       <h3 className="text-sm font-semibold text-foreground mb-3">الاختصارات السريعة</h3>
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-        {[...actions, ...(role === "DRIVER" ? [] : [REFERRALS])].map((action) => (
+        {[...actions, ...(role === "DRIVER" || !isComplexMember ? [] : [REFERRALS])].map((action) => (
           <Link
             key={action.href}
             href={action.href}

@@ -52,7 +52,7 @@ type Sample = {
   status: string;
   results: unknown;
   createdAt: string;
-  order: { id: string; orderNumber: string } | null;
+  order: { id: string; orderNumber: string; cancelled?: boolean } | null;
   request: { id: string; summary: string } | null;
   patient: { id: string; name: string | null; phone: string | null } | null;
   doctorName: string | null;
@@ -254,11 +254,17 @@ function ReceiveDialog({
   /** `order:<id>` or `request:<id>` — one list, since it is one question. */
   const [link, setLink] = useState("");
 
-  const { data: orders, isLoading } = useDashboardData<OpenOrder[]>({
+  const { data: orders, isLoading, error: ordersError, refetch: retryOrders } = useDashboardData<OpenOrder[]>({
     url: "/api/orders",
     params: { limit: "100", status: OPEN_ORDER_STATUSES },
   });
-  const { data: incoming } = useDashboardData<Incoming[]>({ url: "/api/incoming", params: { tab: "current" } });
+  const {
+    data: incoming,
+    error: incomingError,
+    refetch: retryIncoming,
+  } = useDashboardData<Incoming[]>({ url: "/api/incoming", params: { tab: "current" } });
+  /** A list that did not load is not an empty one: saved unlinked, the result reaches nobody. */
+  const listFailed = (ordersError !== null && !orders) || (incomingError !== null && !incoming);
 
   // A doctor's request first: without it the result had no patient to reach.
   const options = useMemo(
@@ -328,9 +334,24 @@ function ReceiveDialog({
           onChange={setLink}
           placeholder={isLoading ? "جارِ التحميل..." : "— بلا طلب —"}
           searchPlaceholder="ابحث بالمريض أو رقم الطلب..."
-          emptyMessage="لا طلبات لديك حالياً"
+          emptyMessage={listFailed ? "تعذّر تحميل الطلبات" : "لا طلبات لديك حالياً"}
           disabled={isLoading}
         />
+        {listFailed ? (
+          <p className="mt-1.5 text-xs text-destructive">
+            تعذّر تحميل قائمة الطلبات —{" "}
+            <button
+              type="button"
+              className="font-semibold underline"
+              onClick={() => {
+                void retryOrders();
+                void retryIncoming();
+              }}
+            >
+              أعد المحاولة
+            </button>
+          </p>
+        ) : null}
       </Field>
     </FormDialog>
   );

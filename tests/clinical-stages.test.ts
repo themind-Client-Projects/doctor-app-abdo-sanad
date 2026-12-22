@@ -11,6 +11,7 @@ import {
   sendReportText,
   stageVerdict,
 } from "@/lib/clinical-stages";
+import { repeatedName, resultsComplete, toResultsObject } from "@/components/features/clinical/result-rows";
 
 /** One rung forward, and only when what the rung claims is true. */
 describe("clinical ladders", () => {
@@ -51,6 +52,15 @@ describe("clinical ladders", () => {
 
   it("a call moves forward to its end", () => {
     expect(["waiting", "calling", "in_session", "ended"].map((s) => callNext(s)?.key ?? null)).toEqual(["calling", "in_session", "ended", null]);
+  });
+
+  it("does not save two measurements under one name, which kept only the second", () => {
+    const rows = [{ name: "Hb", value: "13" }, { name: "Hb ", value: "9" }];
+    expect(repeatedName(rows)).toBe("Hb");
+    expect(resultsComplete(rows)).toBe(false);
+    const apart = [{ name: "Hb", value: "13" }, { name: "Hb 2", value: "9" }];
+    expect(resultsComplete(apart)).toBe(true);
+    expect(toResultsObject(apart)).toEqual({ Hb: "13", "Hb 2": "9" });
   });
 
   it("reads an empty result as no result", () => {

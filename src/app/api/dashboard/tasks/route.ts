@@ -3,7 +3,8 @@ import { ROLES, withAuth } from "@/lib/api-auth";
 import { ok } from "@/lib/api-response";
 import { startOfBaghdadDay } from "@/lib/time";
 import { shapeTaskRows } from "@/lib/dashboard-task-rows";
-import { withPatients } from "@/server/services/patient-contacts";
+import { withPatients, withStudyPatient } from "@/server/services/patient-contacts";
+import { listFieldWork } from "@/server/services/field-work";
 
 // GET /api/dashboard/tasks — Current tasks per role (req L48-58 ⭐)
 //
@@ -35,6 +36,7 @@ export const GET = withAuth({ roles: ROLES.STAFF }, async (req, _ctx, identity) 
           where: {
             date: { gte: today },
             doctorId: doctorScopeId,
+            deletedAt: null,
             // A cancelled or finished visit is not outstanding work. Every
             // other role filters its own done pile — «A cancelled prescription
             // (#25) is no longer a task» below — and this branch did not, so a
@@ -52,7 +54,7 @@ export const GET = withAuth({ roles: ROLES.STAFF }, async (req, _ctx, identity) 
       break;
     case "LAB":
       rows = await prisma.labSample.findMany({
-        where: { status: { not: "sent_to_patient" }, labId: scopeId },
+        where: { status: { not: "sent_to_patient" }, labId: scopeId, deletedAt: null },
         orderBy: { createdAt: "desc" },
         take: 20,
       });
@@ -61,7 +63,7 @@ export const GET = withAuth({ roles: ROLES.STAFF }, async (req, _ctx, identity) 
       rows = await withPatients(
         await prisma.prescription.findMany({
           // A cancelled prescription (#25) is no longer a task.
-          where: { status: { notIn: ["delivered", "cancelled"] }, pharmacyId: scopeId },
+          where: { status: { notIn: ["delivered", "cancelled", "returned"] }, pharmacyId: scopeId, deletedAt: null },
           // The order carries the contact details as given at booking; a
           // prescription written in clinic has no order, hence `withPatients`.
           include: { order: { select: { orderNumber: true, patientName: true } } },
@@ -71,33 +73,34 @@ export const GET = withAuth({ roles: ROLES.STAFF }, async (req, _ctx, identity) 
       );
       break;
     case "RADIOLOGY":
-      // No `withPatients` here: RadiologyRequest has no patientId column at
-      // all — it reaches a patient only through its optional order.
-      rows = await prisma.radiologyRequest.findMany({
-        where: { status: { not: "sent_to_doctor" }, centerId: scopeId },
-        include: { order: { select: { patientName: true } } },
-        orderBy: { createdAt: "desc" },
-        take: 20,
-      });
+      rows = await withStudyPatient(
+        await prisma.radiologyRequest.findMany({
+          where: { status: { not: "sent_to_doctor" }, centerId: scopeId, deletedAt: null },
+          include: { order: { select: { patientName: true } }, prescription: { select: { patientId: true } } },
+          orderBy: { createdAt: "desc" },
+          take: 20,
+        })
+      );
       break;
     case "NURSE":
-      rows = await prisma.order.findMany({
-        where: { status: { not: "COMPLETED" }, assignedNurseId: scopeId },
-        orderBy: { createdAt: "desc" },
-        take: 20,
-      });
+    case "DRIVER": {
+      // The two open tabs of زياراتي / رحلاتي, by the same rule. Read straight
+      // from the orders, this listed cancelled jobs and ones the call centre had
+      // not sent yet, and printed an address before «موافق».
+      const [waiting, current] = await Promise.all([
+        listFieldWork(identity, "incoming"),
+        listFieldWork(identity, "current"),
+      ]);
+      rows = [
+        ...waiting.map((r) => ({ ...r, status: "AWAITING_YES", address: null })),
+        ...current,
+      ].slice(0, 20);
       break;
-    case "DRIVER":
-      rows = await prisma.order.findMany({
-        where: { status: { not: "COMPLETED" }, assignedDriverId: scopeId },
-        orderBy: { createdAt: "desc" },
-        take: 20,
-      });
-      break;
+    }
     default:
       // OPERATIONS and SUPER_ADMIN legitimately see the whole queue.
       rows = await prisma.order.findMany({
-        where: { status: { not: "COMPLETED" }, createdAt: { gte: today } },
+        where: { status: { notIn: ["COMPLETED", "CANCELLED"] }, deletedAt: null, createdAt: { gte: today } },
         orderBy: { createdAt: "desc" },
         take: 20,
       });

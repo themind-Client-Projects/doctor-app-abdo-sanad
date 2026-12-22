@@ -42,6 +42,8 @@ export function ProviderMediaCard() {
   }>({ url: "/api/dashboard/media" });
   const [busy, setBusy] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  /** The file whose delete was pressed once: the second press deletes it. */
+  const [confirming, setConfirming] = useState<string | null>(null);
   const inputs = useRef<Record<string, HTMLInputElement | null>>({});
 
   const upload = async (purpose: Media["purpose"], file: File) => {
@@ -55,6 +57,8 @@ export function ProviderMediaCard() {
       const res = await fetch("/api/dashboard/media", { method: "POST", body: form });
       if (!res.ok) setProblem((await res.json().catch(() => null))?.error ?? "تعذّر رفع الملف");
       else await refetch();
+    } catch {
+      setProblem("انقطع الاتصال — لم يُرفع الملف، حاول مرة أخرى");
     } finally {
       setBusy(null);
       const el = inputs.current[purpose];
@@ -69,6 +73,8 @@ export function ProviderMediaCard() {
       const res = await fetch(`/api/files/${id}`, { method: "DELETE" });
       if (!res.ok) setProblem((await res.json().catch(() => null))?.error ?? "تعذّر الحذف");
       else await refetch();
+    } catch {
+      setProblem("انقطع الاتصال — لم يُحذف الملف، حاول مرة أخرى");
     } finally {
       setBusy(null);
     }
@@ -138,10 +144,11 @@ export function ProviderMediaCard() {
                     <button
                       type="button"
                       disabled={busy !== null}
-                      onClick={() => void remove(f.id)}
+                      onClick={() => (confirming === f.id ? void remove(f.id) : setConfirming(f.id))}
+                      onBlur={() => setConfirming(null)}
                       className="flex items-center gap-1 text-xs text-destructive hover:underline disabled:opacity-50"
                     >
-                      <Trash2 size={12} /> حذف
+                      <Trash2 size={12} /> {confirming === f.id ? "تأكيد الحذف" : "حذف"}
                     </button>
                   </li>
                 ))}

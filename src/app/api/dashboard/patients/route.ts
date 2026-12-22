@@ -4,6 +4,7 @@ import { ok } from "@/lib/api-response";
 import { orderScopeFor } from "@/lib/order-slots";
 import { complexContextFor } from "@/server/services/referral";
 import { prescriptionScopeFor } from "@/server/services/patient-access";
+import { acceptedOrderIds } from "@/server/services/field-work";
 
 /**
  * "مرضاي" — the people this provider has actually treated.
@@ -58,7 +59,7 @@ export const GET = withAuth({ roles: ROLES.CLINICAL }, async (req, _ctx, identit
 
   // Appointments belong to a DoctorProfile, orders to a Partner — two different
   // ids for the same person, which is why both scopes are resolved separately.
-  const [appointments, orders, referrals, prescriptions] = await Promise.all([
+  const [appointments, assigned, referrals, prescriptions] = await Promise.all([
     identity.doctorProfileId || isPlatformRole(identity.role)
       ? prisma.appointment.findMany({
           where: {
@@ -73,6 +74,7 @@ export const GET = withAuth({ roles: ROLES.CLINICAL }, async (req, _ctx, identit
     prisma.order.findMany({
       where: { deletedAt: null, ...orderScopeFor(identity) },
       select: {
+        id: true,
         patientId: true,
         patientName: true,
         patientPhone: true,
@@ -109,6 +111,15 @@ export const GET = withAuth({ roles: ROLES.CLINICAL }, async (req, _ctx, identit
         })
       : Promise.resolve([]),
   ]);
+
+  // #33: until «موافق» a nurse knows nothing of who the order is for, and this
+  // list would hand them the phone and the address. An order they have not
+  // accepted, or have refused, does not make its patient theirs.
+  let orders = assigned;
+  if (identity.role === "NURSE") {
+    const accepted = await acceptedOrderIds(identity, assigned.map((o) => o.id));
+    orders = assigned.filter((o) => accepted.has(o.id));
+  }
 
   type Row = {
     id: string;

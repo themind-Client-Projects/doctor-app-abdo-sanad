@@ -4,6 +4,10 @@ import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { refundOrderToWallet } from "@/server/services/patient-wallet";
 import { releaseCouponOnCancel } from "@/server/services/orders";
 import { appointmentChanged, orderChanged } from "@/server/services/patient-notices";
+import { logAction } from "@/server/services/audit";
+import { tellDoctor } from "@/server/services/appointment-notices";
+import { tellPatientCancelled } from "@/server/services/order-dispatch";
+import { returnDocuments } from "@/server/services/request-orders";
 import { slotInstant } from "@/lib/doctor-slots";
 import { PATIENT_MAY_CANCEL } from "@/lib/order-slots";
 import type { Identity } from "@/lib/api-auth";
@@ -63,6 +67,7 @@ export const POST = withAuth<Ctx>({}, async (req, { params }, identity) => {
       select: { id: true, status: true },
     });
     await appointmentChanged(id, "CANCELLED");
+    await tellDoctor(id, "CANCELLED");
     return ok(updated, { requestId });
   }
 
@@ -73,7 +78,7 @@ export const POST = withAuth<Ctx>({}, async (req, { params }, identity) => {
 async function cancelOrder(id: string, identity: Identity, requestId: string | undefined, shownId: string) {
   const order = await prisma.order.findUnique({
     where: { id },
-    select: { id: true, patientId: true, status: true, paymentStatus: true },
+    select: { id: true, orderNumber: true, patientId: true, status: true, paymentStatus: true },
   });
   if (!order) return fail(ErrorCode.NOT_FOUND, 404, "الحجز غير موجود", { requestId });
   if (order.patientId !== identity.userId) {
@@ -110,14 +115,20 @@ async function cancelOrder(id: string, identity: Identity, requestId: string | u
       data: { status: "CANCELLED" },
     });
     if (n.count === 0) return false;
-    await tx.activityLog.create({
-      data: {
+    // A doctor's request that opened this order goes back to be placed again,
+    // as it does when the call centre cancels: the section went on working on
+    // it, billed to a cancelled order.
+    await returnDocuments(tx, id);
+    await logAction(
+      {
         userId: identity.userId,
         action: "ألغى المريض الحجز من التطبيق",
         entityType: "order",
         entityId: id,
+        subject: order.orderNumber,
       },
-    });
+      tx
+    );
     return true;
   });
   if (!claimed) {
@@ -137,6 +148,12 @@ async function cancelOrder(id: string, identity: Identity, requestId: string | u
   const refund = await refundOrderToWallet({ orderId: id });
 
   await orderChanged(id, "CANCELLED");
+  // The doctor was keeping that hour for this call.
+  const visit = await prisma.appointment.findFirst({ where: { orderId: id }, select: { id: true } });
+  if (visit) await tellDoctor(visit.id, "CANCELLED");
+  // And so was whoever else held the job: a nurse who had said «موافق» saw it
+  // vanish from her list with no word.
+  await tellPatientCancelled(id, { doctorTold: visit !== null });
 
   return ok({ ...updated, refund }, { requestId });
 }

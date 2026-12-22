@@ -152,6 +152,12 @@ export async function recordPartnerTransfer(params: {
         tx
       );
 
+      await notifyPartner(tx, partner.userId, {
+        title: params.type === "DEBIT" ? "حُوّلت إليك مستحقاتك" : "أُضيف رصيد إلى محفظتك",
+        body: `${formatCurrency(amount.toString())} — ${transaction.description}`,
+        type: "wallet",
+      });
+
       const updated = await tx.wallet.findUniqueOrThrow({ where: { id: wallet.id } });
       return { transaction, wallet: updated, repeated: false };
     }, TX_OPTIONS);
@@ -180,7 +186,7 @@ export function debtState(debt: { status: string; dueDate: Date }, now = new Dat
 export async function notifyPartner(
   tx: Prisma.TransactionClient,
   userId: string | null,
-  notice: { title: string; body: string; type: "debt" | "invoice" }
+  notice: { title: string; body: string; type: "debt" | "invoice" | "wallet" }
 ) {
   if (userId) await tx.notification.create({ data: { userId, ...notice } });
 }

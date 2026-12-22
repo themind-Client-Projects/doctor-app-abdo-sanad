@@ -1,6 +1,5 @@
 "use client";
 
-import { publicPhone } from "@/lib/phone";
 import { useCallback, useMemo, useState } from "react";
 import { Inbox } from "lucide-react";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
@@ -8,6 +7,7 @@ import { apiFetch, useMutation } from "@/hooks/use-mutation";
 import { DataTable, type Column } from "@/components/data/data-table";
 import { Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
 import { PageHeader, Pill, type PillTone } from "@/components/data/crud-kit";
+import { PhoneLink } from "@/components/features/clinical/patient-cell";
 import {
   INCOMING_REJECT_REASON_LABELS,
   INCOMING_SOURCE_LABELS,
@@ -61,7 +61,17 @@ type Row = {
   canReject: boolean;
   undo: { allowed: boolean; until: string | null; reason: string | null };
   linkedPrescriptions: number;
+  note: string | null;
+  needsPharmacist: boolean;
+  refusalGoesTo: keyof typeof REFUSAL;
 };
+
+/** Where a refusal lands, said before and after it is made. */
+const REFUSAL = {
+  call_centre: { before: "يعود إلى مركز الاتصال لتوجيهه لجهة أخرى", after: "رُفض الطلب وعاد إلى مركز الاتصال" },
+  doctor: { before: "يعود إلى الطبيب الذي أرسله", after: "رُفض الطلب وأُبلغ الطبيب المُرسل" },
+  patient: { before: "يختار المريض صيدلية أخرى، ويُبلَّغ الطبيب", after: "رُفضت الوصفة وأُبلغ المريض والطبيب" },
+} as const;
 
 type TableRow = Row & { id: string };
 
@@ -97,6 +107,11 @@ export function IncomingWorkScreen({ mode }: { mode: "section" | "admin" }) {
   // #28/#38 — «أرسلت» on a billed referral: the patient paid the section cash.
   const [confirmingCash, setConfirmingCash] = useState<Row | null>(null);
 
+  // «أرسلت» on a prescription: who dispensed it. Kept between rows — the same
+  // person usually dispenses the next one.
+  const [dispensing, setDispensing] = useState<Row | null>(null);
+  const [pharmacist, setPharmacist] = useState("");
+
   const [undoing, setUndoing] = useState<Row | null>(null);
 
   const { data, meta, isLoading, error, refetch } = useDashboardData<Row[]>({
@@ -112,12 +127,12 @@ export function IncomingWorkScreen({ mode }: { mode: "section" | "admin" }) {
   );
 
   const { mutate: act, isPending } = useMutation(
-    async (row: Row, action: Action, cashReceived?: boolean) =>
+    async (row: Row, action: Action, extra: { cashReceived?: true; pharmacistName?: string } = {}) =>
       apiFetch(`/api/incoming/${row.sourceType}/${row.sourceId}`, {
         method: "POST",
         body: JSON.stringify({
           action,
-          ...(cashReceived ? { cashReceived: true } : {}),
+          ...extra,
           // The admin acts across sections, so names the one it means.
           ...(mode === "admin" ? { partnerId: row.partnerId } : {}),
         }),
@@ -143,22 +158,31 @@ export function IncomingWorkScreen({ mode }: { mode: "section" | "admin" }) {
   );
 
   const columns: Column<TableRow>[] = useMemo(() => {
-    const step = (s: (typeof STEP_COLUMNS)[number]): Column<TableRow> => ({
-      key: s.action,
-      header: ACTION_LABEL[s.action],
-      render: (r) => (
+    const cell = (r: TableRow, s: (typeof STEP_COLUMNS)[number]) => (
         <StepCell
           row={r}
           step={s}
           disabled={isPending}
           onPress={() =>
-            s.action === "send" && r.cashDue ? setConfirmingCash(r) : void act(r, s.action)
+            s.action !== "send"
+              ? void act(r, s.action)
+              : r.cashDue
+                ? setConfirmingCash(r)
+                : r.needsPharmacist
+                  ? setDispensing(r)
+                  : void act(r, "send")
           }
           onUndo={() => setUndoing(r)}
           onReject={() => setRejecting(r)}
         />
-      ),
+    );
+    const step = (s: (typeof STEP_COLUMNS)[number]): Column<TableRow> => ({
+      key: s.action,
+      header: ACTION_LABEL[s.action],
+      render: (r) => cell(r, s),
     });
+    /** The step this row waits for. */
+    const waiting = (r: TableRow) => STEP_COLUMNS.find((s) => s.action === r.next) ?? (r.canReject ? STEP_COLUMNS[0] : null);
 
     const cols: Column<TableRow>[] = [
       {
@@ -171,11 +195,7 @@ export function IncomingWorkScreen({ mode }: { mode: "section" | "admin" }) {
               {INCOMING_SOURCE_LABELS[r.sourceType]} · {r.title}
               {r.linkedPrescriptions > 0 ? ` · مع وصفة` : ""}
             </p>
-            {r.patient.phone ? (
-              <a href={`tel:${publicPhone(r.patient.phone)}`} className="text-xs text-primary hover:underline" dir="ltr">
-                {r.patient.phone}
-              </a>
-            ) : null}
+            <PhoneLink phone={r.patient.phone} />
             {/* The row shows one line; a lab cannot draw for tests it cannot
                 read. The doctor's sheet opens for the section holding it. */}
             {r.sourceType === "prescription" ? (
@@ -188,6 +208,8 @@ export function IncomingWorkScreen({ mode }: { mode: "section" | "admin" }) {
                 عرض الطلب
               </a>
             ) : null}
+            {/* On a phone the step columns are two swipes away. */}
+            {waiting(r) ? <div className="mt-2 sm:hidden">{cell(r, waiting(r)!)}</div> : null}
           </div>
         ),
         sortValue: (r) => r.patient.name ?? "",
@@ -224,6 +246,7 @@ export function IncomingWorkScreen({ mode }: { mode: "section" | "admin" }) {
         render: (r) => (
           <div className="space-y-1">
             <Pill tone={STAGE_TONE[r.stage]}>{INCOMING_STAGE_LABELS[r.stage]}</Pill>
+            {r.note ? <p className="min-w-28 text-xs font-medium text-destructive">{r.note}</p> : null}
             {r.rejectReason ? <p className="text-xs text-muted-foreground">{r.rejectReason}</p> : null}
           </div>
         ),
@@ -323,7 +346,7 @@ export function IncomingWorkScreen({ mode }: { mode: "section" | "admin" }) {
         onSubmit={() => {
           const row = confirmingCash;
           setConfirmingCash(null);
-          if (row) void act(row, "send", true);
+          if (row) void act(row, "send", { cashReceived: true });
         }}
         isPending={isPending}
       >
@@ -336,6 +359,31 @@ export function IncomingWorkScreen({ mode }: { mode: "section" | "admin" }) {
           </span>
           . يُسجَّل المبلغ ديناً للتطبيق بذمتك، وتُضاف حصتك إلى محفظتك فوراً.
         </p>
+      </FormDialog>
+
+      <FormDialog
+        open={dispensing !== null}
+        title="صرف الوصفة"
+        description={dispensing ? `${dispensing.patient.name ?? ""} — ${dispensing.reference}` : ""}
+        submitLabel="أرسلت"
+        submitDisabled={pharmacist.trim().length < 2}
+        onClose={() => setDispensing(null)}
+        onSubmit={() => {
+          const row = dispensing;
+          setDispensing(null);
+          if (row) void act(row, "send", { pharmacistName: pharmacist.trim() });
+        }}
+        isPending={isPending}
+      >
+        <Field label="اسم الصيدلي" htmlFor="dispensing-name" hint="يُحفظ على الوصفة">
+          <input
+            id="dispensing-name"
+            className={fieldClass}
+            value={pharmacist}
+            maxLength={120}
+            onChange={(e) => setPharmacist(e.target.value)}
+          />
+        </Field>
       </FormDialog>
 
       <FormDialog
@@ -414,10 +462,12 @@ function StepCell({
     );
   }
 
-  if (row.next === step.action) {
+  // «زر (رفض) بجانب زر (استلمت) في حالة الطلب الجديد فقط» — #15
+  const refusable = step.action === "receive" && row.canReject;
+  if (row.next === step.action || refusable) {
     return (
       <div className="flex items-center gap-1.5">
-        <button
+        {row.next === step.action ? <button
           type="button"
           onClick={onPress}
           disabled={disabled}
@@ -425,9 +475,8 @@ function StepCell({
           aria-label={`${ACTION_LABEL[step.action]} — ${row.patient.name ?? ""}`}
         >
           {ACTION_LABEL[step.action]}
-        </button>
-        {/* «زر (رفض) بجانب زر (استلمت) في حالة الطلب الجديد فقط» — #15 */}
-        {step.action === "receive" && row.canReject ? (
+        </button> : null}
+        {refusable ? (
           <button
             type="button"
             onClick={onReject}
@@ -458,8 +507,7 @@ function RejectDialog({ row, onClose, onDone }: { row: Row; onClose: () => void;
         body: JSON.stringify({ action: "reject", reason, ...(note.trim() ? { note: note.trim() } : {}) }),
       }),
     {
-      successMessage:
-        row.sourceType === "order" ? "رُفض الطلب وعاد إلى مركز الاتصال" : "رُفض الطلب وأُعيد إلى الطبيب المُرسل",
+      successMessage: REFUSAL[row.refusalGoesTo].after,
       onSuccess: onDone,
     }
   );
@@ -468,9 +516,7 @@ function RejectDialog({ row, onClose, onDone }: { row: Row; onClose: () => void;
     <FormDialog
       open
       title="رفض الطلب"
-      description={`${row.patient.name ?? ""} — ${
-        row.sourceType === "order" ? "يعود إلى مركز الاتصال لتوجيهه لجهة أخرى" : "يعود إلى الطبيب الذي أرسله"
-      }`}
+      description={`${row.patient.name ?? ""} — ${REFUSAL[row.refusalGoesTo].before}`}
       onClose={onClose}
       onSubmit={() => void submit()}
       isPending={isPending}

@@ -3,6 +3,7 @@ import type { Identity } from "@/lib/api-auth";
 import { isPlatformRole } from "@/lib/roles";
 import { prisma } from "@/lib/prisma";
 import { orderScopeFor } from "@/lib/order-slots";
+import { acceptedOrderIds } from "./field-work";
 import { complexContextFor, type ComplexContext } from "./referral";
 
 /**
@@ -78,6 +79,22 @@ export function prescriptionScopeFor(
 }
 
 /**
+ * The caller's latest order for this patient. A nurse holds one only from
+ * «موافق» on (#33) — being dispatched to is not yet treating.
+ */
+async function heldOrder(identity: Identity, patientId: string) {
+  const orders = await prisma.order.findMany({
+    where: { patientId, deletedAt: null, ...orderScopeFor(identity) },
+    select: { id: true, patientName: true, patientPhone: true },
+    orderBy: { createdAt: "desc" },
+    ...(identity.role === "NURSE" ? {} : { take: 1 }),
+  });
+  if (identity.role !== "NURSE") return orders[0] ?? null;
+  const accepted = await acceptedOrderIds(identity, orders.map((o) => o.id));
+  return orders.find((o) => accepted.has(o.id)) ?? null;
+}
+
+/**
  * The strongest evidence this caller holds the patient, or null.
  *
  * Returns the contact details denormalised on whichever record carried them, so
@@ -95,11 +112,7 @@ export async function resolvePatientForCaller(
   const prescriptionScope = prescriptionScopeFor(identity);
 
   const [order, appointment, referral, prescription] = await Promise.all([
-    prisma.order.findFirst({
-      where: { patientId, deletedAt: null, ...orderScopeFor(identity) },
-      select: { patientName: true, patientPhone: true },
-      orderBy: { createdAt: "desc" },
-    }),
+    heldOrder(identity, patientId),
     identity.doctorProfileId
       ? prisma.appointment.findFirst({
           where: { patientId, doctorId: identity.doctorProfileId, deletedAt: null },

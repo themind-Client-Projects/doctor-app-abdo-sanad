@@ -49,6 +49,8 @@ export function EarningsWidget({ earnings }: EarningsWidgetProps) {
           <div className="flex-1">
             <span className="text-xs text-muted-foreground block">مستحقات قادمة</span>
             <span className="text-sm font-bold text-foreground">{fmt(earnings.upcoming)}</span>
+            {/* The whole price of the work, not this partner's part of it. */}
+            <span className="block text-[11px] text-muted-foreground">قيمة أعمال منجزة لم تُسوَّ بعد — قبل خصم نسبة التطبيق</span>
           </div>
         </div>
       </div>

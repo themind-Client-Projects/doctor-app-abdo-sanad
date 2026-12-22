@@ -1,9 +1,10 @@
 import { prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ok } from "@/lib/api-response";
-import { decimalToNumber } from "@/lib/validation";
 import { startOfBaghdadDay } from "@/lib/time";
 import { ONLINE_CALL, dayWhere } from "@/server/services/online-calls";
+import { countFieldWork } from "@/server/services/field-work";
+import { earnedSince } from "../earned";
 
 // ─────────────────────────────────────────────────────────────
 // GET /api/dashboard/summary — Role-specific KPIs
@@ -42,63 +43,31 @@ export const GET = withAuth({ roles: ROLES.STAFF }, async (req, _ctx, identity) 
 
   const today = startOfBaghdadDay();
   const yesterday = new Date(today.getTime() - 24 * 60 * 60 * 1000);
+  const tomorrow = new Date(today.getTime() + 24 * 60 * 60 * 1000);
 
   let kpis: Kpi[];
 
   switch (role) {
     // ─── DOCTOR (req L21-25) ───────────────────────────────
     case "DOCTOR": {
-      const [todayPatients, currentPatients, upcomingAppointments, todayEarnings,
-             yesterdayPatients, yesterdayAppointments] = await Promise.all([
-        // مرضى اليوم
+      const own = { doctorId: doctorScopeId, deletedAt: null };
+      const [todayPatients, currentPatients, upcomingAppointments, todayEarnings, yesterdayPatients] = await Promise.all([
+        // مرضى اليوم — today's and no further. With no upper bound it counted
+        // every appointment ever booked ahead, and the cancelled ones with them.
         prisma.appointment.count({
-          where: {
-            date: { gte: today },
-            doctorId: doctorScopeId,
-          },
+          where: { ...own, date: { gte: today, lt: tomorrow }, status: { not: "cancelled" } },
         }),
-        // المرضى الحاليون (in-progress appointments)
+        // المرضى الحاليون — the same rows «المرضى الحاليون» lists below it. It
+        // asked for a status no appointment ever has, and read 0 for ever.
         prisma.appointment.count({
-          where: {
-            status: "in_progress",
-            doctorId: doctorScopeId,
-          },
+          where: { ...own, date: { gte: today }, status: { notIn: ["cancelled", "completed", "no_show"] } },
         }),
-        // المواعيد القادمة — Appointment.status only ever holds
-        // scheduled | completed | cancelled | no_show, so the previous
-        // { in: ["confirmed", "pending"] } filter matched nothing and this KPI
-        // was permanently 0.
+        // المواعيد القادمة
+        prisma.appointment.count({ where: { ...own, date: { gt: new Date() }, status: "scheduled" } }),
+        // الأرباح اليومية
+        earnedSince(partnerId, today),
         prisma.appointment.count({
-          where: {
-            date: { gt: new Date() },
-            status: "scheduled",
-            doctorId: doctorScopeId,
-          },
-        }),
-        // الأرباح اليومية — from wallet transactions
-        partnerId
-          ? prisma.transaction.aggregate({
-              where: {
-                wallet: { partnerId },
-                type: "CREDIT",
-                createdAt: { gte: today },
-              },
-              _sum: { amount: true },
-            })
-          : Promise.resolve({ _sum: { amount: null } }),
-        // Yesterday comparison
-        prisma.appointment.count({
-          where: {
-            date: { gte: yesterday, lt: today },
-            doctorId: doctorScopeId,
-          },
-        }),
-        prisma.appointment.count({
-          where: {
-            date: { gte: yesterday, lt: today },
-            status: "scheduled",
-            doctorId: doctorScopeId,
-          },
+          where: { ...own, date: { gte: yesterday, lt: today }, status: { not: "cancelled" } },
         }),
       ]);
 
@@ -110,7 +79,7 @@ export const GET = withAuth({ roles: ROLES.STAFF }, async (req, _ctx, identity) 
           change: calcChange(todayPatients, yesterdayPatients),
           color: "blue",
           icon: "users",
-          href: "/dashboard/patients",
+          href: "/dashboard/appointments",
         },
         {
           key: "currentPatients",
@@ -119,13 +88,13 @@ export const GET = withAuth({ roles: ROLES.STAFF }, async (req, _ctx, identity) 
           change: null,
           color: "green",
           icon: "user-check",
-          href: "/dashboard/patients?status=current",
+          href: "/dashboard/appointments",
         },
         {
           key: "upcomingAppointments",
           label: "المواعيد القادمة",
           value: upcomingAppointments,
-          change: calcChange(upcomingAppointments, yesterdayAppointments),
+          change: null,
           color: "yellow",
           icon: "calendar",
           href: "/dashboard/appointments",
@@ -133,7 +102,7 @@ export const GET = withAuth({ roles: ROLES.STAFF }, async (req, _ctx, identity) 
         {
           key: "todayEarnings",
           label: "الأرباح اليومية",
-          value: decimalToNumber(todayEarnings._sum.amount),
+          value: todayEarnings,
           change: null,
           color: "purple",
           icon: "wallet",
@@ -152,64 +121,50 @@ export const GET = withAuth({ roles: ROLES.STAFF }, async (req, _ctx, identity) 
              yesterdaySamples] = await Promise.all([
         // عينات اليوم
         prisma.labSample.count({
-          where: { labId: scopeId, createdAt: { gte: today } },
+          where: { labId: scopeId, deletedAt: null, createdAt: { gte: today } },
         }),
         // قيد الفحص
         prisma.labSample.count({
-          where: { labId: scopeId, status: "testing" },
+          where: { labId: scopeId, deletedAt: null, status: "testing" },
         }),
         // النتائج الجاهزة
         prisma.labSample.count({
           where: {
             labId: scopeId,
-            status: { in: ["ready", "sent_to_doctor", "sent_to_patient"] },
+            deletedAt: null,
+            // Waiting to be sent. Every result ever sent was counted with them.
+            status: "ready",
           },
         }),
         // الأرباح
-        partnerId
-          ? prisma.transaction.aggregate({
-              where: { wallet: { partnerId }, type: "CREDIT", createdAt: { gte: today } },
-              _sum: { amount: true },
-            })
-          : Promise.resolve({ _sum: { amount: null } }),
+        earnedSince(partnerId, today),
         prisma.labSample.count({
-          where: { labId: scopeId, createdAt: { gte: yesterday, lt: today } },
+          where: { labId: scopeId, deletedAt: null, createdAt: { gte: yesterday, lt: today } },
         }),
       ]);
 
       kpis = [
         { key: "todaySamples", label: "عينات اليوم", value: todaySamples, change: calcChange(todaySamples, yesterdaySamples), color: "blue", icon: "flask", href: "/dashboard/samples" },
         { key: "inTesting", label: "قيد الفحص", value: inTesting, change: null, color: "yellow", icon: "loader", href: "/dashboard/samples?status=testing" },
-        { key: "readyResults", label: "النتائج الجاهزة", value: readyResults, change: null, color: "green", icon: "check-circle", href: "/dashboard/samples" },
-        { key: "labEarnings", label: "الأرباح", value: decimalToNumber(labEarnings._sum.amount), change: null, color: "purple", icon: "wallet", href: "/dashboard/finance", isCurrency: true },
+        { key: "readyResults", label: "النتائج الجاهزة", value: readyResults, change: null, color: "green", icon: "check-circle", href: "/dashboard/samples?status=ready" },
+        { key: "labEarnings", label: "الأرباح", value: labEarnings, change: null, color: "purple", icon: "wallet", href: "/dashboard/finance", isCurrency: true },
       ];
       break;
     }
 
     // ─── PHARMACY (req L35-39) ────────────────────────────
     case "PHARMACY": {
-      const [newPrescriptions, inPreparation, completed, pharmEarnings,
-             yesterdayPrescriptions] = await Promise.all([
-        // الوصفات الجديدة — Prescription.status holds
-        // new | preparing | ready | delivered | returned; the previous
-        // "received" filter matched nothing, so this KPI was permanently 0.
-        prisma.prescription.count({ where: { pharmacyId: scopeId, status: "new", createdAt: { gte: today } },
-        }),
+      const own = { pharmacyId: scopeId, deletedAt: null };
+      const [newPrescriptions, inPreparation, completed, pharmEarnings] = await Promise.all([
+        // الوصفات الجديدة — not date-scoped: one nobody has started since
+        // yesterday is still new, and midnight used to hide it.
+        prisma.prescription.count({ where: { ...own, status: "new" } }),
         // قيد التجهيز
-        prisma.prescription.count({ where: { pharmacyId: scopeId, status: "preparing" },
-        }),
-        // المكتملة
-        prisma.prescription.count({ where: { pharmacyId: scopeId, status: "delivered", createdAt: { gte: today } },
-        }),
+        prisma.prescription.count({ where: { ...own, status: "preparing" } }),
+        // المكتملة — by the day it was handed over, not the day it was written.
+        prisma.prescription.count({ where: { ...own, status: "delivered", dispensedAt: { gte: today } } }),
         // الأرباح
-        partnerId
-          ? prisma.transaction.aggregate({
-              where: { wallet: { partnerId }, type: "CREDIT", createdAt: { gte: today } },
-              _sum: { amount: true },
-            })
-          : Promise.resolve({ _sum: { amount: null } }),
-        prisma.prescription.count({ where: { pharmacyId: scopeId, status: "new", createdAt: { gte: yesterday, lt: today } },
-        }),
+        earnedSince(partnerId, today),
       ]);
 
       // إحالات واردة — work a COMPLEX pharmacy really holds.
@@ -235,10 +190,10 @@ export const GET = withAuth({ roles: ROLES.STAFF }, async (req, _ctx, identity) 
         : 0;
 
       kpis = [
-        { key: "newPrescriptions", label: "الوصفات الجديدة", value: newPrescriptions, change: calcChange(newPrescriptions, yesterdayPrescriptions), color: "blue", icon: "file-text", href: "/dashboard/prescriptions" },
+        { key: "newPrescriptions", label: "الوصفات الجديدة", value: newPrescriptions, change: null, color: "blue", icon: "file-text", href: "/dashboard/prescriptions" },
         { key: "inPreparation", label: "قيد التجهيز", value: inPreparation, change: null, color: "yellow", icon: "loader", href: "/dashboard/prescriptions?status=preparing" },
         { key: "completed", label: "المكتملة", value: completed, change: null, color: "green", icon: "check-circle", href: "/dashboard/prescriptions?status=delivered" },
-        { key: "pharmEarnings", label: "الأرباح", value: decimalToNumber(pharmEarnings._sum.amount), change: null, color: "purple", icon: "wallet", href: "/dashboard/finance", isCurrency: true },
+        { key: "pharmEarnings", label: "الأرباح", value: pharmEarnings, change: null, color: "purple", icon: "wallet", href: "/dashboard/finance", isCurrency: true },
         ...(incomingReferrals > 0
           ? [
               {
@@ -258,40 +213,26 @@ export const GET = withAuth({ roles: ROLES.STAFF }, async (req, _ctx, identity) 
 
     // ─── NURSE (req - implied from same pattern) ──────────
     case "NURSE": {
-      const [todayTasks, currentTasks, completedTasks, nurseEarnings] = await Promise.all([
-        prisma.order.count({ where: { assignedNurseId: scopeId, createdAt: { gte: today } } }),
-        prisma.order.count({ where: { assignedNurseId: scopeId, status: { in: ["ASSIGNED", "IN_TRANSIT", "IN_PROGRESS"] } } }),
-        prisma.order.count({ where: { assignedNurseId: scopeId, status: "COMPLETED", createdAt: { gte: today } } }),
-        partnerId
-          ? prisma.transaction.aggregate({ where: { wallet: { partnerId }, type: "CREDIT", createdAt: { gte: today } }, _sum: { amount: true } })
-          : Promise.resolve({ _sum: { amount: null } }),
-      ]);
+      const [work, nurseEarnings] = await Promise.all([countFieldWork(identity, today), earnedSince(partnerId, today)]);
 
       kpis = [
-        { key: "todayTasks", label: "مهام اليوم", value: todayTasks, change: null, color: "blue", icon: "clipboard", href: "/dashboard/visits" },
-        { key: "currentTasks", label: "الحالية", value: currentTasks, change: null, color: "yellow", icon: "loader", href: "/dashboard/visits?status=current" },
-        { key: "completedTasks", label: "المكتملة", value: completedTasks, change: null, color: "green", icon: "check-circle", href: "/dashboard/visits?status=completed" },
-        { key: "nurseEarnings", label: "الأرباح", value: decimalToNumber(nurseEarnings._sum.amount), change: null, color: "purple", icon: "wallet", href: "/dashboard/finance", isCurrency: true },
+        { key: "todayTasks", label: "مهام اليوم", value: work.today, change: null, color: "blue", icon: "clipboard", href: "/dashboard/visits" },
+        { key: "currentTasks", label: "الحالية", value: work.current, change: null, color: "yellow", icon: "loader", href: "/dashboard/visits?status=current" },
+        { key: "completedTasks", label: "المكتملة", value: work.done, change: null, color: "green", icon: "check-circle", href: "/dashboard/visits?status=completed" },
+        { key: "nurseEarnings", label: "الأرباح", value: nurseEarnings, change: null, color: "purple", icon: "wallet", href: "/dashboard/finance", isCurrency: true },
       ];
       break;
     }
 
     // ─── DRIVER (req L42-46) ──────────────────────────────
     case "DRIVER": {
-      const [todayTrips, currentTrips, completedTrips, driverEarnings] = await Promise.all([
-        prisma.order.count({ where: { assignedDriverId: scopeId, createdAt: { gte: today } } }),
-        prisma.order.count({ where: { assignedDriverId: scopeId, status: { in: ["IN_TRANSIT", "ARRIVED"] } } }),
-        prisma.order.count({ where: { assignedDriverId: scopeId, status: "COMPLETED", createdAt: { gte: today } } }),
-        partnerId
-          ? prisma.transaction.aggregate({ where: { wallet: { partnerId }, type: "CREDIT", createdAt: { gte: today } }, _sum: { amount: true } })
-          : Promise.resolve({ _sum: { amount: null } }),
-      ]);
+      const [work, driverEarnings] = await Promise.all([countFieldWork(identity, today), earnedSince(partnerId, today)]);
 
       kpis = [
-        { key: "todayTrips", label: "الرحلات", value: todayTrips, change: null, color: "blue", icon: "truck", href: "/dashboard/trips" },
-        { key: "currentTrips", label: "قيد التنفيذ", value: currentTrips, change: null, color: "yellow", icon: "loader", href: "/dashboard/trips?status=current" },
-        { key: "completedTrips", label: "المكتملة", value: completedTrips, change: null, color: "green", icon: "check-circle", href: "/dashboard/trips?status=completed" },
-        { key: "driverEarnings", label: "الأرباح", value: decimalToNumber(driverEarnings._sum.amount), change: null, color: "purple", icon: "wallet", href: "/dashboard/finance", isCurrency: true },
+        { key: "todayTrips", label: "الرحلات", value: work.today, change: null, color: "blue", icon: "truck", href: "/dashboard/trips" },
+        { key: "currentTrips", label: "قيد التنفيذ", value: work.current, change: null, color: "yellow", icon: "loader", href: "/dashboard/trips?status=current" },
+        { key: "completedTrips", label: "المكتملة", value: work.done, change: null, color: "green", icon: "check-circle", href: "/dashboard/trips?status=completed" },
+        { key: "driverEarnings", label: "الأرباح", value: driverEarnings, change: null, color: "purple", icon: "wallet", href: "/dashboard/finance", isCurrency: true },
       ];
       break;
     }
@@ -300,19 +241,17 @@ export const GET = withAuth({ roles: ROLES.STAFF }, async (req, _ctx, identity) 
     // Scoped to the caller's own centre, for the same reason as LAB above.
     case "RADIOLOGY": {
       const [todayRequests, inImaging, readyReports, radEarnings] = await Promise.all([
-        prisma.radiologyRequest.count({ where: { centerId: scopeId, createdAt: { gte: today } } }),
-        prisma.radiologyRequest.count({ where: { centerId: scopeId, status: "imaged" } }),
-        prisma.radiologyRequest.count({ where: { centerId: scopeId, status: { in: ["report_ready", "images_attached"] } } }),
-        partnerId
-          ? prisma.transaction.aggregate({ where: { wallet: { partnerId }, type: "CREDIT", createdAt: { gte: today } }, _sum: { amount: true } })
-          : Promise.resolve({ _sum: { amount: null } }),
+        prisma.radiologyRequest.count({ where: { centerId: scopeId, deletedAt: null, createdAt: { gte: today } } }),
+        prisma.radiologyRequest.count({ where: { centerId: scopeId, deletedAt: null, status: "imaged" } }),
+        prisma.radiologyRequest.count({ where: { centerId: scopeId, deletedAt: null, status: { in: ["report_ready", "images_attached"] } } }),
+        earnedSince(partnerId, today),
       ]);
 
       kpis = [
         { key: "todayRequests", label: "طلبات اليوم", value: todayRequests, change: null, color: "blue", icon: "scan", href: "/dashboard/imaging" },
-        { key: "inImaging", label: "قيد التصوير", value: inImaging, change: null, color: "yellow", icon: "loader", href: "/dashboard/imaging" },
+        { key: "inImaging", label: "بانتظار التقرير", value: inImaging, change: null, color: "yellow", icon: "loader", href: "/dashboard/imaging" },
         { key: "readyReports", label: "التقارير الجاهزة", value: readyReports, change: null, color: "green", icon: "check-circle", href: "/dashboard/imaging" },
-        { key: "radEarnings", label: "الأرباح", value: decimalToNumber(radEarnings._sum.amount), change: null, color: "purple", icon: "wallet", href: "/dashboard/finance", isCurrency: true },
+        { key: "radEarnings", label: "الأرباح", value: radEarnings, change: null, color: "purple", icon: "wallet", href: "/dashboard/finance", isCurrency: true },
       ];
       break;
     }
@@ -411,6 +350,7 @@ export const GET = withAuth({ roles: ROLES.STAFF }, async (req, _ctx, identity) 
 
 /** Percentage change vs yesterday — `null` when it cannot be expressed. */
 function calcChange(today: number, yesterday: number): number | null {
-  if (yesterday === 0) return today > 0 ? 100 : null;
+  // Three against none is not «+100%»; there is nothing to compare with.
+  if (yesterday === 0) return null;
   return Math.round(((today - yesterday) / yesterday) * 100);
 }

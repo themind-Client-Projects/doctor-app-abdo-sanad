@@ -6,11 +6,12 @@ import { ErrorCode, fail, keysetArgs, ok, okList, toPage } from "@/lib/api-respo
 import { nonEmpty, paginationSchema, parseBody, parseQuery } from "@/lib/validation";
 import { withPatients } from "@/server/services/patient-contacts";
 import { appointmentFee } from "@/server/services/appointment-quote";
-import { slotInstant } from "@/lib/doctor-slots";
+import { minutesOf, slotInstant } from "@/lib/doctor-slots";
 import { SLOT_TAKEN, SlotError, assertBookable, lockDoctor, slotTaken } from "@/server/services/appointments";
 import { appointmentChanged } from "@/server/services/patient-notices";
 import { consumeEntitlement } from "@/server/services/membership";
 import { SERVICE_FOR_APPOINTMENT_TYPE } from "@/server/services/appointment-quote";
+import { tellDoctor } from "@/server/services/appointment-notices";
 
 // Appointment.status is a free-text `String` column; `type` is a real enum
 // (`AppointmentType` in prisma/schema.prisma).
@@ -47,7 +48,11 @@ const createAppointmentSchema = z
     date: z
       .union([z.string(), z.number()], { message: "التاريخ مطلوب" })
       .pipe(z.coerce.date({ message: "التاريخ غير صالح" })),
-    time: z.string({ message: "الوقت مطلوب" }).trim().min(1, { message: "الوقت مطلوب" }),
+    // HH:MM. Any text was stored, and a visit at «abc» holds no slot and sorts nowhere.
+    time: z
+      .string({ message: "الوقت مطلوب" })
+      .trim()
+      .refine((t) => minutesOf(t) !== null, { message: "الوقت غير صالح" }),
     status: appointmentStatus.default("scheduled"),
     notes: z.string().optional(),
     /**
@@ -77,7 +82,7 @@ export const GET = withAuth(
       listQuerySchema
     );
 
-    const where: Prisma.AppointmentWhereInput = {};
+    const where: Prisma.AppointmentWhereInput = { deletedAt: null };
     if (doctorId) where.doctorId = doctorId;
     if (patientId) where.patientId = patientId;
     if (status) where.status = status;
@@ -88,7 +93,11 @@ export const GET = withAuth(
     // another's whole book.
     Object.assign(where, appointmentScope(identity));
 
-    const include = { doctor: { select: { userId: true } } } as const;
+    // The order carries an online visit's fee and says whether it was settled.
+    const include = {
+      doctor: { select: { userId: true } },
+      order: { select: { status: true, totalAmount: true, paymentStatus: true } },
+    } as const;
 
     // Keyset paging — preferred. The cursor is over `(createdAt, id)`, so this
     // path orders by insertion rather than by `date`: an appointment can be
@@ -246,6 +255,7 @@ export const POST = withAuth(
       }
     }
     await appointmentChanged(appointment.id, "BOOKED");
+    if (identity.role !== "DOCTOR") await tellDoctor(appointment.id, "BOOKED");
 
     return ok(appointment, { status: 201, requestId });
   }

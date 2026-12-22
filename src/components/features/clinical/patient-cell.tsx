@@ -32,7 +32,7 @@ export function PatientCell({
   showFile = false,
 }: {
   patient: { id?: string; name: string | null; phone: string | null } | null;
-  order?: { orderNumber: string } | null;
+  order?: { orderNumber: string; cancelled?: boolean } | null;
   doctorName?: string | null;
   missing?: string;
   /** The call centre's screens link to the medical file; a section's may not. */
@@ -46,6 +46,7 @@ export function PatientCell({
       <p className="truncate text-xs text-muted-foreground">
         {order ? <span dir="ltr">#{order.orderNumber.slice(-8)}</span> : doctorName ? `بطلب من ${doctorName}` : null}
       </p>
+      {order?.cancelled ? <p className="text-xs font-medium text-destructive">أُلغي طلب المريض</p> : null}
       {showFile && patient.id ? <MedicalFileLink patientId={patient.id} /> : null}
     </div>
   );

@@ -1,9 +1,12 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Coins, Printer, TrendingUp, Wallet as WalletIcon } from "lucide-react";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
 import { useServerList } from "@/hooks/use-server-list";
+import { usePartnerMe } from "@/hooks/use-partner-me";
+import { LoadError } from "@/components/shared/load-error";
+import { windowEndIso, windowStartIso } from "@/lib/date-window";
 import { DataTable, type Column } from "@/components/data/data-table";
 import { PageHeader, Pill, StatTile } from "@/components/data/crud-kit";
 import { formatCurrency, formatDate, formatDateTime } from "@/lib/format";
@@ -51,14 +54,31 @@ type Movement = {
 };
 
 export default function FinancePage() {
-  const { data: earnings, isLoading, error: earningsError } = useDashboardData<Earnings>({
+  const { data: earnings, isLoading, error: earningsError, refetch: refetchEarnings } = useDashboardData<Earnings>({
     url: "/api/dashboard/earnings",
     refreshInterval: 60_000,
   });
 
   // The ledger behind the totals. Same source, so the two can never disagree.
-  const { data: movements, isLoading: movementsLoading, error, refetch, isPartial } =
-    useServerList<Movement>({ url: "/api/transactions" });
+  // «من / إلى» are whole Baghdad days, as on the owner's ledger and the statement.
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const {
+    data: movements,
+    summary,
+    isLoading: movementsLoading,
+    error,
+    refetch,
+    isPartial,
+  } = useServerList<Movement, { credit: string; debit: string }>({
+    url: "/api/transactions",
+    params: { from: from ? windowStartIso(from) : undefined, to: to ? windowEndIso(to) : undefined },
+  });
+  const { partner } = usePartnerMe();
+  const period = new URLSearchParams({ ...(from ? { from } : {}), ...(to ? { to } : {}) }).toString();
+  /** A figure the request cannot vouch for is «—», never a zero. */
+  const figure = (value: number | undefined) =>
+    isLoading ? "…" : value === undefined ? "—" : formatCurrency(value);
 
   const owedToApp = earnings?.owedToApp ?? 0;
   const owedOther = earnings?.owedOther ?? 0;
@@ -141,7 +161,7 @@ export default function FinancePage() {
             <p className="mt-1 text-2xl font-bold text-emerald-600 dark:text-emerald-400">
               {earningsError ? "—" : formatCurrency(earnings?.balance ?? 0)}
             </p>
-            <p className="mt-1 text-xs text-muted-foreground">حصتك من الطلبات المسوّاة، في رصيد محفظتك</p>
+            <p className="mt-1 text-xs text-muted-foreground">رصيد محفظتك الآن: حصصك من الطلبات وما أودعته الإدارة، بعد ما حُوِّل إليك أو خُصم</p>
           </div>
           <div className="rounded-2xl border border-amber-500/30 bg-amber-500/5 p-4">
             <p className="text-sm font-semibold text-foreground">مبالغ مستحقة للتطبيق بذمتك</p>
@@ -167,7 +187,11 @@ export default function FinancePage() {
         </div>
       ) : null}
 
-      {!isLoading && earnings && !earnings.hasWallet ? (
+      {earningsError && !earnings ? (
+        <LoadError message="تعذّر تحميل أرباحك" onRetry={() => void refetchEarnings()} />
+      ) : null}
+
+      {!isLoading && earnings && !earnings.hasWallet && earnings.upcoming === 0 ? (
         <p className="rounded-xl border border-dashed border-border bg-card px-4 py-6 text-center text-sm text-muted-foreground">
           لا محفظة مرتبطة بحسابك بعد — تُنشأ عند أول تسوية.
         </p>
@@ -175,25 +199,25 @@ export default function FinancePage() {
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <StatTile
             label="الرصيد الحالي"
-            value={isLoading ? "…" : formatCurrency(earnings?.balance ?? 0)}
+            value={figure(earnings?.balance)}
             icon={WalletIcon}
           />
           <StatTile
             label="أرباح اليوم"
-            value={isLoading ? "…" : formatCurrency(earnings?.today ?? 0)}
+            value={figure(earnings?.today)}
             icon={TrendingUp}
           />
           <StatTile
             label="أرباح الشهر"
-            value={isLoading ? "…" : formatCurrency(earnings?.month ?? 0)}
+            value={figure(earnings?.month)}
             icon={TrendingUp}
           />
           <StatTile
             label="قيد التسوية"
             // Gross value of delivered-but-unsettled work, not a payout: the
             // partner's share depends on the rule that will apply.
-            value={isLoading ? "…" : formatCurrency(earnings?.upcoming ?? 0)}
-            hint="قيمة أعمال منجزة لم تُسوَّ بعد"
+            value={figure(earnings?.upcoming)}
+            hint="قيمة أعمال منجزة لم تُسوَّ بعد — قبل خصم نسبة التطبيق"
             icon={Coins}
           />
         </div>
@@ -231,6 +255,39 @@ export default function FinancePage() {
         </Account>
       ) : null}
 
+      <div className="flex flex-wrap items-end gap-3 rounded-2xl border border-border bg-card p-3">
+        <Day label="من" value={from} max={to} onChange={setFrom} />
+        <Day label="إلى" value={to} min={from} onChange={setTo} />
+        {from || to ? (
+          <button
+            type="button"
+            onClick={() => {
+              setFrom("");
+              setTo("");
+            }}
+            className="h-10 rounded-xl px-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          >
+            كل الفترات
+          </button>
+        ) : null}
+        {summary ? (
+          <p className="pb-2.5 text-xs text-muted-foreground">
+            إيداعات {formatCurrency(summary.credit)} · خصومات {formatCurrency(summary.debit)}
+          </p>
+        ) : null}
+        {partner ? (
+          <a
+            href={`/statements/${partner.id}${period ? `?${period}` : ""}`}
+            target="_blank"
+            rel="noreferrer"
+            className="ms-auto inline-flex h-10 items-center gap-1.5 rounded-xl border border-border px-3 text-xs font-semibold text-foreground transition-colors hover:bg-accent"
+          >
+            <Printer size={14} aria-hidden="true" />
+            كشف حساب للطباعة
+          </a>
+        ) : null}
+      </div>
+
       <DataTable
         rows={movements}
         columns={columns}
@@ -251,9 +308,37 @@ export default function FinancePage() {
             match: (r, v) => r.type === v,
           },
         ]}
-        emptyMessage="لا حركات مالية بعد"
+        emptyMessage={from || to ? "لا حركات في هذه الفترة" : "لا حركات مالية بعد"}
       />
     </div>
+  );
+}
+
+function Day({
+  label,
+  value,
+  min,
+  max,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  min?: string;
+  max?: string;
+  onChange: (day: string) => void;
+}) {
+  return (
+    <label className="text-xs text-muted-foreground">
+      {label}
+      <input
+        type="date"
+        value={value}
+        min={min || undefined}
+        max={max || undefined}
+        onChange={(e) => onChange(e.target.value)}
+        className="mt-1 block h-10 rounded-xl border border-input bg-background px-3 text-sm text-foreground"
+      />
+    </label>
   );
 }
 

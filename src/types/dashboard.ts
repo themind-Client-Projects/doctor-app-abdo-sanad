@@ -71,12 +71,15 @@ export interface Alert {
   description: string;
   timestamp: Date;
   isRead: boolean;
+  href?: string;
 }
 
 /** Activity feed item */
 export interface ActivityItem {
   id: string;
   action: string;
+  /** What it was done to — an order number, a name. */
+  subject?: string;
   entityType?: string;
   entityId?: string;
   timestamp: Date;
@@ -89,7 +92,8 @@ export interface CalendarItem {
   id: string;
   patientName: string;
   time: string;
-  type: AppointmentType;
+  /** An appointment's kind, or a radiology request's own wording. */
+  type: AppointmentType | string;
   status: string;
 }
 

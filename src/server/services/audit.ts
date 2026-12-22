@@ -39,6 +39,7 @@ export const AUDIT_ENTITIES = {
   prescription: "وصفة أو طلب طبيب",
   medical_record: "ملف طبي",
   online_call: "استشارة أونلاين",
+  appointment: "موعد",
   file: "صورة أو ملف",
   letterhead: "ترويسة",
   product: "منتج",

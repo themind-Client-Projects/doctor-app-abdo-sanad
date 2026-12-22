@@ -122,6 +122,9 @@ describe("a provider's offer (#52)", () => {
     expect((await submit(lab)).status).toBe(400);
     // Nor a discount over 100%.
     expect((await submit(doctor.token, { discountValue: 150 })).status).toBe(400);
+    // Over before it was sent: nothing for the admin to approve.
+    const over = { startDate: new Date(Date.now() - 5 * 86_400_000).toISOString(), endDate: new Date(Date.now() - 86_400_000).toISOString() };
+    expect((await submit(doctor.token, over)).status).toBe(400);
 
     const mine = (await (await submit(doctor.token)).json()).data;
     const { DELETE } = await import("@/app/api/dashboard/offers/[id]/route");
@@ -130,6 +133,16 @@ describe("a provider's offer (#52)", () => {
     // …the owner can.
     expect((await DELETE(req(`/api/dashboard/offers/${mine.id}`, doctor.token, "DELETE"), ctx(mine.id))).status).toBe(200);
     expect(await prisma.campaign.findUnique({ where: { id: mine.id } })).toBeNull();
+  });
+
+  it("a section offers only what it really sells", async () => {
+    const lab = await prisma.partner.findFirst({
+      where: { type: "LAB", status: "ACTIVE", deletedAt: null, serviceConfigs: { none: { serviceType: "HOME_BLOOD_DRAW" } } },
+      select: { id: true, userId: true },
+    });
+    if (!lab) return console.warn("SKIP: every lab draws blood at home");
+    const token = await signAccessToken({ sub: lab.userId, role: "LAB", partnerId: lab.id, doctorProfileId: null });
+    expect((await submit(token, { serviceType: "HOME_BLOOD_DRAW" })).status).toBe(400);
   });
 
   it("a rejected offer carries the admin's reason back to the provider", async () => {

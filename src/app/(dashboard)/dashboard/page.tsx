@@ -7,11 +7,11 @@ import { RecentActivity } from "@/components/dashboard/recent-activity";
 import { CalendarWidget } from "@/components/dashboard/calendar-widget";
 import { EarningsWidget } from "@/components/dashboard/earnings-widget";
 import { QuickActions } from "@/components/dashboard/quick-actions";
-import { StatusBadge } from "@/components/shared/status-badge";
+import { WorkStatus } from "@/components/dashboard/work-status";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
 import { useKPIs } from "@/hooks/use-kpi";
 import { useRole } from "@/hooks/use-role";
-import { getTaskColumns, getTaskTitle } from "@/lib/task-columns";
+import { getTaskColumns, getTaskHref, getTaskTitle } from "@/lib/task-columns";
 import { LoadError, loadFailed } from "@/components/shared/load-error";
 import type {
   Alert,
@@ -50,7 +50,7 @@ function DashboardContent({
   partnerId: string | null;
 }) {
   // Section 2: KPI Cards — role-specific live data (req L16-46)
-  const { kpis, isLoading: kpisLoading } = useKPIs(role, partnerId);
+  const { kpis, isLoading: kpisLoading, error: kpisError, refetch: refetchKpis } = useKPIs(role, partnerId);
 
   // `error` and `refetch` on every panel. This page destructured neither, so
   // a 500 was indistinguishable from an empty clinical queue: section 3 said
@@ -108,7 +108,7 @@ function DashboardContent({
     col.key === "status"
       ? {
           ...col,
-          render: (val: unknown) => <StatusBadge status={val as string} size="sm" />,
+          render: (val: unknown) => <WorkStatus role={role} status={val as string} />,
         }
       : col
   );
@@ -124,7 +124,11 @@ function DashboardContent({
       </div>
 
       {/* Section 2: KPI Cards — live role-specific data (req L16-46) */}
-      <KPICards kpis={kpis} isLoading={kpisLoading} />
+      {loadFailed(kpisError, kpis.length) ? (
+        <LoadError message="تعذّر تحميل مؤشرات اليوم" onRetry={() => void refetchKpis()} />
+      ) : (
+        <KPICards kpis={kpis} isLoading={kpisLoading} />
+      )}
 
       {/* Section 3: Current Tasks ⭐ (req L48-58) */}
       {loadFailed(tasksError, tasksData?.length ?? 0) ? (
@@ -132,6 +136,7 @@ function DashboardContent({
       ) : (
         <CurrentTasksTable
           title={getTaskTitle(role)}
+          allHref={getTaskHref(role)}
           columns={taskColumns}
           data={tasksData || []}
           isLoading={tasksLoading}
@@ -163,7 +168,7 @@ function DashboardContent({
           {loadFailed(calendarError, calendarData?.length ?? 0) ? (
             <LoadError message="تعذّر تحميل مواعيد اليوم" onRetry={() => void refetchCalendar()} />
           ) : (
-            <CalendarWidget appointments={calendarData || []} />
+            <CalendarWidget role={role} appointments={calendarData || []} />
           )}
 
           {/* Section 7: Earnings (req L84-89) */}

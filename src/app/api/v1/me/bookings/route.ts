@@ -18,6 +18,8 @@ import { InsufficientBalance, payOrderFromWallet } from "@/server/services/patie
 import { SLOT_TAKEN, SlotError, assertBookable, lockDoctor, slotNote, slotTaken } from "@/server/services/appointments";
 import type { AppointmentType } from "@/server/services/appointment-quote";
 import { appointmentChanged, orderChanged } from "@/server/services/patient-notices";
+import { tellDoctor } from "@/server/services/appointment-notices";
+import { tellSectionBooked } from "@/server/services/order-dispatch";
 
 /**
  * GET /api/v1/me/bookings — حجوزاتي, both kinds in one list.
@@ -87,7 +89,7 @@ function visitState(
   if (call && a.status === "scheduled" && order !== "DELAYED" && order !== "CANCELLED") {
     return { status: "confirmed", label: call, live: true };
   }
-  if (a.status === "completed" && a.callStage === "ended" && order !== "COMPLETED") {
+  if (a.status === "completed" && order !== undefined && order !== "COMPLETED") {
     return { status: "completed", label: "انتهت الاستشارة", live: false };
   }
   const running = a.status === "scheduled" && order !== undefined && order !== "NEW";
@@ -517,7 +519,11 @@ export const POST = withAuth({}, async (req, _ctx, identity) => {
       // Falls back to the patient's saved location, so a home service booked
       // without an explicit address still reaches somebody.
       governorateId: input.governorateId ?? patient.governorateId,
-      area: input.area ?? patient.area,
+      // Their saved area belongs to their saved governorate: with another one
+      // chosen, the driver read «البصرة · الكرادة».
+      area:
+        input.area ??
+        (!input.governorateId || input.governorateId === patient.governorateId ? patient.area : null),
       address: input.address ?? null,
       notes: held ? [slotNote(held.date, held.time), input.notes].filter(Boolean).join(" — ") : (input.notes ?? null),
       intake: input.intake as Prisma.InputJsonValue | undefined,
@@ -615,8 +621,13 @@ export const POST = withAuth({}, async (req, _ctx, identity) => {
     }
   }
 
-  if (appointmentId) await appointmentChanged(appointmentId, "BOOKED", `#${order.orderNumber.slice(-8)}`);
-  else await orderChanged(order.id, "PLACED");
+  if (appointmentId) {
+    await appointmentChanged(appointmentId, "BOOKED", `#${order.orderNumber.slice(-8)}`);
+    await tellDoctor(appointmentId, "BOOKED");
+  } else {
+    await orderChanged(order.id, "PLACED");
+    await tellSectionBooked(order.id);
+  }
 
   return ok(
     {

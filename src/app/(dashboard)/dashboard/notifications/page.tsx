@@ -1,8 +1,8 @@
 "use client";
 
 import { useCallback, useMemo } from "react";
-import { Bell, Check } from "lucide-react";
-import { useDashboardData } from "@/hooks/use-dashboard-data";
+import { Bell, Check, CheckCheck } from "lucide-react";
+import { useAllRows } from "@/hooks/use-all-rows";
 import { apiFetch, useMutation } from "@/hooks/use-mutation";
 import { DataTable, type Column } from "@/components/data/data-table";
 import { PageHeader, Pill } from "@/components/data/crud-kit";
@@ -26,9 +26,8 @@ type Notification = {
 };
 
 export default function DashboardNotificationsPage() {
-  const { data, isLoading, error, refetch } = useDashboardData<Notification[]>({
+  const { data, isLoading, error, refetch } = useAllRows<Notification>({
     url: "/api/notifications",
-    params: { limit: "100" },
     refreshInterval: 60_000,
   });
 
@@ -37,6 +36,11 @@ export default function DashboardNotificationsPage() {
   const { mutate: markRead, isPending } = useMutation(
     async (id: string) => apiFetch(`/api/notifications/${id}/read`, { method: "PATCH" }),
     { successMessage: null, onSuccess: refresh }
+  );
+
+  const { mutate: markAll, isPending: isMarkingAll } = useMutation(
+    async () => apiFetch("/api/v1/me/notifications/read-all", { method: "POST" }),
+    { successMessage: "عُلِّمت كل الإشعارات كمقروءة", onSuccess: refresh }
   );
 
   const unread = useMemo(() => (data ?? []).filter((n) => !n.isRead).length, [data]);
@@ -109,6 +113,19 @@ export default function DashboardNotificationsPage() {
           },
         ]}
         emptyMessage="لا إشعارات بعد"
+        toolbar={
+          unread > 0 ? (
+            <button
+              type="button"
+              disabled={isMarkingAll}
+              onClick={() => void markAll()}
+              className="inline-flex h-10 items-center gap-1.5 whitespace-nowrap rounded-xl border border-border px-3 text-xs font-semibold text-foreground transition-colors hover:bg-accent disabled:opacity-50"
+            >
+              <CheckCheck size={14} aria-hidden />
+              تحديد الكل كمقروء
+            </button>
+          ) : null
+        }
         actions={(r) =>
           r.isRead ? null : (
             <button

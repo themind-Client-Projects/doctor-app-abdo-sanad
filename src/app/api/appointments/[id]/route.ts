@@ -4,12 +4,18 @@ import { APPOINTMENT_ROLES, AuthError, ROLES, isPlatformRole, withAuth } from "@
 import type { Identity } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { nonEmpty, parseBody } from "@/lib/validation";
-import { slotInstant } from "@/lib/doctor-slots";
+import { minutesOf, slotInstant } from "@/lib/doctor-slots";
+import { baghdadDayKey } from "@/lib/time";
 import { SLOT_TAKEN, SlotError, assertBookable, lockDoctor, slotNote, slotTaken } from "@/server/services/appointments";
 import { appointmentChanged } from "@/server/services/patient-notices";
+import { logAction } from "@/server/services/audit";
 import { cancelLinkedOrder } from "@/server/services/linked-orders";
+import { tellDoctor, tellPatient } from "@/server/services/appointment-notices";
 
 type Ctx = { params: Promise<{ id: string }> };
+
+/** Raised when the visit moved between our read and our write. */
+class AppointmentRaceError extends Error {}
 
 /**
  * Is this caller a party to this appointment?
@@ -45,7 +51,7 @@ const updateAppointmentSchema = z
       .union([z.string(), z.number()], { message: "التاريخ غير صالح" })
       .pipe(z.coerce.date({ message: "التاريخ غير صالح" }))
       .optional(),
-    time: nonEmpty.optional(),
+    time: nonEmpty.refine((t) => minutesOf(t) !== null, { message: "الوقت غير صالح" }).optional(),
     status: appointmentStatus.optional(),
     notes: z.string().optional(),
     complexId: nonEmpty.optional(),
@@ -57,8 +63,8 @@ export const GET = withAuth<Ctx>({ roles: APPOINTMENT_ROLES }, async (req, { par
   const requestId = req.headers.get("x-request-id") ?? undefined;
   const { id } = await params;
 
-  const appointment = await prisma.appointment.findUnique({
-    where: { id },
+  const appointment = await prisma.appointment.findFirst({
+    where: { id, deletedAt: null },
     include: { doctor: true },
   });
   if (!appointment) {
@@ -81,10 +87,11 @@ export const PATCH = withAuth<Ctx>({ roles: APPOINTMENT_ROLES }, async (req, { p
 
   const input = await parseBody(req, updateAppointmentSchema);
 
-  const existing = await prisma.appointment.findUnique({
-    where: { id },
+  const existing = await prisma.appointment.findFirst({
+    where: { id, deletedAt: null },
     select: {
       id: true, patientId: true, doctorId: true, date: true, time: true, status: true, type: true, orderId: true,
+      order: { select: { status: true } },
     },
   });
   if (!existing) {
@@ -121,59 +128,117 @@ export const PATCH = withAuth<Ctx>({ roles: APPOINTMENT_ROLES }, async (req, { p
     }
   }
 
-  // Its order was cancelled and refunded with it; reviving the visit alone would
-  // hold the doctor's time for a call nobody has paid for.
-  if (existing.orderId && existing.status === "cancelled" && input.status === "scheduled") {
-    return fail(ErrorCode.BUSINESS_RULE_VIOLATION, 422, "أُلغي هذا الموعد واسترجع المريض المبلغ — يُحجز من جديد", {
-      requestId,
-    });
+  const date = input.date ?? existing.date;
+  const time = input.time ?? existing.time;
+  const status = input.status ?? existing.status;
+  const refuse = (message: string) => fail(ErrorCode.BUSINESS_RULE_VIOLATION, 422, message, { requestId });
+
+  // A cancelled visit is over: the patient was told, its order refunded and its
+  // membership use given back. Only «مجدول» was refused, and only with an order
+  // — so a refunded call could still be marked done, and a visit the patient
+  // had cancelled brought back over their head with the use it spent now free.
+  const statusChanges = status !== existing.status;
+  const rescheduled =
+    baghdadDayKey(date) !== baghdadDayKey(existing.date) || time !== existing.time;
+  if (existing.status === "cancelled" && (statusChanges || rescheduled)) {
+    return refuse(
+      existing.orderId
+        ? "أُلغي هذا الموعد واسترجع المريض المبلغ — يُحجز من جديد"
+        : "أُلغي هذا الموعد وأُبلغ المريض — يُحجز من جديد"
+    );
+  }
+  // The same rule the patient's own cancel route keeps.
+  if (existing.status === "completed" && status === "cancelled") {
+    return refuse("لا يمكن إلغاء موعد مكتمل");
+  }
+  if (statusChanges && status !== "completed" && existing.order?.status === "COMPLETED") {
+    return refuse("اكتمل طلب هذه الاستشارة وسُوّي — تواصل مع مركز الاتصال لتصحيحه");
+  }
+
+  const at = slotInstant(date, time) ?? date;
+  if (rescheduled && status === "scheduled" && at.getTime() <= Date.now()) {
+    return refuse("لا يمكن نقل الموعد إلى وقت مضى");
+  }
+  // Nothing has happened yet to record. A visit two days ahead was marked done
+  // and its patient told «اكتملت زيارتك». The day, not the minute, for a visit
+  // done early; the minute for one missed.
+  if (statusChanges && status === "completed" && baghdadDayKey(at) > baghdadDayKey(new Date())) {
+    return refuse("لم يحن يوم هذا الموعد بعد — لا يمكن تسجيل الكشف");
+  }
+  if (statusChanges && status === "no_show" && at.getTime() > Date.now()) {
+    return refuse("لم يحن وقت هذا الموعد بعد — لا يمكن تسجيل عدم الحضور");
   }
 
   // #45 — a reschedule must not land on a slot someone else holds. Same
   // per-doctor lock as booking, so the check and the move cannot be split by
   // another patient's booking.
-  const date = input.date ?? existing.date;
-  const time = input.time ?? existing.time;
-  const status = input.status ?? existing.status;
   const moving = input.date !== undefined || input.time !== undefined || (input.status === "scheduled" && existing.status !== "scheduled");
 
-  const appointment = await prisma.$transaction(async (tx) => {
-    if (moving && status === "scheduled") {
-      await lockDoctor(tx, existing.doctorId);
-      if (await slotTaken(tx, { doctorId: existing.doctorId, date, time, exceptId: id })) return null;
-      // The order that paid for it tells dispatch when the patient is expected.
-      if (existing.orderId) {
-        await tx.order.update({ where: { id: existing.orderId }, data: { notes: slotNote(date, time) } });
+  let appointment;
+  try {
+    appointment = await prisma.$transaction(async (tx) => {
+      if (moving && status === "scheduled") {
+        await lockDoctor(tx, existing.doctorId);
+        if (await slotTaken(tx, { doctorId: existing.doctorId, date, time, exceptId: id })) return null;
+        // The order that paid for it tells dispatch when the patient is expected.
+        if (existing.orderId) {
+          await tx.order.update({ where: { id: existing.orderId }, data: { notes: slotNote(date, time) } });
+        }
       }
-    }
-    // Explicit allow-list — `undefined` leaves a column untouched in Prisma.
-    return tx.appointment.update({
-      where: { id },
-      data: {
-        type: input.type,
-        // The visit's own instant, so every list can sort and compare by it.
-        date: input.date !== undefined || input.time !== undefined ? (slotInstant(date, time) ?? date) : undefined,
-        time: input.time,
-        status: input.status,
-        notes: input.notes,
-        complexId: input.complexId,
-      },
+      // Only while the visit is still where the rules above read it: a doctor
+      // moving it as the patient cancelled revived the cancelled visit.
+      const { count } = await tx.appointment.updateMany({
+        where: { id, status: existing.status, date: existing.date, time: existing.time },
+        // Explicit allow-list — `undefined` leaves a column untouched in Prisma.
+        data: {
+          type: input.type,
+          // The visit's own instant, so every list can sort and compare by it.
+          date: input.date !== undefined || input.time !== undefined ? at : undefined,
+          time: input.time,
+          status: input.status,
+          notes: input.notes,
+          complexId: input.complexId,
+        },
+      });
+      if (count === 0) throw new AppointmentRaceError();
+      return tx.appointment.findUniqueOrThrow({ where: { id } });
     });
-  });
+  } catch (error) {
+    if (!(error instanceof AppointmentRaceError)) throw error;
+    return fail(ErrorCode.INVALID_STATE_TRANSITION, 409, "تغيّر الموعد للتو — حدّث الصفحة", { requestId });
+  }
   if (!appointment) {
     return fail(ErrorCode.DUPLICATE_RESOURCE, 409, SLOT_TAKEN, { requestId });
   }
 
-  // What happened is told to the patient — whoever did it.
-  if (input.status === "cancelled" && existing.status !== "cancelled") {
+  const action = statusChanges
+    ? { cancelled: "إلغاء موعد", completed: "تسجيل كشف", no_show: "تسجيل عدم حضور", scheduled: "إعادة موعد إلى القائمة" }[status as string]
+    : rescheduled
+      ? "نقل موعد"
+      : null;
+  if (action) {
+    const patient = await prisma.user.findUnique({ where: { id: existing.patientId }, select: { name: true } });
+    await logAction({ userId: identity.userId, action, entityType: "appointment", entityId: id, subject: patient?.name });
+  }
+
+  // What happened is told to the patient — whoever did it — and to the doctor
+  // when it was someone else.
+  const byDoctor = identity.role === "DOCTOR";
+  if (statusChanges && status === "cancelled") {
     // A call paid from the wallet: the order goes too, and the money comes back.
     // The order's own notice covers it, refund and all.
     const viaOrder = await cancelLinkedOrder(existing.orderId, identity.userId, "ألغى الطبيب الموعد");
     if (!viaOrder) await appointmentChanged(id, "CANCELLED");
-  } else if (input.status === "completed" && existing.status !== "completed") {
+    if (!byDoctor) await tellDoctor(id, "CANCELLED");
+  } else if (statusChanges && status === "completed") {
     await appointmentChanged(id, "COMPLETED");
-  } else if (moving && status === "scheduled") {
+  } else if (statusChanges && status === "no_show") {
+    await tellPatient(id, "NO_SHOW");
+  } else if (rescheduled && status === "scheduled") {
     await appointmentChanged(id, "MOVED");
+    if (!byDoctor) await tellDoctor(id, "MOVED");
+  } else if (statusChanges) {
+    await tellPatient(id, "REOPENED");
   }
 
   return ok(appointment, { requestId });

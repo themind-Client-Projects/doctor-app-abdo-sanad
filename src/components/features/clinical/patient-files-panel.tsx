@@ -34,6 +34,8 @@ export function PatientFilesPanel({ patientId, canUpload }: { patientId: string;
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  /** The file whose delete was pressed once: the second press deletes it. */
+  const [confirming, setConfirming] = useState<string | null>(null);
 
   const upload = async (file: File) => {
     setProblem(null);
@@ -49,6 +51,8 @@ export function PatientFilesPanel({ patientId, canUpload }: { patientId: string;
       } else {
         await refetch();
       }
+    } catch {
+      setProblem("انقطع الاتصال — لم يُرفع الملف، حاول مرة أخرى");
     } finally {
       setBusy(false);
       if (input.current) input.current.value = "";
@@ -62,6 +66,8 @@ export function PatientFilesPanel({ patientId, canUpload }: { patientId: string;
       const res = await fetch(`/api/files/${id}`, { method: "DELETE" });
       if (!res.ok) setProblem((await res.json().catch(() => null))?.error ?? "تعذّر حذف الملف");
       else await refetch();
+    } catch {
+      setProblem("انقطع الاتصال — لم يُحذف الملف، حاول مرة أخرى");
     } finally {
       setBusy(false);
     }
@@ -127,11 +133,12 @@ export function PatientFilesPanel({ patientId, canUpload }: { patientId: string;
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() => void remove(f.id)}
-                    aria-label={`حذف ${f.name}`}
+                    onClick={() => (confirming === f.id ? void remove(f.id) : setConfirming(f.id))}
+                    onBlur={() => setConfirming(null)}
+                    aria-label={confirming === f.id ? `تأكيد حذف ${f.name}` : `حذف ${f.name}`}
                     className="rounded p-1 text-destructive hover:bg-destructive/10 disabled:opacity-50"
                   >
-                    <Trash2 size={13} />
+                    {confirming === f.id ? "تأكيد الحذف" : <Trash2 size={13} />}
                   </button>
                 ) : null}
               </span>

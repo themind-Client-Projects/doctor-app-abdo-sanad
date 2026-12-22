@@ -7,7 +7,7 @@ import { ROLES, isPlatformRole, withAuth } from "@/lib/api-auth";
 import { orderScopeFor } from "@/lib/order-slots";
 import { BOARD_INCLUDE, describeOrders, searchOrderIds, type BoardOrder } from "@/server/services/order-board";
 import { createPhoneOrder } from "@/server/services/phone-order";
-import { hideUntilAccepted } from "@/server/services/field-work";
+import { FIELD_ROLES, acceptedOrderIds, hideUntilAccepted } from "@/server/services/field-work";
 import { orderFailure } from "./order-failure";
 import { slotSchema } from "./slot";
 import { ErrorCode, fail, keysetArgs, ok, okList, toPage } from "@/lib/api-response";
@@ -134,7 +134,13 @@ export const GET = withAuth({ roles: ROLES.STAFF }, async (req, _ctx, identity) 
   if (owner && callCentre) where.operationsEmployeeId = owner === "me" ? identity.userId : null;
   // The screen searched the hundred newest it had loaded; an older order was
   // «not found» by its own number.
-  const matching = await searchOrderIds(q);
+  const found = await searchOrderIds(q);
+  // The search reads the phone and the area: before «موافق» a nurse or driver
+  // could confirm either by typing it.
+  const matching =
+    found && (FIELD_ROLES as readonly string[]).includes(identity.role)
+      ? [...(await acceptedOrderIds(identity, found))]
+      : found;
   const scoped: Prisma.OrderWhereInput = matching ? { AND: [where, { id: { in: matching } }] } : where;
 
   // Whoever answers the phones sees who holds an order and who refused it; a

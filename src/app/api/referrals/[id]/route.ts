@@ -8,6 +8,7 @@ import {
   withdrawReferralOrder,
 } from "@/server/services/referral-billing";
 import { orderChanged } from "@/server/services/patient-notices";
+import { unsentWorkReason } from "@/server/services/incoming-work";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { ROLES, isPlatformRole, withAuth } from "@/lib/api-auth";
@@ -199,6 +200,9 @@ export const PATCH = withAuth<Ctx>({ roles: ROLES.CLINICAL }, async (req, { para
   // #28 — finishing a billed referral completes its order, which needs a price
   // and, for cash, the centre's confirmation. Checked before anything moves.
   if (actor === "recipient" && next === "completed" && next !== current) {
+    // The same refusal «أرسلت» gives: a sample still in the lab is not a result.
+    const unsent = await unsentWorkReason(referral.orderId, referral.toPartnerId);
+    if (unsent) return fail(ErrorCode.BUSINESS_RULE_VIOLATION, 422, unsent, { requestId });
     try {
       await checkReferralCompletion(id, input.cashReceived === true);
     } catch (error) {

@@ -23,6 +23,8 @@ const actSchema = z
     partnerId: z.string().trim().min(1).optional(),
     /** #28/#38 — «أرسلت» on a billed referral: the patient's cash received. */
     cashReceived: z.boolean().optional(),
+    /** «أرسلت» on a prescription: the name that signs for it. */
+    pharmacistName: z.string().trim().min(2, { message: "اكتب اسم الصيدلي" }).max(120).optional(),
   })
   .strict();
 

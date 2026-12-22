@@ -86,7 +86,7 @@ export function shapeTaskRows(role: string, rows: readonly Row[]): Row[] {
         orderNumber: `#${str(r.orderNumber).slice(-8)}`,
         patientName: str(r.patientName) || "—",
         serviceType: labelOf(SERVICE_TYPE_LABELS, str(r.serviceType)),
-        address: str(r.address) || "—",
+        address: str(r.address) || (r.status === "AWAITING_YES" ? "يظهر بعد «موافق»" : "—"),
         status: r.status,
       }));
   }

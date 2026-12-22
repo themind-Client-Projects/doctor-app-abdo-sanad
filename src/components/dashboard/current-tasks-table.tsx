@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 
 interface Column {
   key: string;
@@ -7,12 +8,16 @@ interface Column {
   render?: (value: unknown, row: Record<string, unknown>) => React.ReactNode;
 }
 
+/** What `/api/dashboard/tasks` returns at most. */
+const SHOWN = 20;
+
 interface CurrentTasksTableProps {
   title: string;
   columns: Column[];
   data: Record<string, unknown>[];
   isLoading?: boolean;
-  onRowClick?: (row: Record<string, unknown>) => void;
+  /** The screen where these rows are worked on. */
+  allHref?: string;
 }
 
 export function CurrentTasksTable({
@@ -20,16 +25,24 @@ export function CurrentTasksTable({
   columns,
   data,
   isLoading,
-  onRowClick,
+  allHref,
 }: CurrentTasksTableProps) {
   return (
     <div className="rounded-xl border border-border bg-card" dir="rtl">
       {/* Header */}
       <div className="flex items-center justify-between border-b border-border px-5 py-4">
         <h2 className="text-base font-semibold text-foreground">{title}</h2>
-        <span className="rounded-md bg-muted px-2.5 py-1 text-xs font-medium text-muted-foreground">
-          {data.length} عنصر
-        </span>
+        <div className="flex items-center gap-2">
+          <span className="rounded-md bg-muted px-2.5 py-1 text-xs font-medium text-muted-foreground">
+            {/* The list stops at twenty; its length is then not a count. */}
+            {data.length >= SHOWN ? `أول ${SHOWN}` : `${data.length} عنصر`}
+          </span>
+          {allHref ? (
+            <Link href={allHref} className="whitespace-nowrap text-xs font-semibold text-primary hover:underline">
+              عرض الكل
+            </Link>
+          ) : null}
+        </div>
       </div>
 
       {/* Table */}
@@ -59,8 +72,7 @@ export function CurrentTasksTable({
               {data.map((row, idx) => (
                 <tr
                   key={(row.id as string) || idx}
-                  onClick={() => onRowClick?.(row)}
-                  className={`transition-colors hover:bg-muted/50 ${onRowClick ? "cursor-pointer" : ""}`}
+                  className="transition-colors hover:bg-muted/50"
                 >
                   {columns.map((col) => (
                     <td key={col.key} className="px-5 py-3.5 text-sm text-foreground">
