@@ -3,6 +3,7 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import type { ChangeEvent, ClipboardEvent, FocusEvent, FormEvent, KeyboardEvent } from "react";
 import { useSearchParams } from "next/navigation";
+import Link from "next/link";
 import { signIn } from "next-auth/react";
 import { AlertCircle, ArrowRight, Loader2, Phone } from "lucide-react";
 import { safeInternalPath } from "@/lib/roles";
@@ -423,7 +424,9 @@ function Shell({ children }: { children: React.ReactNode }) {
           {children}
         </div>
         <p className="mt-6 text-center text-xs leading-relaxed text-gray-500">
-          بالمتابعة، أنت توافق على شروط الاستخدام وسياسة الخصوصية الخاصة بوريد.
+          بالمتابعة، أنت توافق على{' '}
+          <Link href="/terms" className="font-semibold text-primary underline">شروط الاستخدام</Link> و
+          <Link href="/privacy" className="font-semibold text-primary underline">سياسة الخصوصية</Link> الخاصة بوريد.
         </p>
       </div>
     </section>

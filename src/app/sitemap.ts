@@ -8,7 +8,7 @@ export const revalidate = 3600;
 const PAGES = [
   "/", "/doctors", "/doctors-directory", "/teleconsultation", "/labs", "/pharmacies", "/nursing", "/physiotherapy",
   "/homecare", "/services", "/services/surgeries", "/services/offers", "/services/blood-bank", "/services/taxi",
-  "/memberships", "/about", "/sanad", "/sanad/doctors", "/sanad/labs", "/sanad/pharmacies", "/sanad/nursing",
+  "/memberships", "/about", "/terms", "/privacy", "/sanad", "/sanad/doctors", "/sanad/labs", "/sanad/pharmacies", "/sanad/nursing",
   "/sanad/physiotherapy", "/sanad/offers",
 ];
 

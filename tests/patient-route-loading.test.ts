@@ -38,7 +38,7 @@ function routeOf(dir: string): string {
 
 /** Built ahead of time with its content: refreshed on a timer, or fixed text. */
 const isPublic = (dir: string) =>
-  routeOf(dir) === "/about" || /^export const revalidate/m.test(fs.readFileSync(path.join(dir, "page.tsx"), "utf8"));
+  ["/about", "/terms", "/privacy"].includes(routeOf(dir)) || /^export const revalidate/m.test(fs.readFileSync(path.join(dir, "page.tsx"), "utf8"));
 
 describe("patient routes have a clean loading state", () => {
   const all = routeDirs(PATIENT_ROOT);

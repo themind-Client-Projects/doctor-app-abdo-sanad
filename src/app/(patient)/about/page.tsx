@@ -55,6 +55,11 @@ export default function AboutPage() {
           </ul>
         </div>
 
+        <nav aria-label="السياسات" className="flex justify-center gap-6 text-sm font-semibold text-primary">
+          <Link href="/terms">شروط الاستخدام</Link>
+          <Link href="/privacy">سياسة الخصوصية</Link>
+        </nav>
+
         <SupportButton />
       </div>
     </div>
