@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
   Archive,
@@ -131,7 +131,9 @@ const ASKS: Record<Ask, { title: string; text: string; button: string; danger: b
 
 export default function PartnerDetailPage() {
   const { id } = useParams<{ id: string }>();
-  const [tab, setTab] = useState<TabKey>("general");
+  // «يحتاج إلى إعداد» on the owner's home opens the tab that fixes the gap.
+  const asked = useSearchParams().get("tab");
+  const [tab, setTab] = useState<TabKey>(() => TABS.find((t) => t.key === asked)?.key ?? "general");
   const [ask, setAsk] = useState<Ask | null>(null);
 
   const { data: partner, isLoading, error, refetch } = useDashboardData<Partner>({ url: `/api/partners/${id}` });

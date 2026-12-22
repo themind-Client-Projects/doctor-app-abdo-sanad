@@ -16,7 +16,9 @@ import {
   Users,
   Wallet,
 } from "lucide-react";
+import { SetupGapsPanel } from "@/components/admin/setup-gaps-panel";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
+import type { SetupGap } from "@/server/services/setup-gaps";
 import { DonutChart, DonutLegend, TrendChart } from "@/components/charts/chart-primitives";
 import { formatCurrency, formatNumber, formatRelative } from "@/lib/format";
 import {
@@ -64,6 +66,7 @@ type Overview = {
   topPartners: { partnerId: string; name: string | null; type: string | null; revenue: number }[];
   recentActivity: { id: string; action: string; subject: string | null; at: string; user: string | null }[];
   completion: { total: number; completed: number; rate: number | null };
+  setupGaps: SetupGap[];
 };
 
 /** The chart palette has seven colours. The four on-the-way statuses are one
@@ -126,6 +129,8 @@ export default function AdminCommandCenter() {
         </div>
         {error ? <p className="text-xs text-destructive">تعذّر التحديث — الأرقام من آخر تحميل ناجح</p> : null}
       </header>
+
+      <SetupGapsPanel gaps={data?.setupGaps ?? []} />
 
       <section className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
         <KpiCard

@@ -156,4 +156,29 @@ describe("withdrawing a referral takes back the order «استلمت» opened", 
     const order = await prisma.order.findUniqueOrThrow({ where: { id: orderId! }, select: { status: true } });
     expect(order.status).toBe("IN_PROGRESS");
   });
+
+  it("announces the order it opened, and lets go once the call centre has cancelled it", async () => {
+    const id = await sendReferral();
+    expect((await patch(lab, id, { status: "received" })).status).toBe(200);
+    const { orderId } = await orderOf(id);
+    madeOrders.push(orderId!);
+    const { orderNumber } = await prisma.order.findUniqueOrThrow({ where: { id: orderId! }, select: { orderNumber: true } });
+    const told = (title: string) =>
+      prisma.notification.findMany({
+        where: { userId: patientId, title, body: { contains: orderNumber.slice(-8) } },
+        select: { body: true },
+      });
+
+    // They booked nothing: the priced order has to be announced, once.
+    const placed = await told("تم تسجيل طلبك");
+    expect(placed).toHaveLength(1);
+    expect(placed[0].body).toMatch(/بإحالة من .+ — (المبلغ|لم يُحدَّد السعر بعد)/);
+
+    // Refused as «started or paid — ask the call centre to cancel it».
+    await prisma.order.update({ where: { id: orderId! }, data: { status: "CANCELLED" } });
+    expect((await patch(doctor, id, { status: "cancelled" })).status).toBe(200);
+    expect((await orderOf(id)).status).toBe("cancelled");
+    // Whoever cancelled the order told the patient; the withdrawal adds nothing.
+    expect(await told("أُلغي طلبك")).toHaveLength(0);
+  });
 });

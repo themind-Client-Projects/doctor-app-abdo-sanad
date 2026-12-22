@@ -5,6 +5,7 @@ import { LIVE_SERVICE_STATUSES, SERVICE_TYPE_KEYS } from "@/lib/labels";
 import { baghdadDayKey, startOfBaghdadDay, startOfBaghdadDayOffset } from "@/lib/time";
 import { ACTIVITY_SELECT, presentActivity } from "@/server/services/activity-view";
 import { settledMoney, topEarners } from "@/server/services/platform-figures";
+import { setupGaps } from "@/server/services/setup-gaps";
 
 /**
  * GET /api/dashboard/admin-overview — the Super Admin Command Center
@@ -51,6 +52,7 @@ export const GET = withAuth({ roles: ROLES.ADMIN }, async (req) => {
     patientWallets,
     featureFlags,
     recentActivity,
+    gaps,
   ] = await Promise.all([
     prisma.user.count({ where: { deletedAt: null } }),
     prisma.user.count({ where: { deletedAt: null, role: "PATIENT" } }),
@@ -82,6 +84,7 @@ export const GET = withAuth({ roles: ROLES.ADMIN }, async (req) => {
       orderBy: { group: "asc" },
     }),
     prisma.activityLog.findMany({ orderBy: { createdAt: "desc" }, take: 6, select: ACTIVITY_SELECT }),
+    setupGaps(),
   ]);
 
   const countOf = (status: string) => ordersByStatus.find((r) => r.status === status)?._count._all ?? 0;
@@ -160,6 +163,7 @@ export const GET = withAuth({ roles: ROLES.ADMIN }, async (req) => {
         totalBalance: Number(patientWallets._sum.balance ?? 0),
       },
       featureFlags,
+      setupGaps: gaps,
       recentActivity: (await presentActivity(recentActivity)).map((a) => ({
         id: a.id,
         action: a.action,
