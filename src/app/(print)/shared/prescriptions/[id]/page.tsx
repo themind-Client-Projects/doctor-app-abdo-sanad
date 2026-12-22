@@ -16,7 +16,7 @@ import { PRESCRIPTION_KIND_TITLES } from "@/server/services/prescription-docs";
  */
 
 export const metadata: Metadata = {
-  title: "وثيقة طبية — وريد",
+  title: "وثيقة طبية",
   robots: { index: false, follow: false },
   referrer: "no-referrer",
 };

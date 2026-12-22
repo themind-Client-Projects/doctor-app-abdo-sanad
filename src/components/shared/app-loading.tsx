@@ -1,8 +1,11 @@
 /**
- * Root loading fallback. There were previously zero loading.tsx files, so a
- * slow route rendered nothing at all while it resolved.
+ * The fallback while a staff, sign-in or printed page resolves.
+ *
+ * Not at the root, and not over the public pages: those are built ahead of time
+ * and need no waiting room, and a `loading.tsx` above one sends its content in a
+ * hidden block behind the placeholder — what a search engine reads first.
  */
-export default function Loading() {
+export default function AppLoading() {
   return (
     <main
       dir="rtl"

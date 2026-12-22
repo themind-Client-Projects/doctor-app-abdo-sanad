@@ -19,7 +19,7 @@ import { verifyReferralDocument } from "@/server/services/document-verification"
  */
 
 export const metadata: Metadata = {
-  title: "التحقق من وثيقة — وريد",
+  title: "التحقق من وثيقة",
   // A verification URL carries a code. Keeping it out of search results costs
   // nothing and stops a scanned link becoming publicly discoverable.
   robots: { index: false, follow: false },

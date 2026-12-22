@@ -60,8 +60,31 @@ const nextConfig: NextConfig = {
     ],
   },
 
+  /**
+   * One address. www served a second copy of every page, so search engines saw
+   * each twice — and a session made on one was unknown on the other. `/api` is
+   * left alone: a sign-in or a webhook already under way must finish where it
+   * started.
+   */
+  async redirects() {
+    return [
+      {
+        source: "/:path((?!api/).*)",
+        has: [{ type: "host", value: "www.warid-sanad.com" }],
+        destination: "https://warid-sanad.com/:path",
+        permanent: true,
+      },
+    ];
+  },
+
   async headers() {
     return [
+      // The vercel.app copy of the site keeps working and stays out of search.
+      {
+        source: "/:path*",
+        has: [{ type: "host", value: ".*\\.vercel\\.app" }],
+        headers: [{ key: "X-Robots-Tag", value: "noindex" }],
+      },
       {
         source: "/:path*",
         headers: [

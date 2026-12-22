@@ -10,6 +10,8 @@ import {
   type ResponseMeta,
   type Snapshot,
 } from "@/lib/request-cache";
+import { requestKey } from "@/lib/request-key";
+import { useSeed } from "@/components/initial-data";
 
 interface UseDashboardDataOptions {
   url: string;
@@ -68,15 +70,8 @@ export function useDashboardData<T>({
 }: UseDashboardDataOptions): UseDashboardDataReturn<T> {
   // The cache key IS the request. Built from primitives so it stays stable
   // across renders even though every caller passes an inline `params` literal.
-  const key = useMemo(() => {
-    const search = new URLSearchParams();
-    for (const [k, v] of Object.entries(params ?? {})) {
-      if (v !== undefined && v !== "") search.set(k, v);
-    }
-    const qs = search.toString();
-    return qs ? `${url}?${qs}` : url;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [url, JSON.stringify(params ?? {})]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const key = useMemo(() => requestKey(url, params), [url, JSON.stringify(params ?? {})]);
 
   const active = enabled && url !== "";
 
@@ -87,6 +82,10 @@ export function useDashboardData<T>({
     // distinct server snapshot React warns about a hydration mismatch.
     useCallback(() => EMPTY as Snapshot<T>, [])
   );
+
+  // What the page was built with, until the request below answers.
+  const seed = useSeed(key);
+  const seeded = active && store.isEmpty ? seed : undefined;
 
   useEffect(() => {
     if (!active) return;
@@ -108,12 +107,12 @@ export function useDashboardData<T>({
   }, [key, active]);
 
   return {
-    data: store.data,
+    data: seeded ? (seeded.data as T) : store.data,
     /** `meta.summary` is an aggregate over the whole filtered set, not the page. */
-    meta: store.meta,
+    meta: seeded ? (seeded.meta ?? null) : store.meta,
     // Only a load with nothing to show is "loading". A revalidation over
     // existing data is deliberately silent, so lists do not blink every poll.
-    isLoading: active && store.isEmpty && store.error === null,
+    isLoading: active && store.isEmpty && store.error === null && !seeded,
     error: store.error,
     refetch,
   };

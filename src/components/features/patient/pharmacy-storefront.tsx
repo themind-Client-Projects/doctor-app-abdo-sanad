@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { ProviderGallery, type ProviderMedia } from '@/components/shared/provider-gallery';
 import { MapPin, Clock, Star, ShoppingBag, Phone, Pill } from 'lucide-react';
 
@@ -52,7 +52,8 @@ type Pharmacy = {
   media?: ProviderMedia;
 };
 
-function PharmacyContent({ pharmacyId, channel }: { pharmacyId: string; channel: Channel }) {
+/** `id` is the cuid it is. `Number(id)` was the whole bug. */
+export function PharmacyStorefront({ id: pharmacyId, channel }: { id: string; channel: Channel }) {
   const { searchQuery, category: activeCategory } = useFilters();
   const [cartOpen, setCartOpen] = useState(false);
   const kept = useBasket(pharmacyId);
@@ -289,22 +290,5 @@ function PharmacyContent({ pharmacyId, channel }: { pharmacyId: string; channel:
         pharmacyPhone={pharmacy.phone}
       />
     </div>
-  );
-}
-
-export function PharmacyStorefront({ id, channel }: { id: string; channel: Channel }) {
-  // `useFilters` calls `useSearchParams`, which needs a boundary or the route
-  // fails to prerender.
-  return (
-    <Suspense
-      fallback={
-        <div className="min-h-screen bg-gray-50/50">
-          <div className="h-56 bg-gray-200 animate-pulse rounded-b-[2.5rem]" />
-        </div>
-      }
-    >
-      {/* The id goes through as the cuid it is. `Number(id)` was the whole bug. */}
-      <PharmacyContent pharmacyId={id} channel={channel} />
-    </Suspense>
   );
 }

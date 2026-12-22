@@ -182,8 +182,9 @@ export function DoctorsBrowse({ channel = 'DIRECT' }: { channel?: Channel }) {
           ))}
         </div>
 
-        {tab === 'complexes' ? (
-          <section className="px-4 space-y-3">
+        {/* Both tabs are always in the page, the closed one hidden: the page is
+            sent with its first tab open, and the doctors were nowhere in it. */}
+        <section hidden={tab !== 'complexes'} className="px-4 space-y-3">
             {loadFailed(complexesError, (complexAds ?? []).length) ? (
               <LoadError message="تعذّر تحميل المراكز" onRetry={() => void refetchComplexes()} />
             ) : complexesLoading ? (
@@ -226,9 +227,8 @@ export function DoctorsBrowse({ channel = 'DIRECT' }: { channel?: Channel }) {
                 </Link>
               ))
             )}
-          </section>
-        ) : (
-          <>
+        </section>
+        <div hidden={tab !== 'doctors'} className="space-y-8">
         {/* Specialties Filter */}
         <section>
           <div className="px-4 mb-4">
@@ -280,8 +280,7 @@ export function DoctorsBrowse({ channel = 'DIRECT' }: { channel?: Channel }) {
           {/* Pagination */}
           <Pagination totalItems={totalCount} itemsPerPage={itemsPerPage} />
         </section>
-          </>
-        )}
+        </div>
       </main>
 
       {/* ── Booking Drawer ── */}

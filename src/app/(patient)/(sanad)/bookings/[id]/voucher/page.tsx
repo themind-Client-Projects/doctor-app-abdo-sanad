@@ -23,7 +23,7 @@ import { voucherNumber } from "@/lib/voucher";
  */
 
 export const metadata: Metadata = {
-  title: "قسيمة الحجز — وريد",
+  title: "قسيمة الحجز",
   robots: { index: false, follow: false },
 };
 

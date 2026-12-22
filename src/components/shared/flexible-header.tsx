@@ -46,6 +46,9 @@ export function FlexibleHeader({
   // greeted by name as a visitor — and had their wallet chip removed with it.
   const resolvedTitle = title ?? user?.name ?? (isLoading || error ? '' : 'زائر');
 
+  // A greeting is not what the page is about: those screens carry their own h1.
+  const Heading = title ? 'h1' : 'p';
+
   const hasMiddleRow = !isCompact && showCitySelector;
 
   return (
@@ -75,7 +78,7 @@ export function FlexibleHeader({
             {(!hasMiddleRow) && resolvedTitle && (
               <div>
                 {subtitle && <p className="text-xs text-gray-500 font-medium leading-tight mb-0.5">{subtitle}</p>}
-                <h1 className="text-base sm:text-lg font-bold text-gray-900 leading-tight">{resolvedTitle}</h1>
+                <Heading className="text-base sm:text-lg font-bold text-gray-900 leading-tight">{resolvedTitle}</Heading>
               </div>
             )}
           </div>
@@ -115,7 +118,7 @@ export function FlexibleHeader({
             {resolvedTitle && (
               <div>
                 {subtitle && <p className="text-xs text-gray-500 font-medium leading-tight mb-0.5">{subtitle}</p>}
-                <h1 className="text-xl sm:text-2xl font-extrabold text-gray-900 leading-tight">{resolvedTitle}</h1>
+                <Heading className="text-xl sm:text-2xl font-extrabold text-gray-900 leading-tight">{resolvedTitle}</Heading>
               </div>
             )}
 

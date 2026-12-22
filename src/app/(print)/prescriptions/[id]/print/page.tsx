@@ -24,7 +24,7 @@ import { PRESCRIPTION_KIND_TITLES } from "@/server/services/prescription-docs";
  */
 
 export const metadata: Metadata = {
-  title: "وصفة — وريد",
+  title: "وصفة",
   robots: { index: false, follow: false },
 };
 

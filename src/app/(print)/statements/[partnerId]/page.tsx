@@ -19,7 +19,7 @@ import { PrintButton } from "@/components/features/referrals/print-button";
  * Read by the owner, or by the partner whose account it is.
  */
 
-export const metadata: Metadata = { title: "كشف حساب — وريد", robots: { index: false, follow: false } };
+export const metadata: Metadata = { title: "كشف حساب", robots: { index: false, follow: false } };
 export const dynamic = "force-dynamic";
 
 type Props = {

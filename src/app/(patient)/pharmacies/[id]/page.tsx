@@ -1,8 +1,16 @@
-import { use } from 'react';
-import { PharmacyStorefront } from '@/components/features/patient/pharmacy-storefront';
+import { PharmacyPage, pharmacyMetadata } from '@/server/seo/provider-pages';
+
+/** Built the first time each is opened, then kept for five minutes. */
+export const revalidate = 300;
+export const generateStaticParams = () => [];
+
+type Props = { params: Promise<{ id: string }> };
+
+export async function generateMetadata({ params }: Props) {
+  return pharmacyMetadata((await params).id, 'DIRECT');
+}
 
 /** صفحة الصيدلية — خارج سند. */
-export default function Page({ params }: { params: Promise<{ id: string }> }) {
-  const { id } = use(params);
-  return <PharmacyStorefront id={id} channel="DIRECT" />;
+export default async function Page({ params }: Props) {
+  return <PharmacyPage id={(await params).id} channel="DIRECT" />;
 }

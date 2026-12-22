@@ -5,7 +5,7 @@ import { USER_ROLE_LABELS, labelOf } from "@/lib/labels";
 import { SwitchAccountButton } from "./switch-account";
 
 export const metadata = {
-  title: "غير مصرح | وريد",
+  title: "غير مصرح",
 };
 
 export default async function UnauthorizedPage({

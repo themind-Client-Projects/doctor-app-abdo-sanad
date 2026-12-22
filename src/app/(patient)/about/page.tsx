@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { Info } from 'lucide-react';
 import { FlexibleHeader } from '@/components/shared/flexible-header';
 import { SupportButton } from '@/components/features/patient/support-button';
+import { pageMeta } from '@/lib/site';
 import pkg from '../../../../package.json';
 
 /**
@@ -9,6 +10,13 @@ import pkg from '../../../../package.json';
  * team. The profile listed this row as «قريباً». Every service named below is
  * a section of this app; nothing is promised that the app does not do.
  */
+
+export const metadata = pageMeta({
+  title: 'حول وريد',
+  description:
+    'ما هو وريد وما الخدمات الصحية التي يقدّمها في العراق: الأطباء والاستشارات والمختبرات والصيدليات والرعاية المنزلية وبنك الدم.',
+  path: '/about',
+});
 
 const SECTIONS: { title: string; href: string }[] = [
   { title: 'حجز الأطباء والمراكز والمجمعات المشتركة', href: '/doctors' },

@@ -147,7 +147,7 @@ export function DoctorProfile({ id, channel = 'DIRECT' }: { id: string; channel?
           
           <div className="flex-1 text-right">
             <div className="flex items-start justify-between gap-2">
-              <h2 className="text-2xl font-extrabold text-gray-900 mb-2">{doctor.name}</h2>
+              <h1 className="text-2xl font-extrabold text-gray-900 mb-2">{doctor.name}</h1>
               {partnerId ? (
                 <button
                   type="button"

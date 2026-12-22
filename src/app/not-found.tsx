@@ -2,7 +2,7 @@ import Link from "next/link";
 import { FileQuestion } from "lucide-react";
 
 export const metadata = {
-  title: "الصفحة غير موجودة | وريد",
+  title: "الصفحة غير موجودة",
 };
 
 export default function NotFound() {

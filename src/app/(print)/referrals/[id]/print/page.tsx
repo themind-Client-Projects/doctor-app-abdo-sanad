@@ -44,7 +44,7 @@ import {
  */
 
 export const metadata: Metadata = {
-  title: "وثيقة إحالة — وريد",
+  title: "وثيقة إحالة",
   robots: { index: false, follow: false },
 };
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useSeed } from "@/components/initial-data";
 
 /**
  * Cursor-paged fetching with an infinite-scroll sentinel.
@@ -33,13 +34,6 @@ export function useInfiniteList<T>({
   params?: Record<string, string | undefined>;
   pageSize?: number;
 }) {
-  const [items, setItems] = useState<T[]>([]);
-  const [cursor, setCursor] = useState<string | null>(null);
-  const [hasMore, setHasMore] = useState(true);
-  const [isLoading, setIsLoading] = useState(true);
-  const [isLoadingMore, setIsLoadingMore] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
   // A primitive, so the effect below compares by VALUE — callers pass an inline
   // object literal, which is a new reference on every render.
   const query = new URLSearchParams();
@@ -47,6 +41,17 @@ export function useInfiniteList<T>({
     if (v !== undefined && v !== "") query.set(k, v);
   }
   const filterKey = query.toString();
+
+  // The first page, when the server already read it for this HTML.
+  query.set("limit", String(pageSize));
+  const seed = useSeed(`${url}?${query}`) as Page<T> | undefined;
+
+  const [items, setItems] = useState<T[]>(seed?.data ?? []);
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [hasMore, setHasMore] = useState(!seed);
+  const [isLoading, setIsLoading] = useState(!seed);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   /**
    * The request in flight, or null. It is also the loading flag: a separate
@@ -65,7 +70,7 @@ export function useInfiniteList<T>({
   }, []);
 
   const fetchPage = useCallback(
-    async (nextCursor: string | null, replace: boolean) => {
+    async (nextCursor: string | null, replace: boolean, quiet = false) => {
       // A sentinel fires repeatedly, so scrolling waits its turn. A filter
       // change never does: it used to be dropped while the first page was in
       // flight, and /labs?governorate=البصرة highlighted البصرة over a list of
@@ -76,7 +81,7 @@ export function useInfiniteList<T>({
       const controller = new AbortController();
       abortRef.current = controller;
 
-      if (replace) setIsLoading(true);
+      if (replace) setIsLoading(!quiet);
       else setIsLoadingMore(true);
       setError(null);
 
@@ -117,11 +122,13 @@ export function useInfiniteList<T>({
 
   // Any filter change starts a fresh list from the top.
   useEffect(() => {
-    setItems([]);
+    // `hasMore` stays off over a seeded page until its cursor arrives with the
+    // request, or the sentinel would ask for the first page a second time.
+    setItems(seed?.data ?? []);
     setCursor(null);
-    setHasMore(true);
-    void fetchPage(null, true);
-  }, [fetchPage]);
+    setHasMore(!seed);
+    void fetchPage(null, true, Boolean(seed));
+  }, [fetchPage, seed]);
 
   const loadMore = useCallback(() => {
     if (!hasMore || abortRef.current) return;

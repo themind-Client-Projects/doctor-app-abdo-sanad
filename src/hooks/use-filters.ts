@@ -1,10 +1,11 @@
 import { useCallback } from 'react';
-import { useRouter, usePathname, useSearchParams } from 'next/navigation';
+import { useRouter, usePathname } from 'next/navigation';
+import { useUrlParams } from '@/components/initial-data';
 
 export function useFilters() {
   const router = useRouter();
   const pathname = usePathname();
-  const searchParams = useSearchParams();
+  const searchParams = useUrlParams();
 
   // Get current values
   const searchQuery = searchParams.get('q') || '';

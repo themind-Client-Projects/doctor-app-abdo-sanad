@@ -3,16 +3,20 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 /**
- * Every patient route must ship a route-level loading UI.
+ * Every private patient route ships a route-level loading UI; no public one does.
  *
- * Without a `loading.tsx`, a tap on a patient screen paints nothing until that
- * route's JavaScript has downloaded and its first fetch has resolved — on a
- * slow Iraqi mobile connection the previous screen simply freezes, with no
- * sign the tap registered. 21 of the 33 patient routes had no such file, the
- * main home and the سند home among them.
+ * Private routes: without a `loading.tsx`, a tap paints nothing until the
+ * route's JavaScript and first fetch have arrived — on a slow Iraqi mobile
+ * connection the previous screen simply freezes.
  *
- * This is a structural guard, not a style check: a new patient route added
- * without a loading state fails here rather than being noticed on a phone.
+ * Public routes are built ahead of time with their content in them, so there is
+ * nothing to wait for, and a placeholder does harm: Next sends the real content
+ * in a hidden block behind it, which is what a search engine then reads, and a
+ * second copy stayed on the page. It bought no speed either — measured
+ * 2026-12-22 with the network held for 3 s, a tap took 3.4 s with it, 3.0 s
+ * without.
+ *
+ * This is a structural guard: a new route on the wrong side fails here.
  */
 
 const PATIENT_ROOT = path.join(process.cwd(), "src/app/(patient)");
@@ -32,13 +36,31 @@ function routeOf(dir: string): string {
   return "/" + parts.join("/");
 }
 
+/** Built ahead of time with its content: refreshed on a timer, or fixed text. */
+const isPublic = (dir: string) =>
+  routeOf(dir) === "/about" || /^export const revalidate/m.test(fs.readFileSync(path.join(dir, "page.tsx"), "utf8"));
+
 describe("patient routes have a clean loading state", () => {
-  const dirs = routeDirs(PATIENT_ROOT);
+  const all = routeDirs(PATIENT_ROOT);
+  const dirs = all.filter((d) => !isPublic(d));
 
   it("finds the patient routes at all", () => {
     // Guards the guard: a refactor that moves the patient app must not turn
     // this file into a vacuous pass over an empty list.
-    expect(dirs.length).toBeGreaterThan(25);
+    expect(all.length).toBeGreaterThan(25);
+    expect(dirs.length).toBeGreaterThan(5);
+    expect(all.length - dirs.length).toBeGreaterThan(20);
+  });
+
+  it("no public page has a loading.tsx beside it or anywhere above it", () => {
+    const app = path.join(process.cwd(), "src/app");
+    const covered = all.filter(isPublic).filter((dir) => {
+      for (let d = dir; d.startsWith(app); d = path.dirname(d)) {
+        if (fs.existsSync(path.join(d, "loading.tsx"))) return true;
+      }
+      return false;
+    });
+    expect(covered.map(routeOf)).toEqual([]);
   });
 
   /**
@@ -50,29 +72,7 @@ describe("patient routes have a clean loading state", () => {
    * to shrink to empty — it is visible here precisely so it cannot be
    * forgotten.
    */
-  const KNOWN_MISSING = new Set([
-    "/",
-    "/bookings",
-    "/complexes/[id]",
-    "/doctors/[id]",
-    "/doctors/profile/[id]",
-    "/homecare",
-    "/memberships",
-    "/notifications",
-    "/pharmacies/[id]",
-    "/profile",
-    "/sanad",
-    "/sanad/doctors/profile/[id]",
-    "/sanad/pharmacies/[id]",
-    "/search",
-    "/services",
-    "/services/blood-bank",
-    "/services/packages",
-    "/services/surgeries",
-    "/services/taxi",
-    "/teleconsultation",
-    "/wallet",
-  ]);
+  const KNOWN_MISSING = new Set(["/bookings", "/notifications", "/profile", "/search", "/wallet"]);
 
   it("no route is missing a loading.tsx outside the known-gap baseline", () => {
     const missing = dirs

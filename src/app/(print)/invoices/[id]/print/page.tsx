@@ -17,7 +17,7 @@ import { PrintButton } from "@/components/features/referrals/print-button";
  * wrong id.
  */
 
-export const metadata: Metadata = { title: "فاتورة — وريد", robots: { index: false, follow: false } };
+export const metadata: Metadata = { title: "فاتورة", robots: { index: false, follow: false } };
 export const dynamic = "force-dynamic";
 
 export default async function PrintInvoicePage({ params }: { params: Promise<{ id: string }> }) {

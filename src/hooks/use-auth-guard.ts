@@ -1,9 +1,10 @@
 "use client";
 
 import { useCallback } from "react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { useMe } from "@/hooks/use-me";
+import { useUrlParams } from '@/components/initial-data';
 
 /**
  * The single gate a guest hits when they try to commit to something.
@@ -26,7 +27,7 @@ import { useMe } from "@/hooks/use-me";
 export function useAuthGuard() {
   const router = useRouter();
   const pathname = usePathname();
-  const searchParams = useSearchParams();
+  const searchParams = useUrlParams();
   const { isSignedIn, isLoading } = useMe();
 
   /**
