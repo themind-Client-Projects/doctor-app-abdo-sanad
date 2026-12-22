@@ -11,6 +11,7 @@ import { PRESCRIPTION_KINDS } from "@/server/services/prescription-docs";
 import {
   PrescriptionFlowError,
   createDocument,
+  deliveriesOnHold,
   documentInputSchema,
   progressOf,
 } from "@/server/services/prescription-flow";
@@ -166,9 +167,10 @@ async function decorate<
   const partnerIds = [
     ...new Set(rows.flatMap((r) => [r.pharmacyId, r.recipientId, r.plannedRecipientId]).filter(Boolean)),
   ] as string[];
-  const [withPeople, progress, partners] = await Promise.all([
+  const [withPeople, progress, onHold, partners] = await Promise.all([
     withPatients(rows),
     progressOf(rows),
+    deliveriesOnHold(rows),
     prisma.partner.findMany({ where: { id: { in: partnerIds } }, select: { id: true, name: true } }),
   ]);
   const names = new Map(partners.map((p) => [p.id, p.name]));
@@ -182,6 +184,7 @@ async function decorate<
       next: prescriptionNext(r.status, {
         pharmacy: r.pharmacyId !== null,
         expired: r.expiresAt !== null && r.expiresAt.getTime() < Date.now(),
+        onHold: onHold.has(r.id),
       }),
     };
   });

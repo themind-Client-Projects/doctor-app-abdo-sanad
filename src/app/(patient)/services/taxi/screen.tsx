@@ -258,12 +258,13 @@ export default function TaxiServicePage() {
 
               {/* Vehicle Type */}
               <div className="bg-white p-5 rounded-3xl shadow-sm border border-gray-100">
-                <label className="block font-bold text-gray-800 mb-4">نوع المركبة</label>
+                <label htmlFor="taxi-vehicle" className="block font-bold text-gray-800 mb-4">نوع المركبة</label>
                 <div className="relative">
                   <div className="absolute inset-y-0 right-0 flex items-center pr-4 pointer-events-none">
                     {vehicleType === 'taxi' ? <Car className="w-5 h-5 text-primary" /> : <Bus className="w-5 h-5 text-primary" />}
                   </div>
                   <select
+                    id="taxi-vehicle"
                     value={vehicleType}
                     onChange={(e) => setVehicleType(e.target.value as 'taxi' | 'bus')}
                     className="w-full bg-gray-50 text-gray-900 rounded-2xl py-3.5 pr-12 pl-10 border border-gray-100 focus:border-primary/50 outline-none focus:ring-2 focus:ring-primary/20 transition-colors appearance-none font-bold"
@@ -296,9 +297,10 @@ export default function TaxiServicePage() {
 
               {/* Subscription Type */}
               <div className="bg-white p-5 rounded-3xl shadow-sm border border-gray-100">
-                <label className="block font-bold text-gray-800 mb-4">نوع الحجز</label>
+                <label htmlFor="taxi-subscription" className="block font-bold text-gray-800 mb-4">نوع الحجز</label>
                 <div className="relative">
                   <select
+                    id="taxi-subscription"
                     value={subscription}
                     onChange={(e) => setSubscription(e.target.value as 'none' | 'weekly' | 'monthly')}
                     className="w-full bg-gray-50 text-gray-900 rounded-2xl py-3.5 pr-4 pl-10 border border-gray-100 focus:border-primary/50 outline-none focus:ring-2 focus:ring-primary/20 transition-colors appearance-none font-bold"
@@ -316,9 +318,10 @@ export default function TaxiServicePage() {
               {/* Trip Type */}
               {subscription === 'none' && (
                 <div className="bg-white p-5 rounded-3xl shadow-sm border border-gray-100 animate-in fade-in slide-in-from-top-2 duration-300">
-                  <label className="block font-bold text-gray-800 mb-4">اتجاه الرحلة</label>
+                  <label htmlFor="taxi-trip" className="block font-bold text-gray-800 mb-4">اتجاه الرحلة</label>
                   <div className="relative">
                     <select
+                      id="taxi-trip"
                       value={tripType}
                       onChange={(e) => setTripType(e.target.value as 'one-way' | 'return' | 'round-trip')}
                       className="w-full bg-gray-50 text-gray-900 rounded-2xl py-3.5 pr-4 pl-10 border border-gray-100 focus:border-primary/50 outline-none focus:ring-2 focus:ring-primary/20 transition-colors appearance-none font-bold"

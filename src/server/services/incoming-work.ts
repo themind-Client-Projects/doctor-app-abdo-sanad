@@ -1146,8 +1146,14 @@ const dispenses = (source: Loaded, partnerId: string) =>
       source.record.prescriptions.some((p) => p.pharmacyId === partnerId && p.status !== PRESCRIPTION_STATUS_AT.sent);
 
 const HELD = "الطلب معلّق من مركز الاتصال — انتظر استئنافه";
+/**
+ * A medicine is not the visit it was written at: that order on hold does not
+ * stop the pharmacy. Its own delivery order does, and arrives as an «order».
+ */
 const heldBy = (source: Loaded) =>
-  (source.type === "order" ? source.status : source.record.order?.status) === "DELAYED";
+  source.type === "order"
+    ? source.status === "DELAYED"
+    : (source.type === "referral" || isSectionRequest(source.record.kind)) && source.record.order?.status === "DELAYED";
 
 /** Samples and studies registered on this order that have not left the section. */
 const unsentWork = (orderId: string, partnerId: string) =>
@@ -1270,6 +1276,13 @@ async function notifyReferralSender(
   });
 }
 
+/** What the patient reads when a section turns their doctor's request down. */
+const PATIENT_REFUSAL_TITLES: Record<string, string> = {
+  PHARMACY: "اعتذرت الصيدلية عن وصفتك",
+  LAB: "اعتذر المختبر عن طلب تحاليلك",
+  RADIOLOGY: "اعتذر مركز الأشعة عن طلبك",
+};
+
 async function reject(ctx: {
   source: Loaded;
   work: IncomingWork | null;
@@ -1343,9 +1356,19 @@ async function reject(ctx: {
           data: { ...(isPharmacy ? { pharmacyId: null } : { recipientId: null }), routedAt: null, routedById: null },
         });
         if (back.count > 0) {
+          const me = await tx.partner.findUnique({ where: { id: partnerId }, select: { name: true } });
+          // They were told «وُجّه إلى …»; the order's own refusal goes to the
+          // employee alone.
+          await tx.notification.create({
+            data: {
+              userId: source.record.patientId,
+              title: PATIENT_REFUSAL_TITLES[source.record.kind] ?? "اعتذر القسم عن طلبك",
+              body: `${me?.name ?? "القسم"} — يختار مركز الاتصال جهة أخرى`,
+              type: "prescription_update",
+            },
+          });
           // No order carries this news to the employee who placed it.
           if (!released && sentBy) {
-            const me = await tx.partner.findUnique({ where: { id: partnerId }, select: { name: true } });
             await tx.notification.create({
               data: {
                 userId: sentBy,
@@ -1380,7 +1403,7 @@ async function reject(ctx: {
           await tx.notification.create({
             data: {
               userId: source.record.patientId,
-              title: "اعتذرت الصيدلية عن وصفتك",
+              title: PATIENT_REFUSAL_TITLES.PHARMACY,
               body: "اختر صيدلية أخرى من «وصفاتي» أو اطلب التوصيل",
               type: "prescription_update",
             },
@@ -1390,7 +1413,7 @@ async function reject(ctx: {
           await tx.notification.create({
             data: {
               userId: source.record.patientId,
-              title: source.record.kind === "LAB" ? "اعتذر المختبر عن طلب تحاليلك" : "اعتذر مركز الأشعة عن طلبك",
+              title: PATIENT_REFUSAL_TITLES[source.record.kind] ?? "اعتذر القسم عن طلبك",
               body: `${me?.name ?? "القسم"} — أُبلغ طبيبك ليختار جهة أخرى`,
               type: "prescription_update",
             },

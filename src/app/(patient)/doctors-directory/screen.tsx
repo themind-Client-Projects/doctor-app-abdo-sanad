@@ -167,6 +167,7 @@ export default function DoctorsDirectoryPage() {
             {searchQuery && (
               <button 
                 onClick={() => setSearchQuery('')}
+                aria-label="مسح البحث"
                 className="absolute left-4 top-1/2 -translate-y-1/2 p-1 bg-gray-100 rounded-full hover:bg-gray-200 transition-colors"
               >
                 <X className="w-3 h-3 text-gray-600" />
@@ -175,6 +176,7 @@ export default function DoctorsDirectoryPage() {
           </div>
           <button 
             onClick={() => setShowFilterDrawer(true)}
+            aria-label={activeFiltersCount > 0 ? `تصفية — ${activeFiltersCount} مفعّلة` : 'تصفية'}
             className={`w-12 h-[52px] rounded-2xl shadow-sm flex items-center justify-center flex-shrink-0 active:scale-95 transition-colors relative ${
               activeFiltersCount > 0 ? 'bg-amber-400 text-gray-900 font-extrabold' : 'bg-white text-primary'
             }`}

@@ -26,7 +26,8 @@ export function AlertsPanel({ alerts, onDismiss }: AlertsPanelProps) {
         {alerts.map((alert) => {
           const config = alertConfig[alert.type] || alertConfig.urgent;
           return (
-            <div key={alert.id} className={`flex items-start gap-2.5 rounded-lg border p-3 text-sm ${config.style}`}>
+            // One order can raise two alerts: urgent, and late.
+            <div key={`${alert.type}-${alert.id}`} className={`flex items-start gap-2.5 rounded-lg border p-3 text-sm ${config.style}`}>
               <span className="mt-0.5 flex-shrink-0">{config.icon}</span>
               <div className="flex-1 min-w-0">
                 {/* The alert's own title: the kind's label called a job on hold «تأخير». */}

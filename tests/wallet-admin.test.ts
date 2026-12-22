@@ -91,9 +91,13 @@ afterAll(async () => {
     await prisma.wallet.update({ where: { id: t.walletId }, data: { balance: t.balance as never } });
   }
   if (patientWalletId) {
-    await prisma.patientTransaction.deleteMany({
-      where: { walletId: patientWalletId, description: { startsWith: "اختبار المحفظة" } },
-    });
+    // The movements AND the balance they made. Deleting only the rows left the
+    // patient 8,000 richer on every run, with nothing in the ledger to say why.
+    const mine = { walletId: patientWalletId, description: { startsWith: "اختبار المحفظة" } };
+    const sums = await prisma.patientTransaction.groupBy({ by: ["type"], where: mine, _sum: { amount: true } });
+    const net = sums.reduce((a, r) => a + (r.type === "CREDIT" ? 1 : -1) * num(r._sum.amount), 0);
+    await prisma.patientTransaction.deleteMany({ where: mine });
+    await prisma.patientWallet.update({ where: { id: patientWalletId }, data: { balance: { decrement: net } } });
   }
 });
 

@@ -129,13 +129,14 @@ export function radiologyNext(
   }
 }
 
-export function prescriptionNext(status: string, has: { pharmacy: boolean; expired: boolean }): NextRung {
+export function prescriptionNext(status: string, has: { pharmacy: boolean; expired: boolean; onHold?: boolean }): NextRung {
   const to = (key: keyof typeof PRESCRIPTION_STATUS_LABELS, blocked: string | null = null): NextRung => ({
     key,
     label: PRESCRIPTION_STATUS_LABELS[key],
     blocked,
   });
-  const held = has.pharmacy ? null : "أسندها إلى صيدلية أولاً";
+  const unplaced = has.pharmacy ? null : "أسندها إلى صيدلية أولاً";
+  const held = unplaced ?? (has.onHold ? "طلب التوصيل معلّق من مركز الاتصال — انتظر استئنافه" : null);
   switch (status) {
     case "new":
       return to("preparing", held);
@@ -144,7 +145,7 @@ export function prescriptionNext(status: string, has: { pharmacy: boolean; expir
     case "ready":
       return to("delivered", held ?? (has.expired ? "انتهت صلاحية الوصفة — يلزم إصدار وصفة جديدة" : null));
     case "delivered":
-      return to("returned", held);
+      return to("returned", unplaced);
     default:
       return null;
   }

@@ -4,7 +4,8 @@ import { prisma } from "@/lib/prisma";
 import { signAccessToken } from "@/lib/tokens";
 import { tellSectionBooked } from "@/server/services/order-dispatch";
 import { recordPartnerTransfer } from "@/server/services/partner-wallet";
-import { dispensingNotice } from "@/server/services/prescription-flow";
+import { dispensingNotice, moveDispensing } from "@/server/services/prescription-flow";
+import { actOnIncoming } from "@/server/services/incoming-work";
 
 /**
  * Whoever holds the work hears what happened to it. A patient cancelled and the
@@ -186,5 +187,81 @@ describe("the orders search", () => {
       data: { partnerId: who.NURSE.partnerId, sourceType: "order", sourceId: o.id, receivedAt: new Date(), receivedById: who.NURSE.userId },
     });
     expect(await find()).toBe(true);
+  });
+});
+
+describe("a section turns down what the call centre sent it", () => {
+  const as = (role: "LAB" | "PHARMACY") => ({ userId: who[role].userId, role, partnerId: who[role].partnerId }) as never;
+  const request = (extra: Record<string, unknown>) =>
+    prisma.prescription.create({
+      data: {
+        doctorId: who.DOCTOR.doctorId,
+        patientId: who.PATIENT.userId,
+        status: "new",
+        medications: [],
+        routeVia: "CALL_CENTRE",
+        routedAt: new Date(),
+        routedById: who.OPERATIONS.userId,
+        ...extra,
+      } as never,
+    });
+
+  it("tells the patient once, as well as the employee who placed it", async () => {
+    await quiet();
+    const rx = await request({ kind: "LAB", recipientId: who.LAB.partnerId, details: { tests: ["CBC"] } });
+    await actOnIncoming(as("LAB"), "prescription", rx.id, { action: "reject", reason: "busy" });
+    expect(await told("PATIENT")).toEqual(["اعتذر المختبر عن طلب تحاليلك"]);
+    expect(await told("OPERATIONS")).toEqual(["رُفض طلب تحاليل مختبرية — وجّهه لجهة أخرى"]);
+    // Back in «طلبات الأطباء», placed with nobody.
+    expect(await prisma.prescription.findUniqueOrThrow({ where: { id: rx.id } })).toMatchObject({
+      recipientId: null,
+      routedAt: null,
+      status: "new",
+    });
+  });
+
+  it("names the pharmacy to the patient, never the reason it gave", async () => {
+    await quiet();
+    const rx = await request({ kind: "PHARMACY", pharmacyId: who.PHARMACY.partnerId });
+    await actOnIncoming(as("PHARMACY"), "prescription", rx.id, { action: "reject", reason: "other", note: "سبب داخلي" });
+    const [notice] = await prisma.notification.findMany({ where: { userId: who.PATIENT.userId } });
+    expect(notice.title).toBe("اعتذرت الصيدلية عن وصفتك");
+    expect(notice.body).toContain(`${tag} PHARMACY`);
+    expect(notice.body).not.toContain("سبب داخلي");
+  });
+});
+
+describe("an order on hold and the medicine linked to it", () => {
+  const pharmacist = () => ({ userId: who.PHARMACY.userId, role: "PHARMACY", partnerId: who.PHARMACY.partnerId }) as never;
+  const medicine = async (extra: Record<string, unknown>) => {
+    const o = await order({ status: "DELAYED", ...extra });
+    return prisma.prescription.create({
+      data: {
+        doctorId: who.DOCTOR.doctorId,
+        patientId: who.PATIENT.userId,
+        kind: "PHARMACY",
+        pharmacyId: who.PHARMACY.partnerId,
+        status: "preparing",
+        medications: [],
+        orderId: o.id,
+      } as never,
+    });
+  };
+  const statusOf = async (id: string) => (await prisma.prescription.findUniqueOrThrow({ where: { id } })).status;
+
+  it("the visit it was written at does not stop the pharmacy, on either screen", async () => {
+    const a = await medicine({ serviceType: "IN_PERSON_CONSULT" });
+    await actOnIncoming(pharmacist(), "prescription", a.id, { action: "prepare" });
+    expect(await statusOf(a.id)).toBe("ready");
+    const b = await medicine({ serviceType: "IN_PERSON_CONSULT" });
+    await moveDispensing(pharmacist(), b.id, { status: "ready" });
+    expect(await statusOf(b.id)).toBe("ready");
+  });
+
+  it("its own delivery order does, on الوصفات as on the incoming table", async () => {
+    const rx = await medicine({ serviceType: "MEDICINE_DELIVERY", assignedPharmacyId: who.PHARMACY.partnerId });
+    await expect(moveDispensing(pharmacist(), rx.id, { status: "ready" })).rejects.toThrow("معلّق");
+    await expect(actOnIncoming(pharmacist(), "order", rx.orderId!, { action: "prepare" })).rejects.toThrow("معلّق");
+    expect(await statusOf(rx.id)).toBe("preparing");
   });
 });

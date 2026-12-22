@@ -774,6 +774,24 @@ export async function dispensingNotice(ids: string[], status: string) {
   }
 }
 
+/**
+ * The prescriptions whose own delivery order the call centre has put on hold.
+ * The incoming table already refuses to move that order; dispensing it from
+ * الوصفات went round the hold.
+ */
+export async function deliveriesOnHold(
+  rows: { id: string; orderId: string | null; pharmacyId: string | null }[]
+): Promise<Set<string>> {
+  const ids = [...new Set(rows.flatMap((r) => (r.orderId && r.pharmacyId ? [r.orderId] : [])))];
+  if (ids.length === 0) return new Set();
+  const orders = await prisma.order.findMany({
+    where: { id: { in: ids }, status: "DELAYED", assignedPharmacyId: { not: null } },
+    select: { id: true, assignedPharmacyId: true },
+  });
+  const holder = new Map(orders.map((o) => [o.id, o.assignedPharmacyId]));
+  return new Set(rows.filter((r) => r.orderId && r.pharmacyId && holder.get(r.orderId) === r.pharmacyId).map((r) => r.id));
+}
+
 /** One rung of the dispensing ladder, by the pharmacy or by the call centre for it. */
 export async function moveDispensing(
   identity: Identity,
@@ -784,7 +802,8 @@ export async function moveDispensing(
   const row = (await prisma.prescription.findFirst({ where: { id, deletedAt: null } })) ?? fail(404, "غير موجود");
   if (row.kind !== "PHARMACY") fail(422, "تتقدّم حالة هذا الطلب من القسم الذي استلمه");
   const expired = row.expiresAt !== null && row.expiresAt.getTime() < now.getTime();
-  const v = stageVerdict(input.status, row.status, prescriptionNext(row.status, { pharmacy: Boolean(row.pharmacyId), expired }), [
+  const onHold = (await deliveriesOnHold([row])).has(id);
+  const v = stageVerdict(input.status, row.status, prescriptionNext(row.status, { pharmacy: Boolean(row.pharmacyId), expired, onHold }), [
     ...PRESCRIPTION_STAGES,
     PRESCRIPTION_CANCELLED,
   ]);
