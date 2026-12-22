@@ -6,6 +6,7 @@ import { useDashboardData } from '@/hooks/use-dashboard-data';
 import { apiFetch, useMutation } from '@/hooks/use-mutation';
 import { formatNumber, formatRelative } from '@/lib/format';
 import { FlexibleHeader } from '@/components/shared/flexible-header';
+import { SupportButton } from '@/components/features/patient/support-button';
 
 /**
  * محفظتي — the patient's real balance.
@@ -52,7 +53,7 @@ export default function WalletPage() {
     // The cache key is the full URL, so raising the limit is a new request.
     params: { limit: String(limit) },
   });
-  // Whether the gateway is configured at all — an "إيداع رصيد" button that
+  // Whether online top-up is on (it is off: the administration fills wallets) — an "إيداع رصيد" button that
   // 503s is worse than one that is not shown.
   const { data: topup } = useDashboardData<{ available: boolean; minAmount: number }>({
     url: '/api/v1/me/wallet/topup',
@@ -139,6 +140,13 @@ export default function WalletPage() {
                 {starting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
                 إيداع رصيد
               </button>
+            </div>
+          ) : topup ? (
+            <div className="space-y-3">
+              <p className="rounded-xl bg-gray-50 px-4 py-3 text-sm leading-relaxed text-gray-600">
+                تُشحن محفظتك من إدارة وريد. راجع الإدارة لإضافة رصيد، ثم استخدمه للدفع داخل التطبيق.
+              </p>
+              <SupportButton />
             </div>
           ) : null}
         </div>

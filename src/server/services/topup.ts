@@ -4,7 +4,7 @@ import {
   MIN_AMOUNT_IQD,
   createPaymentLink,
   getPaymentLink,
-  isConfigured,
+  isTopupEnabled,
   toInternalStatus,
 } from "@/server/services/wayl";
 
@@ -26,7 +26,7 @@ import {
 
 export class TopupUnavailable extends Error {
   constructor() {
-    super("بوابة الدفع غير مهيأة حالياً");
+    super("الشحن الإلكتروني متوقف — راجع الإدارة لشحن محفظتك");
     this.name = "TopupUnavailable";
   }
 }
@@ -38,7 +38,7 @@ export async function startTopup(params: {
   webhookUrl?: string;
   redirectionUrl?: string;
 }) {
-  if (!isConfigured()) throw new TopupUnavailable();
+  if (!isTopupEnabled()) throw new TopupUnavailable();
   if (!Number.isInteger(params.amount) || params.amount < MIN_AMOUNT_IQD) {
     throw new Error(`أقل مبلغ للشحن ${MIN_AMOUNT_IQD} د.ع`);
   }

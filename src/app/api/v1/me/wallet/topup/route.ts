@@ -3,7 +3,7 @@ import { withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { parseBody } from "@/lib/validation";
 import { TopupUnavailable, startTopup } from "@/server/services/topup";
-import { MIN_AMOUNT_IQD, isConfigured } from "@/server/services/wayl";
+import { MIN_AMOUNT_IQD, isTopupEnabled } from "@/server/services/wayl";
 
 /**
  * POST /api/v1/me/wallet/topup — open a Wayl payment link for the signed-in
@@ -28,7 +28,7 @@ const bodySchema = z
 export const GET = withAuth({}, async (req) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
   // Lets the UI hide the top-up button rather than offer one that 503s.
-  return ok({ available: isConfigured(), minAmount: MIN_AMOUNT_IQD, currency: "IQD" }, { requestId });
+  return ok({ available: isTopupEnabled(), minAmount: MIN_AMOUNT_IQD, currency: "IQD" }, { requestId });
 });
 
 export const POST = withAuth({}, async (req, _ctx, identity) => {

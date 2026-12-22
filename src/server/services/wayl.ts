@@ -34,6 +34,17 @@ export function isConfigured(): boolean {
   return API_KEY.length > 0 && ENV !== null;
 }
 
+/**
+ * May a patient START a payment? Off unless WAYL_TOPUP_ENABLED is exactly
+ * "true" — the owner's ruling of 2026-12-22: wallets are filled by the
+ * administration, not online. A key on the server is not permission.
+ *
+ * Settling does not ask this: a payment already made is credited either way.
+ */
+export function isTopupEnabled(): boolean {
+  return process.env.WAYL_TOPUP_ENABLED === "true" && isConfigured();
+}
+
 export class WaylError extends Error {
   constructor(
     readonly status: number,
