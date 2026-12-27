@@ -145,13 +145,13 @@ describe("one yes per provider, and only their own (#33)", () => {
     expect((await list(driver.token, "current")).some((r) => r.id === o.id)).toBe(true);
   });
 
-  it("`/api/orders/[id]` keeps the phone, address and notes back until «موافق»", async () => {
+  it("`/api/orders/[id]` shows the address and keeps the phone and notes back until «موافق»", async () => {
     const o = await dispatched({ assignedNurseId: nurse.partnerId });
     const { GET } = await import("@/app/api/orders/[id]/route");
     const read = async () =>
       (await (await GET(req(`/api/orders/${o.id}`, nurse.token), { params: Promise.resolve({ id: o.id }) } as never)).json())
         .data;
-    expect(await read()).toMatchObject({ patientPhone: null, address: null, area: null, notes: null });
+    expect(await read()).toMatchObject({ patientPhone: null, address: "قرب الجامعة", notes: null });
     await act(nurse.token, o.id, { action: "accept" });
     expect(await read()).toMatchObject({ address: "قرب الجامعة", notes: "الباب الخلفي" });
   });

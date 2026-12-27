@@ -194,3 +194,5 @@ export const PATCH = withAuth<Ctx>({ roles: PRESCRIPTION_ROLES }, async (req, { 
     throw error;
   }
 });
+
+export { updatePrescriptionSchema };

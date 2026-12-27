@@ -74,32 +74,14 @@ const iconMap: Record<string, React.ReactNode> = {
 // Color configurations
 // ─────────────────────────────────────────────────────────────
 
-const cardStyles: Record<string, { card: string; icon: string; value: string }> = {
-  blue: {
-    card: "border-blue-200 dark:border-blue-800/60 bg-gradient-to-br from-blue-50 to-blue-100/50 dark:from-blue-950/40 dark:to-blue-900/20",
-    icon: "bg-blue-500/10 text-blue-600 dark:bg-blue-400/10 dark:text-blue-400",
-    value: "text-blue-700 dark:text-blue-300",
-  },
-  green: {
-    card: "border-emerald-200 dark:border-emerald-800/60 bg-gradient-to-br from-emerald-50 to-emerald-100/50 dark:from-emerald-950/40 dark:to-emerald-900/20",
-    icon: "bg-emerald-500/10 text-emerald-600 dark:bg-emerald-400/10 dark:text-emerald-400",
-    value: "text-emerald-700 dark:text-emerald-300",
-  },
-  yellow: {
-    card: "border-amber-200 dark:border-amber-800/60 bg-gradient-to-br from-amber-50 to-amber-100/50 dark:from-amber-950/40 dark:to-amber-900/20",
-    icon: "bg-amber-500/10 text-amber-600 dark:bg-amber-400/10 dark:text-amber-400",
-    value: "text-amber-700 dark:text-amber-300",
-  },
-  purple: {
-    card: "border-purple-200 dark:border-purple-800/60 bg-gradient-to-br from-purple-50 to-purple-100/50 dark:from-purple-950/40 dark:to-purple-900/20",
-    icon: "bg-purple-500/10 text-purple-600 dark:bg-purple-400/10 dark:text-purple-400",
-    value: "text-purple-700 dark:text-purple-300",
-  },
-  red: {
-    card: "border-red-200 dark:border-red-800/60 bg-gradient-to-br from-red-50 to-red-100/50 dark:from-red-950/40 dark:to-red-900/20",
-    icon: "bg-red-500/10 text-red-600 dark:bg-red-400/10 dark:text-red-400",
-    value: "text-red-700 dark:text-red-300",
-  },
+// The colour is the icon's alone: ten tinted cards on one screen said nothing
+// louder than each other.
+const ICON_STYLES: Record<string, string> = {
+  blue: "bg-blue-500/10 text-blue-600 dark:text-blue-400",
+  green: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
+  yellow: "bg-amber-500/10 text-amber-600 dark:text-amber-400",
+  purple: "bg-purple-500/10 text-purple-600 dark:text-purple-400",
+  red: "bg-red-500/10 text-red-600 dark:text-red-400",
 };
 
 // ─────────────────────────────────────────────────────────────
@@ -111,8 +93,8 @@ export function KPICards({ kpis, isLoading, currency = "د.ع", columns = 4 }: K
   // see as literals in the source.
   const gridClass =
     columns === 5
-      ? "grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4"
-      : "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4";
+      ? "grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 sm:gap-4"
+      : "grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4";
 
   // Loading skeleton — as many placeholders as the row actually holds, so the
   // layout does not jump when the data lands.
@@ -120,8 +102,8 @@ export function KPICards({ kpis, isLoading, currency = "د.ع", columns = 4 }: K
     return (
       <div className={gridClass} dir="rtl">
         {Array.from({ length: columns === 5 ? 10 : 4 }, (_, i) => i).map((i) => (
-          <div key={i} className="rounded-xl border border-border bg-card p-5 animate-pulse">
-            <div className="flex items-center justify-between mb-4">
+          <div key={i} className="animate-pulse rounded-2xl border border-border bg-card p-3.5 sm:p-5">
+            <div className="mb-2 flex items-center justify-between sm:mb-4">
               <div className="h-4 w-20 rounded bg-muted" />
               <div className="h-10 w-10 rounded-lg bg-muted" />
             </div>
@@ -144,26 +126,26 @@ export function KPICards({ kpis, isLoading, currency = "د.ع", columns = 4 }: K
   return (
     <div className={gridClass} dir="rtl">
       {kpis.map((kpi) => {
-        const style = cardStyles[kpi.color] || cardStyles.blue;
+        const iconStyle = ICON_STYLES[kpi.color] ?? ICON_STYLES.blue;
 
         return (
           <Link
             key={kpi.key}
             href={kpi.href}
-            className={`group relative rounded-xl border p-5 transition-all duration-300 hover:shadow-lg hover:-translate-y-0.5 ${style.card}`}
+            className={`flex min-w-0 flex-col rounded-2xl border border-border bg-card p-3.5 transition-colors hover:border-primary/40 sm:block sm:p-5`}
           >
             {/* Header: label + icon */}
-            <div className="mb-4 flex items-center justify-between gap-3">
-              <span className="min-w-0 text-sm font-medium text-muted-foreground">
+            <div className="mb-2 flex items-start justify-between gap-2 sm:mb-4 sm:items-center sm:gap-3">
+              <span className="min-w-0 text-[13px] font-medium leading-snug text-muted-foreground sm:text-sm">
                 {kpi.label}
               </span>
-              <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg transition-transform group-hover:scale-110 ${style.icon}`}>
+              <div className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl sm:h-10 sm:w-10 max-sm:[&_svg]:h-[18px] max-sm:[&_svg]:w-[18px] ${iconStyle}`}>
                 {iconMap[kpi.icon] || <Users size={22} />}
               </div>
             </div>
 
             {/* Value */}
-            <div className={`text-2xl sm:text-3xl font-bold mb-1 ${style.value}`}>
+            <div className={`mt-auto font-bold tabular-nums sm:mb-1 sm:text-3xl ${kpi.isCurrency ? "text-lg" : "text-2xl"} text-foreground`}>
               {formatValue(kpi.value, kpi.isCurrency)}
             </div>
 
@@ -181,18 +163,11 @@ export function KPICards({ kpis, isLoading, currency = "د.ع", columns = 4 }: K
                     {kpi.change}%
                   </span>
                 )}
-                <span className="text-[10px] text-muted-foreground mr-1">
+                <span className="mr-1 text-[11px] text-muted-foreground">
                   مقارنة بالأمس
                 </span>
               </div>
             )}
-
-            {/* Hover arrow indicator */}
-            <div className="absolute left-3 bottom-3 opacity-0 group-hover:opacity-100 transition-opacity text-muted-foreground">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M19 12H5M12 19l-7-7 7-7" />
-              </svg>
-            </div>
           </Link>
         );
       })}

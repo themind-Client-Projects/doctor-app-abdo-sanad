@@ -358,7 +358,6 @@ export function BloodBankScreen() {
       {
         key: "need",
         header: "المطلوب",
-        secondary: true,
         render: (r) =>
           r.requestType === "REQUESTER" ? (
             <div className="min-w-0">
@@ -378,6 +377,7 @@ export function BloodBankScreen() {
       {
         key: "status",
         header: "الحالة",
+        phone: "badge",
         render: (r) =>
           r.requestType === "DONOR" ? (
             DONOR_STATE[r.status] ? (
@@ -392,7 +392,6 @@ export function BloodBankScreen() {
       {
         key: "donor",
         header: "المتبرع والمتابعة",
-        secondary: true,
         render: (r) =>
           r.requestType === "REQUESTER" ? (
             <div className="min-w-0 text-xs">
@@ -416,7 +415,6 @@ export function BloodBankScreen() {
       {
         key: "createdAt",
         header: "منذ",
-        secondary: true,
         render: (r) => (
           <span className="whitespace-nowrap text-xs text-muted-foreground">
             {formatRelative(r.createdAt)}
@@ -512,7 +510,7 @@ export function BloodBankScreen() {
         isPartial={isPartial}
         emptyMessage={filters.isActive ? "لا نتائج مطابقة" : "لا توجد طلبات بعد"}
         actions={(r) => (
-          <div className="flex max-w-48 flex-wrap items-center justify-end gap-1">
+          <div className="flex flex-wrap items-center justify-end gap-1 md:max-w-48">
             {r.requestType === "DONOR" && r.status !== "cancelled" ? (
               <button
                 type="button"
@@ -531,7 +529,7 @@ export function BloodBankScreen() {
                 type="button"
                 disabled={movingStatus}
                 onClick={() => void setStatus(r.id, "broadcast")}
-                className="whitespace-nowrap rounded-lg px-2 py-1.5 text-xs font-medium text-sky-600 transition-colors hover:bg-sky-500/10 dark:text-sky-400"
+                className="whitespace-nowrap rounded-lg px-2 py-1.5 text-xs font-medium max-md:border max-md:border-border text-sky-600 transition-colors hover:bg-sky-500/10 dark:text-sky-400"
               >
                 بدء التواصل مع المتبرعين
               </button>
@@ -544,16 +542,17 @@ export function BloodBankScreen() {
                 type="button"
                 disabled={movingStatus}
                 onClick={() => setFulfilling(r)}
-                className="whitespace-nowrap rounded-lg px-2 py-1.5 text-xs font-medium text-emerald-600 transition-colors hover:bg-emerald-500/10 dark:text-emerald-400"
+                className="whitespace-nowrap rounded-lg px-2 py-1.5 text-xs font-medium max-md:border max-md:border-border text-emerald-600 transition-colors hover:bg-emerald-500/10 dark:text-emerald-400"
               >
                 تم التسليم
               </button>
             ) : null}
             {(r.requestType === "DONOR" ? r.status !== "cancelled" : ["new", "broadcast", "matched"].includes(r.status)) ? (
               <button
+                data-more
                 type="button"
                 onClick={() => setCancelling(r)}
-                className="whitespace-nowrap rounded-lg px-2 py-1.5 text-xs font-medium text-destructive transition-colors hover:bg-destructive/10"
+                className="whitespace-nowrap rounded-lg px-2 py-1.5 text-xs font-medium max-md:border max-md:border-border text-destructive transition-colors hover:bg-destructive/10"
               >
                 إلغاء
               </button>
@@ -921,7 +920,7 @@ function DonorButton({
           setOpen(true);
         }}
         disabled={disabled}
-        className="whitespace-nowrap rounded-lg px-2 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-50"
+        className="whitespace-nowrap rounded-lg px-2 py-1.5 text-xs font-medium max-md:border max-md:border-border text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-50"
       >
         {row.status === "matched" ? "تغيير المتبرع" : "المتبرعون المتاحون"}
       </button>

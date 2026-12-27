@@ -1,7 +1,6 @@
 "use client";
 
-import { Suspense, useCallback, useMemo, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { useCallback, useMemo, useState } from "react";
 import { Pill as PillIcon } from "lucide-react";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
 import { useStageMutation } from "@/hooks/use-stage-mutation";
@@ -73,21 +72,10 @@ function patientOf(p: Prescription): { name: string; phone: string | null } {
 const isExpired = (p: Prescription) =>
   p.expiresAt !== null && new Date(p.expiresAt).getTime() < Date.now();
 
-// `?new=1` opens the prescription form on arrival — the doctor's home page
-// shortcut lands here. `useSearchParams` suspends, hence the boundary.
 export default function PrescriptionsPage() {
-  return (
-    <Suspense fallback={null}>
-      <ByRole />
-    </Suspense>
-  );
-}
-
-function ByRole() {
   const { role, isLoading } = useRole();
-  const openNew = useSearchParams().get("new") === "1";
   if (isLoading) return null;
-  return role === "DOCTOR" ? <DoctorDocuments openNew={openNew} /> : <PrescriptionsScreen />;
+  return role === "DOCTOR" ? <DoctorDocuments /> : <PrescriptionsScreen />;
 }
 
 /** The pharmacy's dispensing queue. */
@@ -111,6 +99,7 @@ function PrescriptionsScreen() {
       {
         key: "prescription",
         header: "الوصفة",
+        phone: "line",
         render: (r) => (
           <div className="min-w-0">
             <span className="font-mono text-sm font-medium text-primary" dir="ltr">
@@ -126,6 +115,7 @@ function PrescriptionsScreen() {
       {
         key: "patient",
         header: "المريض",
+        phone: "title",
         render: (r) => {
           const p = patientOf(r);
           return (
@@ -148,12 +138,12 @@ function PrescriptionsScreen() {
       {
         key: "status",
         header: "المرحلة",
+        phone: "badge",
         render: (r) => <StagePill stages={ALL_STAGES} value={r.status} />,
       },
       {
         key: "createdAt",
         header: "التاريخ",
-        secondary: true,
         render: (r) => (
           <span className="whitespace-nowrap text-xs text-muted-foreground">
             {formatDateTime(r.createdAt)}
@@ -215,7 +205,7 @@ function PrescriptionsScreen() {
               <button
                 type="button"
                 onClick={() => setDispensing(r)}
-                className="whitespace-nowrap rounded-lg bg-primary/10 px-2.5 py-1.5 text-xs font-medium text-primary transition-colors hover:bg-primary/20"
+                className="whitespace-nowrap rounded-lg bg-primary/10 px-2.5 py-1.5 text-xs font-medium text-primary transition-colors hover:bg-primary/20 max-md:bg-primary max-md:text-primary-foreground"
               >
                 تم الصرف
               </button>

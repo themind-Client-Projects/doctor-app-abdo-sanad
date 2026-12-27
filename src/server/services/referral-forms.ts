@@ -113,9 +113,10 @@ export const RADIOLOGY_EXAM_LABELS: Record<string, string> = {
   "PET_CT:other": "PET-CT — أخرى",
 };
 
-const examCode = z
-  .string()
-  .refine((v) => v in RADIOLOGY_EXAM_LABELS, { message: "نوع فحص غير معروف" });
+/** An enum, not a check on a string, so the API document lists the codes. */
+export const examCodeSchema = z.enum(Object.keys(RADIOLOGY_EXAM_LABELS) as [string, ...string[]], {
+  message: "نوع فحص غير معروف",
+});
 
 /**
  * الأشعة — the safety half is the point.
@@ -128,7 +129,7 @@ const examCode = z
  */
 export const radiologyClinicalSchema = z
   .object({
-    examTypes: z.array(examCode).min(1, { message: "اختر نوع فحص واحداً على الأقل" }).max(10),
+    examTypes: z.array(examCodeSchema).min(1, { message: "اختر نوع فحص واحداً على الأقل" }).max(10),
     /** "أخرى ..............." on the form. */
     examOther: z.string().trim().max(160).optional(),
 

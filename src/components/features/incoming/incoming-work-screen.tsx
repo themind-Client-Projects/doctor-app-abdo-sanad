@@ -5,8 +5,8 @@ import { Inbox } from "lucide-react";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
 import { apiFetch, useMutation } from "@/hooks/use-mutation";
 import { DataTable, type Column } from "@/components/data/data-table";
-import { Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
-import { PageHeader, Pill, type PillTone } from "@/components/data/crud-kit";
+import { Choices, Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
+import { PageHeader, Pill, Tabs, type PillTone } from "@/components/data/crud-kit";
 import { PhoneLink } from "@/components/features/clinical/patient-cell";
 import {
   INCOMING_REJECT_REASON_LABELS,
@@ -15,7 +15,7 @@ import {
   labelOf,
   type IncomingRejectReason,
 } from "@/lib/labels";
-import { formatCurrency, formatDateTime, formatTime } from "@/lib/format";
+import { formatCurrency, formatDate, formatDateTime, formatTime } from "@/lib/format";
 import { baghdadDayKey } from "@/lib/time";
 
 // ─────────────────────────────────────────────────────────────
@@ -157,7 +157,7 @@ export function IncomingWorkScreen({ mode }: { mode: "section" | "admin" }) {
     }
   );
 
-  const columns: Column<TableRow>[] = useMemo(() => {
+  const { columns, waiting } = useMemo(() => {
     const cell = (r: TableRow, s: (typeof STEP_COLUMNS)[number]) => (
         <StepCell
           row={r}
@@ -179,20 +179,28 @@ export function IncomingWorkScreen({ mode }: { mode: "section" | "admin" }) {
     const step = (s: (typeof STEP_COLUMNS)[number]): Column<TableRow> => ({
       key: s.action,
       header: ACTION_LABEL[s.action],
+      // The card lists the steps taken; the one it waits for is its button.
+      phone: (r) => (r[s.at] ? "line" : "hide"),
       render: (r) => cell(r, s),
     });
-    /** The step this row waits for. */
-    const waiting = (r: TableRow) => STEP_COLUMNS.find((s) => s.action === r.next) ?? (r.canReject ? STEP_COLUMNS[0] : null);
+    /** The step this row waits for — the card's buttons on a phone. */
+    const waiting = (r: TableRow) => {
+      const s = STEP_COLUMNS.find((s) => s.action === r.next) ?? (r.canReject ? STEP_COLUMNS[0] : null);
+      return s ? cell(r, s) : null;
+    };
 
     const cols: Column<TableRow>[] = [
       {
         key: "patient",
         header: "اسم المريض",
+        phone: "title",
         render: (r) => (
           <div className="min-w-0">
             <p className="truncate font-medium text-foreground">{r.patient.name ?? "حساب محذوف"}</p>
-            <p className="truncate text-xs text-muted-foreground">
-              {INCOMING_SOURCE_LABELS[r.sourceType]} · {r.title}
+            {/* Nine columns share the table: long words wrap, no button is cut. */}
+            <p className="truncate text-xs text-muted-foreground md:max-w-44 md:whitespace-normal">
+              {r.title.startsWith(INCOMING_SOURCE_LABELS[r.sourceType]) ? "" : `${INCOMING_SOURCE_LABELS[r.sourceType]} · `}
+              {r.title}
               {r.linkedPrescriptions > 0 ? ` · مع وصفة` : ""}
             </p>
             <PhoneLink phone={r.patient.phone} />
@@ -203,13 +211,11 @@ export function IncomingWorkScreen({ mode }: { mode: "section" | "admin" }) {
                 href={`/prescriptions/${r.sourceId}/print`}
                 target="_blank"
                 rel="noopener"
-                className="block text-xs text-primary hover:underline"
+                className="block w-fit text-xs text-primary hover:underline max-md:py-1.5 max-md:text-[13px]"
               >
                 عرض الطلب
               </a>
             ) : null}
-            {/* On a phone the step columns are two swipes away. */}
-            {waiting(r) ? <div className="mt-2 sm:hidden">{cell(r, waiting(r)!)}</div> : null}
           </div>
         ),
         sortValue: (r) => r.patient.name ?? "",
@@ -219,7 +225,7 @@ export function IncomingWorkScreen({ mode }: { mode: "section" | "admin" }) {
         header: "المرسل",
         render: (r) => (
           <div className="min-w-0">
-            <p className="truncate text-foreground">{r.sender.name ?? r.sender.label}</p>
+            <p className="truncate text-foreground md:max-w-32 md:whitespace-normal">{r.sender.name ?? r.sender.label}</p>
             {r.sender.name ? <p className="truncate text-xs text-muted-foreground">{r.sender.label}</p> : null}
           </div>
         ),
@@ -229,20 +235,23 @@ export function IncomingWorkScreen({ mode }: { mode: "section" | "admin" }) {
       {
         key: "address",
         header: "العنوان",
-        secondary: true,
-        render: (r) => <span className="text-xs text-muted-foreground">{r.address ?? "—"}</span>,
+        render: (r) => <span className="text-xs text-muted-foreground md:block md:min-w-28 md:max-w-40">{r.address ?? "—"}</span>,
       },
       {
         key: "arrivedAt",
         header: "الوقت",
         render: (r) => (
-          <span className="whitespace-nowrap text-xs text-muted-foreground">{formatDateTime(r.arrivedAt)}</span>
+          // Two lines in a table: nine columns share its width.
+          <span className="whitespace-nowrap text-xs text-muted-foreground">
+            {formatDate(r.arrivedAt)} <span className="md:block">{formatTime(r.arrivedAt)}</span>
+          </span>
         ),
         sortValue: (r) => new Date(r.arrivedAt).getTime(),
       },
       {
         key: "stage",
         header: "الحالة",
+        phone: (r) => (r.note || r.rejectReason ? "line" : "badge"),
         render: (r) => (
           <div className="space-y-1">
             <Pill tone={STAGE_TONE[r.stage]}>{INCOMING_STAGE_LABELS[r.stage]}</Pill>
@@ -277,7 +286,7 @@ export function IncomingWorkScreen({ mode }: { mode: "section" | "admin" }) {
         sortValue: (r) => r.partnerName ?? "",
       });
     }
-    return cols;
+    return { columns: cols, waiting };
   }, [act, isPending, mode]);
 
   return (
@@ -292,26 +301,12 @@ export function IncomingWorkScreen({ mode }: { mode: "section" | "admin" }) {
         icon={Inbox}
       />
 
-      <div role="tablist" aria-label="عرض الطلبات" className="flex gap-1 rounded-xl border border-border bg-card p-1">
-        {TABS.map((t) => (
-          <button
-            key={t.key}
-            type="button"
-            role="tab"
-            aria-selected={tab === t.key}
-            onClick={() => setTab(t.key)}
-            className={`flex-1 rounded-lg px-4 py-2 text-sm font-semibold transition-colors ${
-              tab === t.key ? "bg-[hsl(var(--primary))] text-primary-foreground" : "text-muted-foreground hover:bg-muted"
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
+      <Tabs label="عرض الطلبات" tabs={TABS} value={tab} onChange={setTab} />
 
       <DataTable
         rows={rows}
         columns={columns}
+        phoneActions={waiting}
         isLoading={isLoading}
         error={error}
         onRetry={refetch}
@@ -453,7 +448,7 @@ function StepCell({
             type="button"
             onClick={onUndo}
             disabled={disabled}
-            className="block whitespace-nowrap text-xs text-primary hover:underline disabled:opacity-50"
+            className="block whitespace-nowrap text-xs text-primary hover:underline disabled:opacity-50 max-md:py-1.5 max-md:text-[13px] max-md:font-semibold"
           >
             تراجع{row.undo.until ? ` (حتى ${formatTime(row.undo.until)})` : ""}
           </button>
@@ -496,6 +491,11 @@ function StepCell({
 
 /* ---------------------------------- رفض ----------------------------------- */
 
+const REJECT_REASONS = (Object.keys(INCOMING_REJECT_REASON_LABELS) as IncomingRejectReason[]).map((key) => ({
+  key,
+  label: labelOf(INCOMING_REJECT_REASON_LABELS, key),
+}));
+
 function RejectDialog({ row, onClose, onDone }: { row: Row; onClose: () => void; onDone: () => void }) {
   const [reason, setReason] = useState<IncomingRejectReason | "">("");
   const [note, setNote] = useState("");
@@ -524,21 +524,7 @@ function RejectDialog({ row, onClose, onDone }: { row: Row; onClose: () => void;
       submitTone="danger"
       submitDisabled={reason === "" || (reason === "other" && note.trim() === "")}
     >
-      <fieldset className="space-y-2">
-        <legend className="mb-1 text-sm font-medium text-foreground">السبب</legend>
-        {(Object.keys(INCOMING_REJECT_REASON_LABELS) as IncomingRejectReason[]).map((key) => (
-          <label key={key} className="flex items-center gap-2 text-sm text-foreground">
-            <input
-              type="radio"
-              name="reject-reason"
-              className="h-4 w-4 accent-primary"
-              checked={reason === key}
-              onChange={() => setReason(key)}
-            />
-            {labelOf(INCOMING_REJECT_REASON_LABELS, key)}
-          </label>
-        ))}
-      </fieldset>
+      <Choices name="reject-reason" legend="السبب" options={REJECT_REASONS} value={reason} onChange={setReason} />
       <Field
         label="ملاحظة"
         htmlFor="reject-note"

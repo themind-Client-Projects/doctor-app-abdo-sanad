@@ -4,7 +4,8 @@ import { useState } from "react";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
 import { apiFetch, useMutation } from "@/hooks/use-mutation";
 import { Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
-import { TRIP_TYPES, type TripType } from "@/lib/trip-fields";
+import { TRIP_TYPE_LABELS } from "@/lib/choices";
+import { TRIP_TYPES } from "@/lib/trip-fields";
 
 /**
  * «يُعدّله موظف مركز الاتصال عند التأكيد» — owner's answer #40. The call centre
@@ -22,12 +23,6 @@ export type TripOrder = {
   destinationLandmark: string | null;
   tripType: string | null;
   companionServices: string | null;
-};
-
-export const TRIP_LABELS: Record<TripType, string> = {
-  ONE_WAY: "ذهاب فقط",
-  RETURN: "عودة فقط",
-  ROUND_TRIP: "ذهاب وإياب",
 };
 
 export function TripDestinationDialog({
@@ -103,7 +98,7 @@ export function TripDestinationDialog({
           <option value="">— غير محدد —</option>
           {TRIP_TYPES.map((t) => (
             <option key={t} value={t}>
-              {TRIP_LABELS[t]}
+              {TRIP_TYPE_LABELS[t]}
             </option>
           ))}
         </select>

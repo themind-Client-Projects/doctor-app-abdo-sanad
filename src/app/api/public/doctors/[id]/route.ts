@@ -8,6 +8,7 @@ import { sellsIn } from "@/server/services/channel-pool";
 import { withPublic } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { publicPhone } from "@/lib/phone";
+import { freeDays } from "@/lib/doctor-slots";
 import { parseQuery } from "@/lib/validation";
 import { LIVE_SERVICE_STATUSES, SERVICE_TYPE_LABELS } from "@/lib/labels";
 import { readPartnerRating } from "@/server/services/partner-rating";
@@ -159,6 +160,8 @@ export const GET = withPublic<Ctx>(async (req, { params }) => {
       clinic: d.user.partner?.address ?? "",
       phone,
       price: shown === null ? "" : String(shown),
+      /** The same fee as money is sent everywhere else: a number, or null. */
+      fee: shown,
       isAvailable: services.some((s) => s.serviceType === service),
       experience: d.experience === null ? "" : String(d.experience),
       gender: toGender(d.gender),
@@ -175,7 +178,11 @@ export const GET = withPublic<Ctx>(async (req, { params }) => {
       })),
       schedules: d.schedules,
       booked,
+      /** The days still bookable and their free half-hours — what to offer. */
+      availability: freeDays(d.schedules, booked),
     },
     { requestId }
   );
 });
+
+export { querySchema as publicDoctorQuerySchema };

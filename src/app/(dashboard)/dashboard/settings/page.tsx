@@ -248,7 +248,7 @@ function PasswordCard({ userId }: { userId: string }) {
         كلمة المرور
       </h2>
       <p className="mb-4 text-xs leading-relaxed text-muted-foreground">
-        ١٠ أحرف على الأقل. بعد التغيير تُغلق كل الجلسات المفتوحة بحسابك — بما فيها
+        10 أحرف على الأقل. بعد التغيير تُغلق كل الجلسات المفتوحة بحسابك — بما فيها
         هذه — ويُطلب منك تسجيل الدخول من جديد.
       </p>
 
@@ -271,7 +271,7 @@ function PasswordCard({ userId }: { userId: string }) {
         </Field>
 
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="كلمة المرور الجديدة" htmlFor="pw-next" hint="١٠ أحرف على الأقل">
+          <Field label="كلمة المرور الجديدة" htmlFor="pw-next" hint="10 أحرف على الأقل">
             <input
               id="pw-next"
               type="password"

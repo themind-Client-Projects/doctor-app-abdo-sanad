@@ -48,3 +48,5 @@ export const POST = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params }
   });
   return ok(row, { status: 201, requestId });
 });
+
+export { equipmentSchema };

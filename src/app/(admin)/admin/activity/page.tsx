@@ -4,9 +4,9 @@ import { History } from "lucide-react";
 import { useAllRows } from "@/hooks/use-all-rows";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
 import { useServerFilters } from "@/hooks/use-server-filters";
+import { DateRangeField } from "@/components/data/date-range-field";
 import { DataTable, type Column } from "@/components/data/data-table";
 import { ServerFilterBar } from "@/components/data/server-filter-bar";
-import { fieldClass } from "@/components/data/form-dialog";
 import { PageHeader, Pill } from "@/components/data/crud-kit";
 import { USER_ROLE_LABELS, labelOf, optionsOf } from "@/lib/labels";
 import { windowEndIso, windowStartIso } from "@/lib/date-window";
@@ -80,7 +80,6 @@ const columns: Column<ActivityLog>[] = [
   {
     key: "entity",
     header: "السجل",
-    secondary: true,
     render: (r) => (r.entityLabel ? <Pill>{r.entityLabel}</Pill> : <span className="text-xs text-muted-foreground">—</span>),
   },
 ];
@@ -118,20 +117,12 @@ export default function ActivityPage() {
         isActive={filters.isActive}
         onReset={filters.reset}
       />
-      <div className="flex flex-wrap gap-3">
-        {(["from", "to"] as const).map((key) => (
-          <label key={key} className="flex items-center gap-2 whitespace-nowrap text-xs text-muted-foreground">
-            {key === "from" ? "من تاريخ" : "إلى تاريخ"}
-            <input
-              type="date"
-              dir="ltr"
-              className={`${fieldClass} w-auto`}
-              value={filters.values[key]}
-              onChange={(e) => filters.set(key, e.target.value)}
-            />
-          </label>
-        ))}
-      </div>
+      <DateRangeField
+        idPrefix="act"
+        from={filters.values.from}
+        to={filters.values.to}
+        onChange={(key, value) => filters.set(key, value)}
+      />
 
       <DataTable
         rows={data}

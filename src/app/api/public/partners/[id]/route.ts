@@ -104,3 +104,5 @@ export const GET = withPublic<Ctx>(async (req, { params }) => {
     { requestId }
   );
 });
+
+export { querySchema as publicPartnerQuerySchema };

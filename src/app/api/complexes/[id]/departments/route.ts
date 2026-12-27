@@ -91,3 +91,7 @@ export const DELETE = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params
 
   return ok({ message: "تم الحذف" }, { requestId });
 });
+
+export { createDepartmentSchema };
+export { renameDepartmentSchema };
+export { deleteDepartmentSchema };

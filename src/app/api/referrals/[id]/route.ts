@@ -8,7 +8,8 @@ import {
   withdrawReferralOrder,
 } from "@/server/services/referral-billing";
 import { orderChanged } from "@/server/services/patient-notices";
-import { unsentWorkReason } from "@/server/services/incoming-work";
+import { stampStep } from "@/server/services/incoming-stamps";
+import { isSectionRole, unsentWorkReason } from "@/server/services/incoming-work";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { ROLES, isPlatformRole, withAuth } from "@/lib/api-auth";
@@ -264,6 +265,10 @@ export const PATCH = withAuth<Ctx>({ roles: ROLES.CLINICAL }, async (req, { para
     });
     if (affected.count === 0) {
       throw new ReferralRaceError();
+    }
+
+    if (actor === "recipient" && next !== undefined && next !== current && isSectionRole(identity.role)) {
+      await stampStep(tx, "referral", id, next, { partnerId: referral.toPartnerId, userId: identity.userId, now: new Date() });
     }
 
     // #28 — the recipient taking it up opens its order.

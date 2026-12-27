@@ -43,3 +43,5 @@ export const DELETE = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params
   await logAction({ userId: identity.userId, action: "حذف جهاز أشعة", entityType: "partner", entityId: id, subject: row.name });
   return ok({ message: "حُذف الجهاز" }, { requestId });
 });
+
+export { schema };

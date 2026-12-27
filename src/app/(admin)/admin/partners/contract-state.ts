@@ -8,7 +8,7 @@ export type ContractState = "none" | "inactive" | "expired" | "soon" | "active";
 
 export const CONTRACT_STATE_LABELS: Record<ContractState, string> = {
   active: "فعّال",
-  soon: "ينتهي خلال ٣٠ يوماً",
+  soon: "ينتهي خلال 30 يوماً",
   expired: "منتهٍ",
   inactive: "موقوف",
   none: "بلا عقد",

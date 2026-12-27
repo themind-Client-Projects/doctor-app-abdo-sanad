@@ -11,6 +11,7 @@ import { DoctorBookingDrawer } from '@/components/shared/doctor-booking-drawer';
 import { useAuthGuard } from '@/hooks/use-auth-guard';
 import { useDashboardData } from '@/hooks/use-dashboard-data';
 import { WeeklyHours } from '@/components/features/patient/weekly-hours';
+import { BackButton } from '@/components/shared/back-button';
 import { formatCurrency } from '@/lib/format';
 import type { DayHours } from '@/lib/doctor-hours';
 import type { Doctor } from '@/types/patient';
@@ -133,7 +134,8 @@ export function DoctorProfile({ id, channel = 'DIRECT' }: { id: string; channel?
   return (
     <div className="min-h-screen bg-gray-50 flex flex-col font-sans">
       {/* ── Doctor Info ── */}
-      <div className="bg-white px-5 py-6 mb-2 border-b border-gray-100">
+      <div className="bg-white px-5 pt-4 pb-6 mb-2 border-b border-gray-100">
+        <BackButton className="mb-3" />
         <div className="flex items-center gap-4">
           <div className="relative w-28 h-28 rounded-[2rem] overflow-hidden bg-[#eaf6ef] border border-[#10b981]/10 flex-shrink-0">
             {doctor.image ? (

@@ -69,19 +69,18 @@ export default function LabPage() {
       {
         key: "lab",
         header: "المختبر",
-        secondary: true,
         render: (r) => <span className="text-xs text-muted-foreground">{r.provider.name ?? "مختبر غير متاح"}</span>,
         sortValue: (r) => r.provider.name ?? "",
       },
       {
         key: "status",
         header: "المرحلة",
+        phone: "badge",
         render: (r) => <StagePill stages={LAB_STAGES} value={r.status} />,
       },
       {
         key: "createdAt",
         header: "الاستلام",
-        secondary: true,
         render: (r) => <span className="whitespace-nowrap text-xs text-muted-foreground">{formatDateTime(r.createdAt)}</span>,
         sortValue: (r) => new Date(r.createdAt).getTime(),
       },
@@ -91,7 +90,7 @@ export default function LabPage() {
 
   return (
     <div className="space-y-5">
-      <PageHeader title="المختبر" subtitle="٦ مراحل للعينة — من الاستلام حتى إرسال النتيجة للمريض" icon={FlaskConical} />
+      <PageHeader title="المختبر" subtitle="6 مراحل للعينة — من الاستلام حتى إرسال النتيجة للمريض" icon={FlaskConical} />
 
       <PipelineStrip
         stages={LAB_STAGES}

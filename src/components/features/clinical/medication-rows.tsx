@@ -94,7 +94,7 @@ export const MedicationRows = memo(function MedicationRows({
           type="button"
           disabled={disabled}
           onClick={() => onChange([...value, { ...BLANK_MEDICATION }])}
-          className="rounded-lg border border-border px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-50"
+          className="tap rounded-lg border border-border px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-50"
         >
           إضافة دواء
         </button>
@@ -115,7 +115,7 @@ export const MedicationRows = memo(function MedicationRows({
                 type="button"
                 disabled={disabled}
                 onClick={() => onChange(value.filter((_, index) => index !== i))}
-                className="text-xs text-muted-foreground transition-colors hover:text-destructive disabled:opacity-50"
+                className="tap text-xs text-muted-foreground transition-colors hover:text-destructive disabled:opacity-50"
                 aria-label={`إزالة الدواء ${i + 1}`}
               >
                 إزالة

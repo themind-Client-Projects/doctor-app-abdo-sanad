@@ -10,7 +10,7 @@ import { useServerFilters } from "@/hooks/use-server-filters";
 import { useWorklist } from "@/hooks/use-worklist";
 import { DataTable, type Column } from "@/components/data/data-table";
 import { Field, FormDialog } from "@/components/data/form-dialog";
-import { PageHeader, Pill, type PillTone } from "@/components/data/crud-kit";
+import { PageHeader, Pill, Tabs, type PillTone } from "@/components/data/crud-kit";
 import { SearchableSelect } from "@/components/data/searchable-select";
 import { ServerFilterBar } from "@/components/data/server-filter-bar";
 import { MedicalFileLink, PhoneLink } from "@/components/features/clinical/patient-cell";
@@ -158,7 +158,6 @@ export default function DoctorRequestsPage() {
       {
         key: "doctor",
         header: "الطبيب",
-        secondary: true,
         render: (r) => <span className="text-sm text-foreground">{r.doctor?.user.name ?? "—"}</span>,
         sortValue: (r) => r.doctor?.user.name ?? "",
       },
@@ -210,22 +209,7 @@ export default function DoctorRequestsPage() {
         icon={FileText}
       />
 
-      <div role="tablist" className="flex w-fit gap-1 rounded-xl border border-border bg-card p-1">
-        {TABS.map((t) => (
-          <button
-            key={t.key}
-            type="button"
-            role="tab"
-            aria-selected={tab === t.key}
-            onClick={() => setTab(t.key)}
-            className={`rounded-lg px-4 py-2 text-sm font-medium transition-colors ${
-              tab === t.key ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
+      <Tabs label="عرض الطلبات" tabs={TABS} value={tab} onChange={setTab} />
 
       <ServerFilterBar
         idPrefix="dr"

@@ -33,7 +33,7 @@ export function CalendarWidget({ role, appointments }: CalendarWidgetProps) {
 
       <div className="space-y-2">
         {appointments.length === 0 ? (
-          <p className="py-6 text-center text-sm text-muted-foreground">لا توجد مواعيد اليوم</p>
+          <p className="py-3 text-center text-sm text-muted-foreground md:py-6">لا توجد مواعيد اليوم</p>
         ) : (
           appointments.map((apt) => (
             <div key={apt.id} className="flex items-center gap-3 rounded-lg border border-border p-3 hover:bg-muted/50 transition-colors">

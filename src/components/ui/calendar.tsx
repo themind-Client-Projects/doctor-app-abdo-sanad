@@ -9,6 +9,7 @@ import {
 } from "react-day-picker"
 
 import { cn } from "@/lib/utils"
+import { formatDate, LOCALE } from "@/lib/format"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { ChevronLeftIcon, ChevronRightIcon, ChevronDownIcon } from "lucide-react"
 
@@ -20,6 +21,7 @@ function Calendar({
   buttonVariant = "ghost",
   locale,
   formatters,
+  labels,
   components,
   ...props
 }: React.ComponentProps<typeof DayPicker> & {
@@ -36,7 +38,17 @@ function Calendar({
       )}
       captionLayout={captionLayout}
       locale={locale}
+      // Without these the calendar speaks English. «كانون الأول», not «ديسمبر»:
+      // the month names every other date in the app uses.
+      labels={{
+        labelPrevious: () => "الشهر السابق",
+        labelNext: () => "الشهر التالي",
+        labelDayButton: (date) => formatDate(date),
+        ...labels,
+      }}
       formatters={{
+        formatCaption: (date) => date.toLocaleDateString(LOCALE, { month: "long", year: "numeric" }),
+        formatWeekdayName: (date) => date.toLocaleDateString(LOCALE, { weekday: "narrow" }),
         formatMonthDropdown: (date) =>
           date.toLocaleString(locale?.code, { month: "short" }),
         ...formatters,

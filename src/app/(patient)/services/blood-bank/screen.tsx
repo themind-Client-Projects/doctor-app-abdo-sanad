@@ -165,7 +165,7 @@ function NeedBlood({ governorates, onBack }: { governorates: Governorate[]; onBa
       ) : (data ?? []).length === 0 ? (
         <div className="rounded-3xl border border-dashed border-gray-200 bg-white p-6 text-center">
           <Search className="mx-auto mb-2 h-8 w-8 text-gray-300" />
-          <p className="text-sm text-gray-500">لا يوجد متبرع متاح بهذه الفصيلة الآن</p>
+          <p className="text-sm text-gray-500">لا يوجد متبرع متاح بهذا الاختيار الآن</p>
         </div>
       ) : (
         (data ?? []).map((d) => (

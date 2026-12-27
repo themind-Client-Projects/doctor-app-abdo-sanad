@@ -5,6 +5,7 @@ import { Activity, MessageSquare, Star } from "lucide-react";
 import { useAllRows } from "@/hooks/use-all-rows";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
 import { useServerFilters } from "@/hooks/use-server-filters";
+import { DateRangeField } from "@/components/data/date-range-field";
 import { DataTable, type Column } from "@/components/data/data-table";
 import { FormDialog, fieldClass } from "@/components/data/form-dialog";
 import { ServerFilterBar } from "@/components/data/server-filter-bar";
@@ -96,7 +97,6 @@ export default function QualityPage() {
     {
       key: "createdAt",
       header: "التاريخ",
-      secondary: true,
       render: (r) => (
         <span className="whitespace-nowrap text-xs text-muted-foreground">{formatDateTime(r.createdAt)}</span>
       ),
@@ -125,22 +125,14 @@ export default function QualityPage() {
         isActive={filters.isActive}
         onReset={filters.reset}
       />
-      <div className="flex flex-wrap gap-3">
-        {(["from", "to"] as const).map((key) => (
-          <label key={key} className="flex items-center gap-2 whitespace-nowrap text-xs text-muted-foreground">
-            {key === "from" ? "من تاريخ" : "إلى تاريخ"}
-            <input
-              type="date"
-              dir="ltr"
-              className={`${fieldClass} w-auto`}
-              value={filters.values[key]}
-              onChange={(e) => filters.set(key, e.target.value)}
-            />
-          </label>
-        ))}
-      </div>
+      <DateRangeField
+        idPrefix="quality"
+        from={filters.values.from}
+        to={filters.values.to}
+        onChange={(key, value) => filters.set(key, value)}
+      />
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+      <div className="grid grid-cols-2 gap-3 max-sm:[&>:first-child]:col-span-2 sm:grid-cols-3">
         <StatTile
           label="متوسط التقييم"
           value={total ? `${formatNumber(summary!.average)} / 5` : "—"}

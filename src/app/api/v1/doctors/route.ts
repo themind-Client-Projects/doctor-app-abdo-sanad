@@ -101,3 +101,5 @@ export const GET = withAuth({}, async (req) => {
     { requestId }
   );
 });
+
+export { listQuerySchema as doctorsQuerySchema };

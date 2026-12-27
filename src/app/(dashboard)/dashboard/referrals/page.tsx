@@ -3,7 +3,7 @@
 import { useCallback, useMemo, useState } from "react";
 import { Building2, Share2 } from "lucide-react";
 import { DataTable, type Column } from "@/components/data/data-table";
-import { PageHeader } from "@/components/data/crud-kit";
+import { PageHeader, Tabs, Pill } from "@/components/data/crud-kit";
 import { Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
 import { SearchableSelect, type SelectOption } from "@/components/data/searchable-select";
 import { PipelineStrip, StagePill, useStageCounts, type Stage } from "@/components/data/status-pipeline";
@@ -156,12 +156,10 @@ export default function ReferralsPage() {
               {r.title}
               {/* «عاجل» was on the printed sheet and nowhere in the list. */}
               {r.priority !== "NORMAL" ? (
-                <span
-                  className={`ms-1.5 rounded-md px-1.5 py-0.5 text-[11px] font-bold ${
-                    r.priority === "CRITICAL" ? "bg-destructive/10 text-destructive" : "bg-amber-500/10 text-amber-700 dark:text-amber-400"
-                  }`}
-                >
-                  {REFERRAL_PRIORITY_LABELS[r.priority as keyof typeof REFERRAL_PRIORITY_LABELS] ?? r.priority}
+                <span className="ms-1.5">
+                  <Pill tone={r.priority === "CRITICAL" ? "danger" : "warning"}>
+                    {REFERRAL_PRIORITY_LABELS[r.priority as keyof typeof REFERRAL_PRIORITY_LABELS] ?? r.priority}
+                  </Pill>
                 </span>
               ) : null}
             </p>
@@ -205,6 +203,7 @@ export default function ReferralsPage() {
       {
         key: "status",
         header: "الحالة",
+        phone: (r) => (r.isExpired ? "line" : "badge"),
         render: (r) => (
           <div className="flex flex-wrap items-center gap-1.5">
             <StagePill stages={STAGES} value={r.status} />
@@ -250,7 +249,6 @@ export default function ReferralsPage() {
       {
         key: "createdAt",
         header: "التاريخ",
-        secondary: true,
         render: (r) => (
           <span className="block w-[88px] whitespace-normal text-xs text-muted-foreground">
             {formatDateTime(r.createdAt)}
@@ -320,31 +318,24 @@ export default function ReferralsPage() {
         }
       />
 
+      {complex && recipients.length === 0 ? (
+        <p className="rounded-xl border border-dashed border-border bg-card px-4 py-3 text-sm text-muted-foreground">
+          لا أعضاء آخرين في مجمعك تُحيل إليهم بعد — تظهر «إحالة مريض» عند انضمام أول عضو.
+        </p>
+      ) : null}
+
       {/* Direction. Two lists over one endpoint — `?box=` is a server filter,
           so switching does not fetch every referral and hide half in the browser. */}
-      <div className="flex gap-1 rounded-xl border border-border bg-card p-1" role="tablist">
-        {(
-          [
-            ["inbox", "الواردة إليّ"],
-            ["outbox", "التي أرسلتها"],
-            ["all", "الكل"],
-          ] as const
-        ).map(([key, label]) => (
-          <button
-            key={key}
-            role="tab"
-            aria-selected={box === key}
-            onClick={() => setBox(key)}
-            className={`flex-1 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
-              box === key
-                ? "bg-primary text-primary-foreground"
-                : "text-muted-foreground hover:bg-accent hover:text-foreground"
-            }`}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
+      <Tabs
+        label="اتجاه الإحالات"
+        value={box}
+        onChange={setBox}
+        tabs={[
+          { key: "inbox", label: "الواردة إليّ" },
+          { key: "outbox", label: "التي أرسلتها" },
+          { key: "all", label: "الكل" },
+        ]}
+      />
 
       <PipelineStrip
         stages={STAGES}
@@ -896,7 +887,7 @@ function RespondDialog({
       <AttachmentsField files={files} onChange={setFiles} />
 
       {billed ? (
-        <label className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-foreground">
+        <label className="flex items-start gap-2.5 rounded-xl border border-border bg-muted/40 p-3 text-sm text-foreground">
           <input
             type="checkbox"
             className="mt-0.5 h-4 w-4 accent-primary"
@@ -973,7 +964,7 @@ function AttachmentsField({
               <button
                 type="button"
                 onClick={() => onChange(files.filter((_, index) => index !== i))}
-                className="shrink-0 text-xs text-muted-foreground hover:text-destructive"
+                className="tap shrink-0 text-xs text-muted-foreground hover:text-destructive"
                 aria-label={`إزالة ${f.name}`}
               >
                 إزالة

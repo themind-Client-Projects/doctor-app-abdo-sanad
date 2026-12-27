@@ -79,3 +79,5 @@ export const PATCH = withAuth({ roles: ["DOCTOR"] }, async (req, _ctx, identity)
   });
   return ok({ inPersonPrice: num(saved.inPersonPrice), onlinePrice: num(saved.onlinePrice) }, { requestId });
 });
+
+export { schema };

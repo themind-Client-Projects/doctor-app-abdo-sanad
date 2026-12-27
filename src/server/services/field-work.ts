@@ -2,7 +2,8 @@ import { logAction } from "./audit";
 import type { OrderStatus, Prisma } from "@prisma/client";
 import { TX_OPTIONS, prisma } from "@/lib/prisma";
 import type { Identity } from "@/lib/api-auth";
-import { PROVIDER_SLOT, PROVIDER_SLOTS_IN_PRECEDENCE } from "@/lib/order-slots";
+import { PROVIDER_SLOT, PROVIDER_SLOTS_IN_PRECEDENCE, isProviderRole } from "@/lib/order-slots";
+import { TRIP_TYPE_LABELS } from "@/lib/choices";
 import { SERVICE_TYPE_LABELS, labelOf } from "@/lib/labels";
 import {
   FIELD_PASS_OVER,
@@ -46,13 +47,6 @@ export const FIELD_DECLINE_REASONS = {
   emergency: "ظرف طارئ",
 } as const;
 export type FieldDeclineReason = keyof typeof FIELD_DECLINE_REASONS;
-
-/** «الذهاب والإياب» — how a trip is shown on the driver's notice. */
-export const TRIP_TYPE_LABELS = {
-  ONE_WAY: "ذهاب فقط",
-  RETURN: "عودة فقط",
-  ROUND_TRIP: "ذهاب وإياب",
-} as const;
 
 /**
  * How long a nurse or driver has to hand collected cash back — 7 days from
@@ -292,7 +286,7 @@ export async function listFieldWork(identity: Identity, tab: FieldTab): Promise<
       tripType: r.tripType ? (TRIP_TYPE_LABELS[r.tripType as keyof typeof TRIP_TYPE_LABELS] ?? r.tripType) : null,
       companionServices: r.companionServices,
       notes: notice ? null : r.notes,
-      intake: notice ? null : r.intake,
+      intake: notice ? null : formFor(identity.role, r.intake),
       trip: {
         vehicleType: fact("vehicleType"),
         passengerCount: fact("passengerCount"),
@@ -314,31 +308,49 @@ export async function listFieldWork(identity: Identity, tab: FieldTab): Promise<
   });
 }
 
-/** Everything #33 keeps back until «موافق», whatever the endpoint calls it. */
-const HIDDEN = [
-  "patientPhone",
-  "notes",
-  "intake",
-  "area",
-  "address",
-  "governorate",
-  "governorateId",
-  "destinationGovernorateId",
-  "destinationArea",
-  "destinationLandmark",
+/** What waits for «موافق». The notice itself shows the name, the service, the
+ *  address, the destination and the amount (#33), so no endpoint hides those. */
+const HIDDEN = ["patientPhone", "notes", "intake"] as const;
+
+/** Who else is on the order and who runs it: the call centre's to know. */
+const NOT_THE_PROVIDERS = [
+  ...PROVIDER_SLOTS_IN_PRECEDENCE,
+  "referringPartnerId",
+  "operationsEmployeeId",
+  "cashCollectedById",
+  "entitlementId",
 ] as const;
 
+/** What a trip's own form asks. */
+const TRIP_FACTS = ["vehicleType", "passengerCount", "tripPlan"] as const;
+
 /**
- * #33 hides the patient's phone, address and words from a nurse or driver until
- * «موافق». `/api/orders` serves the same orders and printed all three. Where he
- * would be going is on the notice itself, and nowhere else.
+ * The patient's form, as this role may read it. One order can carry a nurse and
+ * a driver: the driver takes the patient there, and «الحالة الصحية» is not his.
  */
-export async function hideUntilAccepted<T extends { id: string }>(identity: Identity, rows: T[]) {
-  if (!isFieldRole(identity.role) || rows.length === 0) return rows;
-  const yes = await acceptedOrderIds(identity, rows.map((r) => r.id));
-  return rows.map((r) =>
-    yes.has(r.id) ? r : { ...r, ...Object.fromEntries(HIDDEN.filter((k) => k in r).map((k) => [k, null])) }
-  );
+function formFor(role: Identity["role"], intake: Prisma.JsonValue | undefined) {
+  if (role !== "DRIVER" || !intake || typeof intake !== "object" || Array.isArray(intake)) return intake ?? null;
+  const facts = TRIP_FACTS.filter((k) => k in intake).map((k) => [k, intake[k]]);
+  return facts.length > 0 ? (Object.fromEntries(facts) as Prisma.JsonObject) : null;
+}
+
+/**
+ * `/api/orders` as a provider reads it: the job, and nobody else's part in it.
+ *
+ * It serves the orders a nurse or driver sees as notices, so it keeps back the
+ * same things until «موافق».
+ */
+export async function asProviderSees<T extends { id: string; intake?: Prisma.JsonValue }>(identity: Identity, rows: T[]) {
+  if (rows.length === 0) return rows;
+  const own = isProviderRole(identity.role) ? PROVIDER_SLOT[identity.role] : null;
+  const yes = isFieldRole(identity.role) ? await acceptedOrderIds(identity, rows.map((r) => r.id)) : null;
+  const blank = (r: T, keys: readonly string[]) => Object.fromEntries(keys.filter((k) => k in r && k !== own).map((k) => [k, null]));
+  return rows.map((r) => ({
+    ...r,
+    intake: formFor(identity.role, r.intake),
+    ...blank(r, NOT_THE_PROVIDERS),
+    ...(yes && !yes.has(r.id) ? blank(r, HIDDEN) : {}),
+  }));
 }
 
 /**

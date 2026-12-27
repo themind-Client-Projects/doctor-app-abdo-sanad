@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { renderSVG } from "uqr";
-import { auth } from "@/lib/auth";
+import { pageIdentity } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { APPOINTMENT_TYPE_LABELS, labelOf } from "@/lib/labels";
@@ -31,11 +31,11 @@ export const dynamic = "force-dynamic";
 
 export default async function VoucherPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const session = await auth();
-  if (!session?.user?.id) notFound();
+  const identity = await pageIdentity();
+  if (!identity) notFound();
 
   const a = await prisma.appointment.findFirst({
-    where: { id, patientId: session.user.id, deletedAt: null },
+    where: { id, patientId: identity.userId, deletedAt: null },
     select: {
       seq: true,
       createdAt: true,
@@ -54,7 +54,7 @@ export default async function VoucherPage({ params }: { params: Promise<{ id: st
   });
   if (!a) notFound();
 
-  const patient = await prisma.user.findUnique({ where: { id: session.user.id }, select: { name: true, phone: true } });
+  const patient = await prisma.user.findUnique({ where: { id: identity.userId }, select: { name: true, phone: true } });
   const number = voucherNumber(a.seq, a.createdAt);
   const qr = renderSVG(number, { ecc: "M", border: 1, pixelSize: 5 });
   const clinic = a.doctor.user.partner;

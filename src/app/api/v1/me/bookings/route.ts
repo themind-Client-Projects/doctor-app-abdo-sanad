@@ -2,7 +2,9 @@ import { z } from "zod";
 import { tripColumns, tripFieldsSchema } from "@/lib/trip-fields";
 import { isKnownGovernorate } from "@/server/services/field-work";
 import type { OrderSource, OrderStatus, Prisma, ServiceType } from "@prisma/client";
+import { voucherNumber } from "@/lib/voucher";
 import { prisma } from "@/lib/prisma";
+import { publicPhone } from "@/lib/phone";
 import { slotInstant } from "@/lib/doctor-slots";
 import { doctorProfilePath } from "@/lib/channel-routes";
 import { bookAgainPath } from "@/lib/rebook-path";
@@ -122,7 +124,7 @@ export const GET = withAuth({}, async (req, _ctx, identity) => {
       orderBy: { date: "desc" },
       take: CARD_LIMIT + 1,
       select: {
-        id: true, date: true, time: true, status: true, price: true, type: true, doctorId: true, source: true,
+        id: true, seq: true, createdAt: true, date: true, time: true, status: true, price: true, type: true, doctorId: true, source: true,
         callStage: true,
         doctor: {
           select: {
@@ -132,7 +134,7 @@ export const GET = withAuth({}, async (req, _ctx, identity) => {
                 name: true,
                 governorate: { select: { name: true } },
                 partner: {
-                  select: { address: true, channels: { where: { status: { not: "SUSPENDED" } }, select: { channel: true } } },
+                  select: { name: true, address: true, phone: true, channels: { where: { status: { not: "SUSPENDED" } }, select: { channel: true } } },
                 },
               },
             },
@@ -200,6 +202,9 @@ export const GET = withAuth({}, async (req, _ctx, identity) => {
     price: number | null;
     paid: boolean;
     reference: string;
+    /** What the visit's voucher shows beside the card's own fields (#42). Its
+     *  QR code is `number` itself. Null for an order, which has no voucher. */
+    voucher: { number: string; clinic: { name: string; address: string | null; phone: string | null } | null } | null;
     source: string | null;
     isPast: boolean;
     sortAt: string;
@@ -232,6 +237,7 @@ export const GET = withAuth({}, async (req, _ctx, identity) => {
     const sold = a.doctor?.user.partner?.channels.map((c) => c.channel) ?? [];
     const channel = a.source ?? (sold.includes("DIRECT") ? "DIRECT" : (sold[0] ?? "DIRECT"));
     const price = a.order?.totalAmount ?? a.price;
+    const clinic = a.doctor?.user.partner ?? null;
     return {
       id: a.id,
       kind: "appointment",
@@ -251,7 +257,9 @@ export const GET = withAuth({}, async (req, _ctx, identity) => {
       ...labelled(state),
       price: price === null ? null : Number(price),
       paid: a.order?.paymentStatus === "PAID",
-      reference: (a.order?.orderNumber ?? a.id).slice(-8).toUpperCase(),
+      // With no order, the number printed on the visit's own voucher.
+      reference: a.order?.orderNumber.slice(-8).toUpperCase() ?? voucherNumber(a.seq, a.createdAt),
+      voucher: { number: voucherNumber(a.seq, a.createdAt), clinic: clinic && { name: clinic.name, address: clinic.address, phone: publicPhone(clinic.phone) || null } },
       source: a.source,
       isPast: !state.live,
       sortAt: at.toISOString(),
@@ -298,6 +306,7 @@ export const GET = withAuth({}, async (req, _ctx, identity) => {
       price: o.totalAmount === null ? null : Number(o.totalAmount),
       paid: o.paymentStatus === "PAID",
       reference: o.orderNumber.slice(-8).toUpperCase(),
+      voucher: null,
       source: o.source,
       isPast: (ORDER_TERMINAL as readonly string[]).includes(o.status),
       sortAt: o.createdAt.toISOString(),

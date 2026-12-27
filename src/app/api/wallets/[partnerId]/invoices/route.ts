@@ -35,3 +35,5 @@ export const GET = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params })
     { requestId }
   );
 });
+
+export { listQuerySchema };

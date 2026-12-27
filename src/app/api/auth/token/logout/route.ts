@@ -56,3 +56,5 @@ export const POST = withAuth({}, async (req: NextRequest, _ctx, identity) => {
   const revoked = await revokeAllForUser(identity.userId);
   return ok({ revoked, scope: "all" }, { requestId });
 });
+
+export { bodySchema as logoutSchema };

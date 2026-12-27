@@ -21,42 +21,10 @@ import { Textarea } from '@/components/shared/forms/textarea';
 import { Select } from '@/components/shared/forms/select';
 import { apiFetch, useMutation } from '@/hooks/use-mutation';
 import { clearHomecareDraft, readHomecareDraft, saveHomecareDraft } from '@/lib/homecare-draft';
-import { normalizePhone } from '@/lib/phone';
+import { localPhone, normalizePhone } from '@/lib/phone';
+import { useMe } from '@/hooks/use-me';
 import { baghdadDayKey } from '@/lib/time';
-
-/** The form's service choice → the order's service type. */
-const SERVICE_FOR: Record<string, string> = {
-  general: 'NURSING',
-  iv: 'NURSING',
-  wound: 'NURSING',
-  physio: 'PHYSIOTHERAPY',
-  lab: 'HOME_BLOOD_DRAW',
-  gp: 'HOME_VISIT',
-  pediatric: 'HOME_VISIT',
-  ortho: 'HOME_VISIT',
-  cardio: 'HOME_VISIT',
-  neuro: 'HOME_VISIT',
-};
-
-/** The same choice in words, for the call centre reading the request. */
-const SERVICE_LABELS: Record<string, string> = {
-  general: 'عناية تمريضية عامة',
-  iv: 'تركيب مغذيات وزرق إبر',
-  wound: 'تضميد جروح وعناية',
-  physio: 'علاج طبيعي منزلي',
-  lab: 'سحب عينات دم للتحاليل',
-  gp: 'طبيب عام (باطنية)',
-  pediatric: 'طبيب أطفال',
-  ortho: 'طبيب عظام ومفاصل',
-  cardio: 'طبيب قلبية',
-  neuro: 'طبيب جملة عصبية',
-};
-
-/**
- * Asked for by name only. They carried prices written into this file — 5,000,
- * 3,000 and 2,000 — that no admin could change and nobody was ever charged.
- */
-const EXTRAS = ['فحص سكر الدم', 'قياس ضغط الدم', 'قياس نسبة الأوكسجين'];
+import { HOME_CARE_EXTRAS, HOME_CARE_SERVICES } from '@/lib/choices';
 
 const homecareSchema = z.object({
   fullName: z.string().min(3, { message: 'الاسم يجب أن يحتوي على 3 أحرف على الأقل' }),
@@ -117,28 +85,38 @@ export function HomecareReservationForm({ centerName, type = 'nursing', onSucces
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // The account's own number, unless one is typed. The name is not filled in:
+  // home care is often asked for a parent, and a wrong name there is a mistake.
+  const { user } = useMe();
+  const myPhone = localPhone(user?.phone);
+  useEffect(() => {
+    if (myPhone && !form.getValues('phone')) form.setValue('phone', myPhone);
+  }, [form, myPhone]);
+
   // The submit was `setTimeout(1500)` and a success panel: nothing was saved,
   // so every home-care request a patient sent went nowhere. It now reaches the
   // call centre as a real request, with the assessment attached (#47).
   const { mutate: send } = useMutation(
-    async (data: HomecareFormValues) =>
-      apiFetch('/api/v1/me/requests', {
+    async (data: HomecareFormValues) => {
+      const chosen = HOME_CARE_SERVICES[data.serviceType as keyof typeof HOME_CARE_SERVICES];
+      return apiFetch('/api/v1/me/requests', {
         method: 'POST',
         body: JSON.stringify({
-          serviceType: SERVICE_FOR[data.serviceType] ?? (type === 'doctor' ? 'HOME_VISIT' : 'NURSING'),
+          serviceType: chosen?.serviceType ?? (type === 'doctor' ? 'HOME_VISIT' : 'NURSING'),
           address: data.address,
           ...(data.notes?.trim() ? { notes: data.notes.trim() } : {}),
           intake: {
             healthStatus: data.healthStatus.trim(),
             careNeeds: data.careNeeds.trim(),
             preferredDate: data.date,
-            service: SERVICE_LABELS[data.serviceType] ?? data.serviceType,
+            service: chosen?.label ?? data.serviceType,
             contactName: data.fullName,
             contactPhone: normalizePhone(data.phone) ?? data.phone,
             ...(data.additionalServices?.length ? { additionalServices: data.additionalServices } : {}),
           },
         }),
-      }),
+      });
+    },
     { successMessage: null }
   );
 
@@ -314,7 +292,7 @@ export function HomecareReservationForm({ centerName, type = 'nursing', onSucces
           <FormLabel>خدمات إضافية (اختياري)</FormLabel>
           <p className="text-xs text-gray-500">يخبرك مركز الاتصال بسعرها عند تأكيد الزيارة.</p>
           <div className="space-y-2">
-            {EXTRAS.map((name) => {
+            {HOME_CARE_EXTRAS.map((name) => {
               const current = form.watch('additionalServices') ?? [];
               const isSelected = current.includes(name);
 

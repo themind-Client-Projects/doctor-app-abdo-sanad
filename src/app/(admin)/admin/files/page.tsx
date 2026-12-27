@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
 import { apiFetch, useMutation } from "@/hooks/use-mutation";
 import { Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
-import { PageHeader } from "@/components/data/crud-kit";
+import { PageHeader, Tabs, Notice } from "@/components/data/crud-kit";
 import { LoadError } from "@/components/shared/load-error";
 import { PARTNER_TYPE_LABELS, labelOf } from "@/lib/labels";
 import { formatDateTime, formatNumber } from "@/lib/format";
@@ -86,27 +86,10 @@ export default function FileReviewPage() {
     <div className="space-y-5">
       <PageHeader title="اعتماد الصور" subtitle="صور مقدمي الخدمة وقوائم أسعارهم — لا تظهر للمرضى قبل اعتمادها" icon={ImageIcon} />
       {data && !data.storageReady ? (
-        <p className="rounded-lg bg-amber-500/10 p-3 text-sm text-amber-700 dark:text-amber-300">
-          التخزين غير مفعّل بعد — لن تصل صور حتى يُضاف مفتاح التخزين.
-        </p>
+        <Notice>التخزين غير مفعّل بعد — لن تصل صور حتى يُضاف مفتاح التخزين.</Notice>
       ) : null}
 
-      <div role="tablist" aria-label="حالة الملفات" className="flex gap-1 rounded-xl border border-border bg-card p-1">
-        {TABS.map((t) => (
-          <button
-            key={t.key}
-            type="button"
-            role="tab"
-            aria-selected={tab === t.key}
-            onClick={() => setTab(t.key)}
-            className={`flex-1 rounded-lg px-3 py-2 text-sm font-semibold transition-colors ${
-              tab === t.key ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
+      <Tabs label="حالة الملفات" tabs={TABS} value={tab} onChange={setTab} />
 
       {error && !data ? (
         <LoadError message="تعذّر تحميل الصور" onRetry={() => void refetch()} />

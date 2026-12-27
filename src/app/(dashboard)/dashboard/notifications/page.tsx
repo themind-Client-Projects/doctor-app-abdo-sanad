@@ -6,7 +6,7 @@ import { useAllRows } from "@/hooks/use-all-rows";
 import { apiFetch, useMutation } from "@/hooks/use-mutation";
 import { DataTable, type Column } from "@/components/data/data-table";
 import { PageHeader, Pill } from "@/components/data/crud-kit";
-import { formatDateTime } from "@/lib/format";
+import { formatDateTime, withRefs } from "@/lib/format";
 
 // ─────────────────────────────────────────────────────────────
 // الإشعارات — linked from every partner role's menu, and the page did not exist.
@@ -58,7 +58,7 @@ export default function DashboardNotificationsPage() {
               {r.title}
             </p>
             {r.body ? (
-              <p className="line-clamp-2 text-xs text-muted-foreground">{r.body}</p>
+              <p className="line-clamp-2 text-xs text-muted-foreground">{withRefs(r.body)}</p>
             ) : null}
           </div>
         ),
@@ -67,13 +67,13 @@ export default function DashboardNotificationsPage() {
       {
         key: "isRead",
         header: "الحالة",
+        phone: "badge",
         render: (r) =>
           r.isRead ? <Pill>مقروء</Pill> : <Pill tone="info">جديد</Pill>,
       },
       {
         key: "createdAt",
         header: "الوقت",
-        secondary: true,
         render: (r) => (
           <span className="whitespace-nowrap text-xs text-muted-foreground">
             {formatDateTime(r.createdAt)}

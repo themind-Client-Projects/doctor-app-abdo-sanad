@@ -96,16 +96,22 @@ export const PipelineStrip = memo(function PipelineStrip({
   // stage with an unknown count cannot meaningfully be selected.
   const unknown = isLoading || (error != null && Object.values(counts).every((c) => c === 0));
   return (
-    <div className="flex items-center gap-0 overflow-x-auto pb-2 hide-scrollbar">
+    // Side by side with arrows where they fit; on a phone all of them at once,
+    // rather than a strip whose last stages were off the edge.
+    <div
+      className={`grid gap-2 md:flex md:items-center md:gap-0 md:overflow-x-auto hide-scrollbar md:pb-2 ${
+        stages.length === 2 ? "grid-cols-2" : stages.length === 4 ? "grid-cols-4" : "grid-cols-3"
+      }`}
+    >
       {stages.map((stage, i) => {
         const count = counts[stage.key] ?? 0;
         const isActive = active === stage.key;
         const content = (
           <>
-            <span className="mb-1.5 text-lg font-bold tabular-nums text-foreground">
+            <span className="text-lg font-bold tabular-nums text-foreground md:mb-1.5">
               {unknown ? "—" : formatNumber(count)}
             </span>
-            <span className="text-center text-xs font-medium text-muted-foreground">
+            <span className="text-center text-xs font-medium leading-snug text-muted-foreground">
               {stage.label}
             </span>
           </>
@@ -121,7 +127,7 @@ export const PipelineStrip = memo(function PipelineStrip({
                 // thing an employee wanted to click.
                 onClick={() => onSelect(isActive ? null : stage.key)}
                 aria-pressed={isActive}
-                className={`flex min-w-[116px] flex-col items-center rounded-xl border p-3.5 transition-colors ${
+                className={`${tile} transition-colors ${
                   isActive
                     ? "border-[hsl(var(--primary))] bg-primary/5"
                     : "border-border bg-card hover:bg-accent/40"
@@ -130,13 +136,13 @@ export const PipelineStrip = memo(function PipelineStrip({
                 {content}
               </button>
             ) : (
-              <div className="flex min-w-[116px] flex-col items-center rounded-xl border border-border bg-card p-3.5">
+              <div className={`${tile} border-border bg-card`}>
                 {content}
               </div>
             )}
             {i < stages.length - 1 ? (
               // Flipped for RTL: the ladder runs right to left.
-              <ChevronLeft size={16} aria-hidden className="mx-1 shrink-0 text-muted-foreground" />
+              <ChevronLeft size={16} aria-hidden className="mx-1 hidden shrink-0 text-muted-foreground md:block" />
             ) : null}
           </div>
         );
@@ -146,6 +152,9 @@ export const PipelineStrip = memo(function PipelineStrip({
 });
 
 /* -------------------------------------------------------------------------- */
+
+const tile =
+  "flex h-full w-full flex-col items-center justify-center rounded-xl border px-1 py-2.5 md:min-w-[116px] md:p-3.5";
 
 /** The stage as a pill, for a table's status column. */
 export function StagePill({

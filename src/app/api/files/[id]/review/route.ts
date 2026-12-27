@@ -21,3 +21,5 @@ export const POST = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params }
     return ok({ id: row.id, status: row.status }, { requestId });
   });
 });
+
+export { schema };

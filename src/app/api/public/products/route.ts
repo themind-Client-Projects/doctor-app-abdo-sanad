@@ -96,3 +96,5 @@ export const GET = withPublic(async (req) => {
 
   return okList(data, page, { requestId });
 });
+
+export { listQuerySchema as productsQuerySchema };

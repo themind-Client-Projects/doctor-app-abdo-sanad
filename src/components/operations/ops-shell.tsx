@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
+  CalendarPlus,
   ClipboardList,
   Droplets,
   FileHeart,
@@ -21,7 +22,8 @@ import {
   X,
 } from "lucide-react";
 import { OpsHeader } from "./ops-header";
-import { OpsSidebarFooter } from "./ops-sidebar-footer";
+import { StaffBottomNav, type QuickAction } from "@/components/shared/staff-bottom-nav";
+import { useDashboardData } from "@/hooks/use-dashboard-data";
 import { cn } from "@/lib/utils";
 
 const MENU = [
@@ -42,6 +44,16 @@ const MENU = [
   { label: "الترويسات", icon: Stamp, href: "/operations/letterheads" },
 ] as const;
 
+/** What the call centre starts, under its thumb. */
+const QUICK: readonly QuickAction[] = [
+  { label: "طلب هاتفي", icon: CalendarPlus, href: "/operations/orders?new=1" },
+  { label: "توزيع الطلبات", icon: Send, href: "/operations/dispatch" },
+  { label: "الاتصالات", icon: Phone, href: "/operations/calls" },
+  { label: "طلب بنك الدم", icon: Droplets, href: "/operations/blood-bank?new=1" },
+  { label: "طلبات الأطباء", icon: FileText, href: "/operations/doctor-requests" },
+  { label: "الملف الطبي", icon: FileHeart, href: "/operations/medical" },
+];
+
 /**
  * The operations shell — sidebar and header, as `AdminShell` does it.
  *
@@ -51,6 +63,8 @@ const MENU = [
 export function OpsShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
+  // The header's own request — one answer between them.
+  const { data: me } = useDashboardData<{ newOrders: number }>({ url: "/api/operations/me" });
 
   // Route change closes the drawer, or it covers the page just opened.
   useEffect(() => setOpen(false), [pathname]);
@@ -62,14 +76,14 @@ export function OpsShell({ children }: { children: React.ReactNode }) {
   }, [open]);
 
   return (
-    <div className="min-h-screen bg-background print:bg-white" dir="rtl">
+    <div className="staff min-h-screen bg-muted/30 print:bg-white md:bg-background" dir="rtl">
       {open ? (
         <div className="fixed inset-0 z-40 bg-black/50 lg:hidden" onClick={() => setOpen(false)} aria-hidden="true" />
       ) : null}
 
       <aside
         className={cn(
-          "fixed inset-y-0 start-0 z-50 flex w-64 flex-col border-e border-border bg-card transition-transform duration-200 print:hidden",
+          "fixed inset-y-0 start-0 z-50 flex w-72 flex-col lg:w-64 border-e border-border bg-card transition-transform duration-200 print:hidden",
           // Hidden as well as moved: the links of a closed drawer were still
           // reached with Tab.
           open ? "translate-x-0" : "invisible translate-x-full",
@@ -78,9 +92,12 @@ export function OpsShell({ children }: { children: React.ReactNode }) {
         aria-label="التنقل الرئيسي"
       >
         <div className="flex h-16 shrink-0 items-center justify-between gap-2 border-b border-border px-4">
-          <Link href="/operations" className="flex items-center gap-2">
-            <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-600 text-lg font-bold text-white">و</span>
-            <span className="text-lg font-bold text-foreground">وريد — العمليات</span>
+          <Link href="/operations" className="flex items-center gap-2.5">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary text-lg font-bold text-primary-foreground">و</span>
+            <span className="leading-tight">
+              <span className="block text-sm font-bold text-foreground">وريد</span>
+              <span className="block text-[11px] text-muted-foreground">مركز العمليات</span>
+            </span>
           </Link>
           <button
             type="button"
@@ -101,9 +118,9 @@ export function OpsShell({ children }: { children: React.ReactNode }) {
                 href={href}
                 aria-current={active ? "page" : undefined}
                 className={cn(
-                  "flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition-colors",
+                  "flex items-center gap-3 rounded-lg px-3 py-3 text-sm transition-colors lg:py-2.5",
                   active
-                    ? "bg-primary font-semibold text-primary-foreground"
+                    ? "bg-primary/10 font-semibold text-primary"
                     : "font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
                 )}
               >
@@ -114,13 +131,26 @@ export function OpsShell({ children }: { children: React.ReactNode }) {
           })}
         </nav>
 
-        <OpsSidebarFooter />
       </aside>
 
       <div className="flex min-h-screen flex-col lg:ps-64 print:ps-0">
         <OpsHeader onOpenNav={() => setOpen(true)} />
-        <main className="min-w-0 flex-1 p-4 sm:p-6">{children}</main>
+        {/* Clear of the bottom bar on a phone. */}
+        <main className="min-w-0 flex-1 p-4 pb-[calc(6.5rem+env(safe-area-inset-bottom,0px))] sm:p-6 md:pb-6 print:p-0">
+          {children}
+        </main>
       </div>
+
+      <StaffBottomNav
+        links={[
+          { label: "الرئيسية", href: "/operations", icon: LayoutDashboard },
+          { label: "الطلبات", href: "/operations/orders", icon: ClipboardList, badge: me?.newOrders },
+          { label: "المتابعة", href: "/operations/tracking", icon: Route },
+        ]}
+        centre={QUICK}
+        onMore={() => setOpen(true)}
+        moreOpen={open}
+      />
     </div>
   );
 }

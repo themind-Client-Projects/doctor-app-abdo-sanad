@@ -1,7 +1,5 @@
 "use client";
 
-import { signOut } from "next-auth/react";
-
 import { useMemo } from "react";
 import { usePathname } from "next/navigation";
 import Link from "next/link";
@@ -14,7 +12,6 @@ import {
   Settings,
   Menu,
   X,
-  LogOut,
   FlaskConical,
   Pill,
   Truck,
@@ -26,13 +23,10 @@ import {
   Package,
 } from "lucide-react";
 import { usePartnerMe } from "@/hooks/use-partner-me";
-import { USER_ROLE_LABELS, labelOf } from "@/lib/labels";
 
 interface SidebarProps {
   role: string;
-  userName: string;
   entityName: string;
-  avatarUrl?: string;
   /** Icons only, on a wide screen. */
   collapsed: boolean;
   onToggle: () => void;
@@ -118,9 +112,7 @@ const REFERRALS_ITEM = {
 
 export function DashboardSidebar({
   role,
-  userName,
   entityName,
-  avatarUrl,
   collapsed,
   onToggle,
   open,
@@ -154,23 +146,27 @@ export function DashboardSidebar({
       />
     ) : null}
     <aside
-      className={`fixed right-0 top-0 z-50 h-screen border-l border-border bg-card transition-all duration-300 lg:visible lg:z-40 lg:translate-x-0 ${
+      className={`fixed inset-y-0 right-0 z-50 flex flex-col border-l border-border bg-card transition-all duration-300 lg:visible lg:z-40 lg:translate-x-0 ${
         open ? "visible translate-x-0" : "invisible translate-x-full"
-      } ${isCollapsed ? "w-[68px]" : "w-64"}`}
+      } ${isCollapsed ? "w-[68px]" : "w-72 lg:w-64"}`}
       dir="rtl"
     >
       {/* Logo + Toggle */}
-      <div className="flex h-16 items-center justify-between border-b border-border px-4">
-        <div className="flex items-center gap-2">
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary text-primary-foreground font-bold text-lg">
+      <div className="flex h-16 shrink-0 items-center justify-between border-b border-border px-4">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div className={`h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary text-lg font-bold text-primary-foreground ${isCollapsed ? "hidden" : "flex"}`}>
             و
           </div>
           {!isCollapsed && (
-            <span className="text-lg font-bold text-foreground">وريد</span>
+            <span className="min-w-0 leading-tight">
+              <span className="block text-sm font-bold text-foreground">وريد</span>
+              {/* The clinic's own name (req L9). */}
+              <span className="block truncate text-[11px] text-muted-foreground">{entityName}</span>
+            </span>
           )}
         </div>
         <button
-          className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+          className="flex h-10 w-10 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground lg:h-8 lg:w-8"
           onClick={open ? onClose : onToggle}
           aria-label={open ? "إغلاق القائمة" : isCollapsed ? "توسيع القائمة" : "طي القائمة"}
         >
@@ -178,15 +174,8 @@ export function DashboardSidebar({
         </button>
       </div>
 
-      {/* Entity name (req L9) */}
-      {!isCollapsed && (
-        <div className="border-b border-border px-4 py-3">
-          <p className="text-xs text-muted-foreground truncate">{entityName}</p>
-        </div>
-      )}
-
       {/* Navigation */}
-      <nav className="flex flex-col gap-1 p-3 overflow-y-auto" style={{ maxHeight: "calc(100vh - 180px)" }}>
+      <nav className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-3">
         {menu.map((item) => {
           // Every page is under /dashboard, so by prefix الرئيسية was lit on all.
           const isActive =
@@ -196,9 +185,9 @@ export function DashboardSidebar({
               key={item.href}
               href={item.href}
               title={isCollapsed ? item.label : undefined}
-              className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-all duration-200 ${
+              className={`flex items-center gap-3 rounded-lg px-3 py-3 text-sm font-medium lg:py-2.5 transition-all duration-200 ${
                 isActive
-                  ? "bg-primary/10 text-primary"
+                  ? "bg-primary/10 font-semibold text-primary"
                   : "text-muted-foreground hover:bg-accent hover:text-foreground"
               }`}
             >
@@ -208,38 +197,6 @@ export function DashboardSidebar({
           );
         })}
       </nav>
-
-      {/* User footer */}
-      {!isCollapsed && (
-        <div className="absolute bottom-0 left-0 right-0 border-t border-border p-3">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <div className="flex h-8 w-8 items-center justify-center rounded-full bg-primary/10 text-primary text-sm font-bold">
-                {avatarUrl ? (
-                  <img src={avatarUrl} alt={userName} className="h-full w-full rounded-full object-cover" />
-                ) : (
-                  userName?.charAt(0) || "م"
-                )}
-              </div>
-              <div className="flex flex-col">
-                <span className="text-sm font-medium text-foreground truncate max-w-[120px]">{userName}</span>
-                <span className="text-xs text-muted-foreground">{labelOf(USER_ROLE_LABELS, role)}</span>
-              </div>
-            </div>
-            {/* Had no handler: no partner could end their session. On a shared
-                clinic or lab workstation the next person inherited the previous
-                user's access to patient data. */}
-            <button
-              type="button"
-              onClick={() => void signOut({ callbackUrl: "/login" })}
-              className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:bg-destructive/10 hover:text-destructive transition-colors"
-              aria-label="تسجيل الخروج"
-            >
-              <LogOut size={16} />
-            </button>
-          </div>
-        </div>
-      )}
     </aside>
     </>
   );

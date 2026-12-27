@@ -76,3 +76,6 @@ export const POST = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params }
     throw error;
   }
 });
+
+export { listQuerySchema };
+export { createDebtSchema };

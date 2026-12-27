@@ -4,7 +4,8 @@ import { useMemo, useState } from 'react';
 import { Wallet, ArrowUpRight, ArrowDownLeft, Plus, Receipt, Clock, Loader2 } from 'lucide-react';
 import { useDashboardData } from '@/hooks/use-dashboard-data';
 import { apiFetch, useMutation } from '@/hooks/use-mutation';
-import { formatNumber, formatRelative } from '@/lib/format';
+import { formatNumber, formatRelative, withRefs } from '@/lib/format';
+import { WALLET_REASON_LABELS, labelOf } from '@/lib/labels';
 import { FlexibleHeader } from '@/components/shared/flexible-header';
 import { SupportButton } from '@/components/features/patient/support-button';
 
@@ -36,14 +37,6 @@ type WalletData = {
   transactions: WalletTx[];
   /** Lifetime sums over EVERY movement, computed server-side. */
   totals: { credit: number; debit: number };
-};
-
-/** `reason` is the machine key; this is what the patient reads. */
-const REASON_LABELS: Record<string, string> = {
-  TOPUP: 'إيداع رصيد',
-  PAYMENT: 'دفع رسوم خدمة',
-  REFUND: 'استرداد مبلغ',
-  REWARD: 'مكافأة',
 };
 
 export default function WalletPage() {
@@ -94,8 +87,8 @@ export default function WalletPage() {
       />
 
       {/* Balance Card */}
-      <div className="px-5">
-        <div className="bg-white rounded-3xl p-6 shadow-lg border border-gray-100">
+      <div className="px-5 pt-4">
+        <div className="bg-white rounded-3xl p-6 shadow-sm border border-gray-100">
           <div className="flex items-center justify-between mb-4">
             <div className="flex items-center gap-3">
               <div className="w-12 h-12 bg-primary/10 rounded-2xl flex items-center justify-center">
@@ -218,10 +211,16 @@ export default function WalletPage() {
                 </div>
                 <div className="flex-1 min-w-0">
                   <h4 className="font-bold text-gray-800 text-sm truncate">
-                    {REASON_LABELS[tx.reason] ?? tx.reason}
+                    {labelOf(WALLET_REASON_LABELS, tx.reason)}
                   </h4>
                   <p className="text-xs text-gray-500 truncate mt-0.5">
-                    {tx.description ?? (tx.order ? `طلب #${tx.order.orderNumber.slice(-8).toUpperCase()}` : '—')}
+                    {/* A description that only repeats the title says less than
+                        the order it paid for. */}
+                    {tx.description && tx.description !== labelOf(WALLET_REASON_LABELS, tx.reason)
+                      ? withRefs(tx.description)
+                      : tx.order
+                        ? withRefs(`طلب #${tx.order.orderNumber.slice(-8).toUpperCase()}`)
+                        : null}
                   </p>
                 </div>
                 <div className="text-end flex-shrink-0">

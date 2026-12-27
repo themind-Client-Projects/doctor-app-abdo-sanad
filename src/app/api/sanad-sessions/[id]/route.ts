@@ -27,3 +27,5 @@ export const PATCH = withAuth<Ctx>({ roles: ROLES.OPERATIONS }, async (req, { pa
     throw error;
   }
 });
+
+export { schema };

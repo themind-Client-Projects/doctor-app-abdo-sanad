@@ -86,13 +86,13 @@ export const GET = withAuth({ roles: ROLES.STAFF }, async (req, _ctx, identity) 
     case "DRIVER": {
       // The two open tabs of زياراتي / رحلاتي, by the same rule. Read straight
       // from the orders, this listed cancelled jobs and ones the call centre had
-      // not sent yet, and printed an address before «موافق».
+      // not sent yet.
       const [waiting, current] = await Promise.all([
         listFieldWork(identity, "incoming"),
         listFieldWork(identity, "current"),
       ]);
       rows = [
-        ...waiting.map((r) => ({ ...r, status: "AWAITING_YES", address: null })),
+        ...waiting.map((r) => ({ ...r, status: "AWAITING_YES" })),
         ...current,
       ].slice(0, 20);
       break;

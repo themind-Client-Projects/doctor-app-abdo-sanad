@@ -16,6 +16,7 @@ import {
   Users,
   Wallet,
 } from "lucide-react";
+import { Pill } from "@/components/data/crud-kit";
 import { SetupGapsPanel } from "@/components/admin/setup-gaps-panel";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
 import type { SetupGap } from "@/server/services/setup-gaps";
@@ -418,15 +419,7 @@ export default function AdminCommandCenter() {
               {(data?.featureFlags ?? []).map((f) => (
                 <li key={f.key} className="flex items-center justify-between gap-2 text-sm">
                   <span className="min-w-0 truncate text-foreground">{f.label}</span>
-                  <span
-                    className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${
-                      f.isEnabled
-                        ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
-                        : "bg-muted text-muted-foreground"
-                    }`}
-                  >
-                    {f.isEnabled ? "مفعّل" : "معلّق"}
-                  </span>
+                  <Pill tone={f.isEnabled ? "positive" : "neutral"}>{f.isEnabled ? "مفعّل" : "معلّق"}</Pill>
                 </li>
               ))}
             </ul>
@@ -479,12 +472,13 @@ function KpiCard({
         {/* `!= null` on purpose: the API sends null when yesterday had none. */}
         {change != null ? (
           <span
-            className={`flex items-center gap-0.5 text-[11px] font-semibold ${
+            title="مقارنة بالأمس"
+            className={`flex items-center gap-1 whitespace-nowrap text-xs font-semibold tabular-nums ${
               change >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-destructive"
             }`}
           >
             {change > 0 ? <TrendingUp size={12} /> : change < 0 ? <TrendingDown size={12} /> : null}
-            {formatNumber(Math.abs(change))}% عن أمس
+            {formatNumber(Math.round(Math.abs(change)))}%<span className="sr-only"> عن أمس</span>
           </span>
         ) : null}
       </div>

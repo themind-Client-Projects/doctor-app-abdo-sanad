@@ -148,3 +148,5 @@ export const PUT = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params },
 
   return ok(data, { requestId });
 });
+
+export { contractSchema };

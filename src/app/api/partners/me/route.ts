@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { liveComplex } from "@/server/services/complex-membership";
+import { completedOrdersOf } from "@/server/services/platform-figures";
 
 /**
  * GET /api/partners/me — the caller's own provider record.
@@ -34,7 +35,6 @@ export const GET = withAuth({ roles: ROLES.STAFF }, async (req, _ctx, identity) 
       email: true,
       address: true,
       rating: true,
-      totalTasks: true,
       governorate: { select: { name: true } },
       complex: { select: { id: true, name: true } },
       ownedComplex: { select: { id: true, name: true, deletedAt: true } },
@@ -52,5 +52,6 @@ export const GET = withAuth({ roles: ROLES.STAFF }, async (req, _ctx, identity) 
     return fail(ErrorCode.NOT_FOUND, 404, "سجل المزوّد غير موجود", { requestId });
   }
 
-  return ok({ ...partner, ownedComplex: liveComplex(partner.ownedComplex) }, { requestId });
+  const done = await completedOrdersOf([partner.id]);
+  return ok({ ...partner, completedOrders: done.get(partner.id) ?? 0, ownedComplex: liveComplex(partner.ownedComplex) }, { requestId });
 });

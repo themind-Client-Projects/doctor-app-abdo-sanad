@@ -282,7 +282,7 @@ export function PatientFileDrawer({
                   role="tab"
                   aria-selected={on}
                   onClick={() => setTab(g.key)}
-                  className={`inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${
+                  className={`inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2 text-xs font-semibold transition-colors max-md:min-h-11 max-md:min-w-[45%] ${
                     on
                       ? "bg-[hsl(var(--primary))] text-primary-foreground"
                       : "text-muted-foreground hover:bg-muted"
@@ -332,8 +332,8 @@ function Row({
   return (
     <li className="rounded-xl border border-border bg-card p-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-medium text-foreground">{title}</p>
+        <div className="min-w-0 flex-1 max-md:basis-full">
+          <p className="text-sm font-medium text-foreground md:truncate">{title}</p>
           {note ? (
             <p className="mt-0.5 whitespace-pre-line text-xs text-muted-foreground">{note}</p>
           ) : null}

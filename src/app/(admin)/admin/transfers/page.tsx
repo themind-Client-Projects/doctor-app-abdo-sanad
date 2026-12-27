@@ -150,7 +150,6 @@ export default function TransfersPage() {
       {
         key: "order",
         header: "الطلب",
-        secondary: true,
         render: (r) =>
           r.order ? (
             <div className="min-w-0">
@@ -168,7 +167,6 @@ export default function TransfersPage() {
       {
         key: "description",
         header: "البيان",
-        secondary: true,
         render: (r) => <span className="text-xs text-muted-foreground">{r.description || "—"}</span>,
       },
     ],
@@ -227,7 +225,7 @@ export default function TransfersPage() {
         onReset={filters.reset}
       />
 
-      <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
+      <div className="flex flex-col gap-2 xl:flex-row xl:items-center xl:justify-between">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
           <div className="w-full sm:w-64">
             <SearchableSelect

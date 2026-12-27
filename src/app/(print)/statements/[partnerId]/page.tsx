@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { Prisma } from "@prisma/client";
-import { auth } from "@/lib/auth";
+import { pageIdentity } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
 import { windowEndIso, windowStartIso } from "@/lib/date-window";
 import { formatCurrency, formatDate, formatDateTime } from "@/lib/format";
@@ -33,8 +33,8 @@ const day = (value: string | string[] | undefined) =>
 export default async function StatementPage({ params, searchParams }: Props) {
   const { partnerId } = await params;
   const query = await searchParams;
-  const user = (await auth())?.user;
-  if (!user?.id || !user.role) notFound();
+  const user = await pageIdentity();
+  if (!user) notFound();
   if (user.role !== "SUPER_ADMIN" && (!user.partnerId || user.partnerId !== partnerId)) notFound();
 
   const from = day(query.from);

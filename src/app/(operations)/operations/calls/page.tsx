@@ -105,6 +105,7 @@ function CallsScreen({ linkedOrder }: { linkedOrder: string }) {
       {
         key: "order",
         header: "الطلب",
+        phone: "line",
         render: (r) =>
           r.order ? (
             <Link href={`/operations/tracking?order=${r.orderId}`} className="text-xs text-primary hover:underline">
@@ -119,8 +120,9 @@ function CallsScreen({ linkedOrder }: { linkedOrder: string }) {
       {
         key: "receiver",
         header: "الجهة",
+        phone: "title",
         render: (r) => (
-          <div className="min-w-0">
+          <div className="flex min-w-0 flex-wrap items-center gap-2 md:block">
             <p className="truncate font-medium text-foreground">{r.receiver?.name ?? "—"}</p>
             <Pill tone="info">{labelOf(CALL_RECEIVER_LABELS, r.receiverType)}</Pill>
           </div>
@@ -137,6 +139,7 @@ function CallsScreen({ linkedOrder }: { linkedOrder: string }) {
         key: "duration",
         header: "المدة",
         align: "end",
+        phone: "badge",
         render: (r) => (
           <span className="tabular-nums text-foreground" dir="ltr">
             {formatDuration(r.duration)}
@@ -210,7 +213,7 @@ function CallsScreen({ linkedOrder }: { linkedOrder: string }) {
                   <a
                     href={`tel:${c.phone}`}
                     aria-label={`اتصال بـ ${c.label} ${c.name}`}
-                    className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+                    className="tap inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
                     dir="ltr"
                   >
                     <PhoneCall size={11} aria-hidden />
@@ -222,7 +225,7 @@ function CallsScreen({ linkedOrder }: { linkedOrder: string }) {
                 <button
                   type="button"
                   onClick={() => setLogging(c)}
-                  className="mt-0.5 rounded-lg bg-primary/10 px-2 py-1 text-[11px] font-medium text-primary transition-colors hover:bg-primary/20"
+                  className="tap mt-0.5 rounded-lg bg-primary/10 px-3 py-1 text-[11px] font-medium text-primary transition-colors hover:bg-primary/20"
                 >
                   تسجيل المكالمة
                 </button>
@@ -232,7 +235,7 @@ function CallsScreen({ linkedOrder }: { linkedOrder: string }) {
         )}
       </div>
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+      <div className="grid grid-cols-3 gap-2 sm:gap-3">
         <StatTile label="سجل المكالمات" value={total ? formatNumber(total.count) : "—"} icon={FileText} />
         <StatTile label="مدة المكالمات" value={total ? formatDuration(total.seconds) : "—"} hint="دقيقة:ثانية" icon={Clock} />
         <StatTile label="مكالمات بملاحظات" value={total ? formatNumber(total.withNotes) : "—"} icon={FileText} />

@@ -20,6 +20,7 @@ import { advanceOrderQuietly } from "@/server/services/orders";
 import { notifyPatient } from "@/server/services/patient-notices";
 import { patientSummaries } from "@/server/services/patient-contacts";
 import { readBody, summaryOf } from "@/server/services/prescription-docs";
+import { stampStep } from "@/server/services/incoming-stamps";
 import { announceRequestOrder, openRequestOrder, type RequestOrder } from "@/server/services/request-orders";
 
 /**
@@ -214,12 +215,22 @@ async function assertRegistrable(
 
 /** A doctor's request follows the work done on it — forward only. */
 const REQUEST_LADDER = ["new", "preparing", "ready", "delivered"];
-async function syncRequest(tx: Prisma.TransactionClient, id: string | null, to: "preparing" | "ready" | "delivered") {
+async function syncRequest(
+  tx: Prisma.TransactionClient,
+  identity: Identity,
+  partnerId: string,
+  id: string | null,
+  to: "preparing" | "ready" | "delivered"
+) {
   if (!id) return false;
   const n = await tx.prescription.updateMany({
     where: { id, status: { in: REQUEST_LADDER.slice(0, REQUEST_LADDER.indexOf(to)) } },
     data: { status: to },
   });
+  // The section's own press. An employee's is theirs, and is in the log.
+  if (n.count > 0 && identity.partnerId === partnerId) {
+    await stampStep(tx, "prescription", id, to, { partnerId, userId: identity.userId, now: new Date() });
+  }
   return n.count > 0;
 }
 
@@ -228,9 +239,9 @@ async function syncRequest(tx: Prisma.TransactionClient, id: string | null, to: 
  * here the doctor can no longer withdraw it (#25), and it opens the same order.
  * Returns the order the row belongs to — this section's, and still alive.
  */
-async function takeUp(tx: Prisma.TransactionClient, kind: Kind, to: Target, actorId: string) {
-  const taken = await syncRequest(tx, to.prescriptionId, "preparing");
-  const made: RequestOrder | null = taken ? await openRequestOrder(tx, to.prescriptionId!, actorId) : null;
+async function takeUp(tx: Prisma.TransactionClient, kind: Kind, to: Target, identity: Identity) {
+  const taken = await syncRequest(tx, identity, to.partnerId, to.prescriptionId, "preparing");
+  const made: RequestOrder | null = taken ? await openRequestOrder(tx, to.prescriptionId!, identity.userId) : null;
   if (to.orderId || !to.prescriptionId) return { orderId: to.orderId, made };
   const own = await tx.order.findFirst({
     where: {
@@ -251,7 +262,7 @@ export async function registerSample(
 ) {
   const target = await assertRegistrable(identity, "LAB", { ...input, partnerId: input.labId });
   const { row, made } = await prisma.$transaction(async (tx) => {
-    const { orderId, made } = await takeUp(tx, "LAB", target, identity.userId);
+    const { orderId, made } = await takeUp(tx, "LAB", target, identity);
     const row = await tx.labSample.create({
       data: {
         labId: target.partnerId,
@@ -284,7 +295,7 @@ export async function registerStudy(
 ) {
   const target = await assertRegistrable(identity, "RADIOLOGY", { ...input, partnerId: input.centerId });
   const { row, made } = await prisma.$transaction(async (tx) => {
-    const { orderId, made } = await takeUp(tx, "RADIOLOGY", target, identity.userId);
+    const { orderId, made } = await takeUp(tx, "RADIOLOGY", target, identity);
     const row = await tx.radiologyRequest.create({
       data: {
         centerId: target.partnerId,
@@ -407,8 +418,8 @@ export async function updateSample(
     });
     if (n.count === 0) throw new ClinicalError(409, MOVED);
     if (opts.syncRequest !== false && input.status) {
-      if (input.status === "ready") await syncRequest(tx, row.prescriptionId, "ready");
-      if (LAB_SENT.includes(input.status)) await syncRequest(tx, row.prescriptionId, "delivered");
+      if (input.status === "ready") await syncRequest(tx, identity, row.labId, row.prescriptionId, "ready");
+      if (LAB_SENT.includes(input.status)) await syncRequest(tx, identity, row.labId, row.prescriptionId, "delivered");
     }
     if (input.results !== undefined) {
       await logAction(
@@ -495,8 +506,8 @@ export async function updateStudy(
     });
     if (n.count === 0) throw new ClinicalError(409, MOVED);
     if (opts.syncRequest !== false && input.status) {
-      if (input.status === "report_ready") await syncRequest(tx, row.prescriptionId, "ready");
-      if (RADIOLOGY_SENT.includes(input.status)) await syncRequest(tx, row.prescriptionId, "delivered");
+      if (input.status === "report_ready") await syncRequest(tx, identity, row.centerId, row.prescriptionId, "ready");
+      if (RADIOLOGY_SENT.includes(input.status)) await syncRequest(tx, identity, row.centerId, row.prescriptionId, "delivered");
     }
     const line = (action: string, changes?: Record<string, { from: unknown; to: unknown }>) =>
       logAction(

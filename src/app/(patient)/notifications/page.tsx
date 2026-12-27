@@ -2,10 +2,11 @@
 
 import { useCallback } from 'react';
 import { useRouter } from 'next/navigation';
-import { Bell, CalendarCheck, Megaphone, Stethoscope, Clock, CheckCircle2 } from 'lucide-react';
+import { Bell, CalendarCheck, Megaphone, Stethoscope, Clock, CheckCircle2, Droplet } from 'lucide-react';
 import { useDashboardData } from '@/hooks/use-dashboard-data';
 import { apiFetch, useMutation } from '@/hooks/use-mutation';
-import { formatRelative } from '@/lib/format';
+import { NOTICE_SCREENS } from '@/lib/choices';
+import { formatRelative, withRefs } from '@/lib/format';
 import { FlexibleHeader } from '@/components/shared/flexible-header';
 
 /**
@@ -60,20 +61,9 @@ const PRESENTATION: Record<string, { icon: typeof Bell; color: string }> = {
   membership: { icon: CheckCircle2, color: 'bg-emerald-100 text-emerald-600' },
   referral_new: { icon: Stethoscope, color: 'bg-purple-100 text-purple-600' },
   referral_update: { icon: Stethoscope, color: 'bg-purple-100 text-purple-600' },
+  blood_bank: { icon: Droplet, color: 'bg-red-100 text-red-600' },
   // Red, not amber: a debt is a liability notice, not a promotion.
   debt: { icon: Megaphone, color: 'bg-red-100 text-red-600' },
-};
-
-/** The screen that shows what a notice is about. */
-const DESTINATION: Record<string, string> = {
-  order_update: '/bookings',
-  appointment: '/bookings',
-  result_ready: '/results',
-  wallet: '/wallet',
-  membership: '/memberships',
-  prescription: '/prescriptions',
-  prescription_new: '/prescriptions',
-  prescription_update: '/prescriptions',
 };
 
 /** An unrecognised type still renders, rather than crashing on a missing key. */
@@ -102,7 +92,7 @@ export default function NotificationsPage() {
   const open = useCallback(
     (notif: Notification) => {
       if (!notif.isRead) void markRead(notif.id);
-      const href = DESTINATION[notif.type];
+      const href = NOTICE_SCREENS[notif.type];
       if (href) router.push(href);
     },
     [markRead, router]
@@ -126,7 +116,7 @@ export default function NotificationsPage() {
             type="button"
             onClick={() => void markAll()}
             disabled={markingAll}
-            className="ms-auto block text-xs font-bold text-primary disabled:opacity-50"
+            className="-my-2 ms-auto block min-h-11 px-1 text-xs font-bold text-primary disabled:opacity-50"
           >
             تحديد الكل كمقروء
           </button>
@@ -165,7 +155,7 @@ export default function NotificationsPage() {
                 type="button"
                 // A read notice about nothing we can open has nothing left to
                 // do; it is a record, not a control.
-                disabled={!unread && !DESTINATION[notif.type]}
+                disabled={!unread && !NOTICE_SCREENS[notif.type]}
                 onClick={() => open(notif)}
                 aria-label={`${notif.title}${unread ? ' — غير مقروء' : ''}`}
                 className={`w-full text-start p-4 rounded-[1.5rem] border flex gap-4 transition-colors ${
@@ -191,7 +181,7 @@ export default function NotificationsPage() {
                     </span>
                   </div>
                   <p className="text-[11px] sm:text-xs text-gray-500 leading-relaxed line-clamp-2 font-medium">
-                    {notif.body}
+                    {withRefs(notif.body)}
                   </p>
                 </div>
               </button>

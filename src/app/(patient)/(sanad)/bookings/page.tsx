@@ -448,18 +448,17 @@ export default function BookingsPage() {
                       {formatDate(booking.date)}{booking.time ? `، ${booking.time}` : ''}
                     </span>
                   </div>
-                  <div className="flex items-center gap-2 text-sm text-gray-700 font-semibold">
-                    <MapPin className="w-4 h-4 text-primary flex-shrink-0" />
-                    <span className="truncate">{booking.location || '—'}</span>
+                  <div className="flex items-start gap-2 text-sm text-gray-700 font-semibold">
+                    <MapPin className="mt-0.5 w-4 h-4 text-primary flex-shrink-0" />
+                    <span className="min-w-0 break-words">{booking.location || '—'}</span>
                   </div>
-                  <div className="flex items-center justify-between pt-2 border-t border-gray-100">
-                    <div className="flex items-center gap-1.5 text-xs text-gray-500 font-medium">
+                  <div className="flex items-center justify-between gap-3 pt-2 border-t border-gray-100">
+                    <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-gray-500 font-medium">
                       {getTypeIcon(booking.type)}
                       <span>{getTypeLabel(booking.type, booking.appointmentType)}</span>
-                      <span className="mx-1 text-gray-300">|</span>
-                      <span className="text-gray-400">#{booking.reference}</span>
+                      <bdi dir="ltr" className="text-gray-400">#{booking.reference}</bdi>
                     </div>
-                    <span className="text-sm font-bold text-primary">
+                    <span className="shrink-0 text-sm font-bold text-primary">
                       {booking.price === null ? '—' : formatCurrency(booking.price)}
                       {booking.paid ? <span className="ms-1 text-[10px] font-bold text-emerald-600">مدفوع</span> : null}
                     </span>
@@ -486,26 +485,22 @@ export default function BookingsPage() {
                       </a>
                     ) : null}
                     {booking.canReschedule ? (
-                      <div
-                        role="button"
-                        tabIndex={0}
+                      <button
+                        type="button"
                         onClick={() => openReschedule(booking)}
-                        onKeyDown={(e) => e.key === 'Enter' && openReschedule(booking)}
                         className="flex-1 bg-primary/10 hover:bg-primary/20 text-primary py-3 rounded-xl text-sm font-bold transition-colors text-center cursor-pointer select-none"
                       >
                         إعادة جدولة
-                      </div>
+                      </button>
                     ) : null}
                     {booking.canCancel ? (
-                      <div
-                        role="button"
-                        tabIndex={0}
+                      <button
+                        type="button"
                         onClick={() => openCancel(booking)}
-                        onKeyDown={(e) => e.key === 'Enter' && openCancel(booking)}
                         className="flex-1 bg-red-50 hover:bg-red-100 text-red-600 border border-red-100 py-3 rounded-xl text-sm font-bold transition-colors text-center cursor-pointer select-none"
                       >
                         إلغاء الحجز
-                      </div>
+                      </button>
                     ) : (
                       <p className="flex-1 py-2 text-center text-xs font-medium leading-relaxed text-gray-500">
                         لا يُلغى من التطبيق في هذه المرحلة — تواصل مع خدمة العملاء
@@ -556,7 +551,7 @@ export default function BookingsPage() {
               <DrawerTitle className="text-2xl font-extrabold">إعادة جدولة الموعد</DrawerTitle>
               <DrawerDescription>
                 {rescheduleTarget && (
-                  <span className="block text-right mt-1 text-base">
+                  <span className="mt-1 block text-base">
                     <span className="font-bold text-gray-700">{rescheduleTarget.providerName}</span>
                     <span className="text-gray-400 mx-1">·</span>
                     {rescheduleTarget.subtitle}
@@ -719,15 +714,13 @@ export default function BookingsPage() {
             >
               {cancelling ? 'جاري الإلغاء...' : 'نعم، إلغاء الحجز'}
             </button>
-            <div
-              role="button"
-              tabIndex={0}
+            <button
+              type="button"
               onClick={() => setCancelDialogOpen(false)}
-              onKeyDown={(e) => e.key === 'Enter' && setCancelDialogOpen(false)}
               className="flex-1 border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 rounded-xl font-bold py-3.5 text-center cursor-pointer select-none text-sm transition-colors"
             >
               تراجع
-            </div>
+            </button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

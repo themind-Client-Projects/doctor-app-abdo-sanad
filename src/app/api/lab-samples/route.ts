@@ -88,3 +88,6 @@ export const POST = withAuth({ roles: LAB_ROLES }, async (req, _ctx, identity) =
     ok(await registerSample(identity, input), { status: 201, requestId })
   );
 });
+
+export { listQuerySchema };
+export { createLabSampleSchema };

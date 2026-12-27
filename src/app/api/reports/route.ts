@@ -119,3 +119,5 @@ export const GET = withAuth({ roles: ROLES.ADMIN }, async (req) => {
     { requestId }
   );
 });
+
+export { querySchema };

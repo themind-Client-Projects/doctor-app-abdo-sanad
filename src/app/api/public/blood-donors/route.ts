@@ -61,3 +61,5 @@ export const GET = withPublic(async (req) => {
     { requestId }
   );
 });
+
+export { querySchema as bloodDonorsQuerySchema };

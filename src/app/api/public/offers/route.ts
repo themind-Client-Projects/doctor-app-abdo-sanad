@@ -271,3 +271,5 @@ export const GET = withPublic(async (req) => {
 
   return ok({ offers: data, categories }, { requestId });
 });
+
+export { querySchema as offersQuerySchema };

@@ -5,6 +5,7 @@ import { ROLES, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, keysetArgs, ok, okList, toPage } from "@/lib/api-response";
 import { paginationSchema, parseQuery } from "@/lib/validation";
 import { liveComplex } from "@/server/services/complex-membership";
+import { completedOrdersOf } from "@/server/services/platform-figures";
 
 const partnerType = z.enum(
   ["DOCTOR", "LAB", "PHARMACY", "NURSE", "DRIVER", "RADIOLOGY"],
@@ -75,8 +76,18 @@ export const GET = withAuth({ roles: ROLES.OPERATIONS }, async (req, _ctx, ident
     contract: { select: { id: true, isActive: true, endDate: true } },
   } as const;
 
-  const present = <T extends { ownedComplex: { id: string; name: string; deletedAt: Date | null } | null }>(rows: T[]) =>
-    rows.map((r) => ({ ...r, ownedComplex: liveComplex(r.ownedComplex) }));
+  /** `completedOrders` is counted: the table printed `Partner.totalTasks`, which only the seed ever wrote. */
+  const present = async <
+    T extends { id: string; totalTasks: number; ownedComplex: { id: string; name: string; deletedAt: Date | null } | null },
+  >(
+    rows: T[]
+  ) => {
+    const done = await completedOrdersOf(rows.map((r) => r.id));
+    return rows.map(({ totalTasks: _seeded, ...r }) => {
+      void _seeded;
+      return { ...r, ownedComplex: liveComplex(r.ownedComplex), completedOrders: done.get(r.id) ?? 0 };
+    });
+  };
 
   // Keyset paging — preferred. Offset paging over `createdAt desc` duplicates
   // and skips rows as new partners are onboarded between requests.
@@ -92,7 +103,7 @@ export const GET = withAuth({ roles: ROLES.OPERATIONS }, async (req, _ctx, ident
     });
 
     const { items, page: pageMeta } = toPage(rows, take);
-    return okList(present(items), pageMeta, { requestId });
+    return okList(await present(items), pageMeta, { requestId });
   }
 
   // Legacy offset mode — response shape unchanged for existing callers.
@@ -108,8 +119,10 @@ export const GET = withAuth({ roles: ROLES.OPERATIONS }, async (req, _ctx, ident
   ]);
 
   return okList(
-    present(partners),
+    await present(partners),
     { nextCursor: null, hasMore: page * pageSize < total, limit: pageSize },
     { requestId, legacy: { total, page, pageSize } }
   );
 });
+
+export { listQuerySchema };

@@ -90,3 +90,6 @@ export const POST = withAuth({ roles: RADIOLOGY_ROLES }, async (req, _ctx, ident
     ok(await registerStudy(identity, input), { status: 201, requestId })
   );
 });
+
+export { listQuerySchema };
+export { createRadiologyRequestSchema };

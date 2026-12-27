@@ -314,3 +314,5 @@ export const DELETE = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params
 
   return ok({ message: "أُرشف الشريك" }, { requestId });
 });
+
+export { updatePartnerSchema };

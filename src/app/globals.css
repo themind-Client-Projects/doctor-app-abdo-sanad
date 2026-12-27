@@ -92,6 +92,116 @@
   scrollbar-width: none;
 }
 
+/* Above the home indicator of a phone without a button. Used across the app and
+   defined nowhere until now, so the bars sat under it. */
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* A hint longer than its field ends in «…», not in half a word. */
+input:placeholder-shown {
+  text-overflow: ellipsis;
+}
+
+/* ─────────────────────────────────────────────────────────────
+ * The staff screens on a phone (`.staff` — the three shells).
+ *
+ * What every screen needs and none should have to remember: buttons a thumb
+ * can hit. The first rule is for the patient's pages too.
+ * ───────────────────────────────────────────────────────────── */
+@media (max-width: 767px) {
+  /* Under 16px, focusing a field zooms the page and leaves it zoomed. */
+  body :is(input:not([type="checkbox"], [type="radio"]), select, textarea) {
+    font-size: 16px;
+  }
+
+  .staff ::placeholder {
+    font-size: 0.875rem;
+  }
+
+  /* The words beside a tick are pressed as often as the tick. */
+  .staff label:has(> input:is([type="checkbox"], [type="radio"])) {
+    min-height: 44px;
+  }
+
+  /* A card's values start beside their labels, wherever the table put them. */
+  .phone-line .text-end {
+    text-align: start;
+  }
+  .phone-line .justify-end {
+    justify-content: flex-start;
+  }
+
+  .phone-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 0.5rem;
+  }
+  /* One row of buttons, whatever the page wrapped them in. Not `.fixed`: a
+     button's own dialog is its neighbour here. */
+  .phone-actions > div:not(.fixed) {
+    display: contents;
+  }
+  /* Equal shares of the row, and a new row rather than a cut label. */
+  .phone-actions > *,
+  .phone-actions :is(button, a):not([role="dialog"] *) {
+    flex: 1 1 0;
+    min-width: fit-content;
+  }
+  /* Something to press looks like it. No weight of its own: a button that
+     brings its border or its colour keeps it. */
+  :where(.phone-actions) :where(button, a):where(:not([class*="bg-primary"], [role="dialog"] *)) {
+    border: 1px solid hsl(var(--border));
+    border-radius: 0.75rem;
+  }
+  /* A small link or button, given a thumb's height where a thumb presses it. */
+  .tap {
+    display: inline-flex;
+    min-height: 44px;
+    align-items: center;
+    font-size: 0.8125rem;
+  }
+
+  .phone-actions :is(button, a):not([role="dialog"] *) {
+    display: inline-flex;
+    min-height: 44px;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
+    text-align: center;
+    font-size: 0.875rem;
+  }
+
+  /* The buttons past the second, behind «⋯» (`ActionsCell`). */
+  td.phone-actions > .rest-toggle {
+    order: 1;
+    flex: 0 0 44px;
+  }
+  td.phone-actions:not([data-has-rest]) > .rest-toggle,
+  td.phone-actions:not([data-open]) > .rest-break,
+  td.phone-actions:not([data-open]) [data-rest]:not([role="dialog"] *) {
+    display: none;
+  }
+  td.phone-actions[data-open] > .rest-break {
+    order: 2;
+    flex: 0 0 100%;
+    margin-top: -0.5rem;
+  }
+  td.phone-actions [data-rest]:not([role="dialog"] *) {
+    order: 3;
+    flex: 1 1 calc(50% - 0.25rem);
+  }
+}
+
+/* A table has the room for all of them. */
+@media (min-width: 768px) {
+  .rest-toggle,
+  .rest-break {
+    display: none;
+  }
+}
+
 /* ─────────────────────────────────────────────────────────────
  * Paper is always light.
  *

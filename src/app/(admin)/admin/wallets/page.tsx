@@ -9,7 +9,7 @@ import { useServerList } from "@/hooks/use-server-list";
 import { apiFetch, useMutation } from "@/hooks/use-mutation";
 import { DataTable, type Column } from "@/components/data/data-table";
 import { Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
-import { PageHeader, Pill, StatTile } from "@/components/data/crud-kit";
+import { PageHeader, Pill, StatTile, Tabs, Notice } from "@/components/data/crud-kit";
 import { ServerFilterBar } from "@/components/data/server-filter-bar";
 import { dayInputFromNow, windowEndIso } from "@/lib/date-window";
 import { DEBT_STATE_LABELS, INVOICE_STATE_LABELS, type InvoiceState } from "@/lib/ledger";
@@ -98,7 +98,6 @@ export default function WalletsPage() {
       key: "earnings",
       header: "إجمالي الأرباح",
       align: "end",
-      secondary: true,
       render: (w) => (
         <span className="whitespace-nowrap tabular-nums text-muted-foreground">
           {formatCurrency(w.totalEarnings)}
@@ -168,17 +167,16 @@ export default function WalletsPage() {
           platform's liability by exactly this much. Shown only when it exists:
           a permanent «٠» beside three real figures is noise. */}
       {summary && summary.overdraftCount > 0 ? (
-        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-700 dark:text-amber-400">
-          <AlertTriangle size={15} aria-hidden />
-          <span className="font-semibold">
+        <Notice>
+          <span className="block text-sm font-semibold">
             {formatNumber(summary.overdraftCount)} محفظة برصيد سالب بإجمالي{" "}
             {formatCurrency(summary.overdrafts)}
           </span>
-          <span className="text-xs">
-            — سُحبت حصص بعد عكس تسوية كان الشريك قد صرفها. المبلغ مستحق لوريد
+          <span className="text-xs text-muted-foreground">
+            سُحبت حصص بعد عكس تسوية كان الشريك قد صرفها. المبلغ مستحق لوريد
             ومخصوم من «إجمالي الأرصدة» أعلاه، ولم يُسجَّل كدين.
           </span>
-        </div>
+        </Notice>
       ) : null}
 
       <ServerFilterBar
@@ -468,28 +466,16 @@ function DetailDialog({
         )}
 
         {/* ── tabs ─────────────────────────────────────────────── */}
-        <div className="flex gap-1 rounded-xl border border-border p-1" role="tablist">
-          {(
-            [
-              ["transfers", "الحركات"],
-              ["invoices", "الفواتير"],
-              ["debts", "الديون"],
-            ] as const
-          ).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              role="tab"
-              aria-selected={tab === key}
-              onClick={() => setTab(key)}
-              className={`flex-1 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
-                tab === key ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-accent"
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        <Tabs
+          label="سجل المحفظة"
+          value={tab}
+          onChange={setTab}
+          tabs={[
+            { key: "transfers", label: "الحركات" },
+            { key: "invoices", label: "الفواتير" },
+            { key: "debts", label: "الديون" },
+          ]}
+        />
 
         <div className="max-h-72 overflow-y-auto">
           {tab === "transfers" ? (

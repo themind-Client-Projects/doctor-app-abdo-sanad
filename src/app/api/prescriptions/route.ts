@@ -230,3 +230,4 @@ export const POST = withAuth({ roles: PRESCRIPTION_ROLES }, async (req, _ctx, id
  * the server actually runs cannot drift apart.
  */
 export { createPrescriptionSchema };
+export { listQuerySchema };

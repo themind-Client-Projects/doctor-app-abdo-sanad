@@ -5,13 +5,12 @@ import { PercentSquare } from "lucide-react";
 import { useAllRows } from "@/hooks/use-all-rows";
 import { apiFetch, useMutation } from "@/hooks/use-mutation";
 import { DataTable, type Column } from "@/components/data/data-table";
-import { Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
+import { Chips, Field, FormDialog, fieldClass, toggled } from "@/components/data/form-dialog";
 import { PageHeader, Pill, RowActions } from "@/components/data/crud-kit";
 import { SearchableSelect } from "@/components/data/searchable-select";
 import {
   CHANNEL_LABELS,
   PARTNER_TYPE_LABELS,
-  SERVICE_TYPE_KEYS,
   SERVICE_TYPE_LABELS,
   labelOf,
   optionsOf,
@@ -238,6 +237,7 @@ export default function OffersPage() {
     {
       key: "status",
       header: "الحالة",
+      phone: "badge",
       render: (r) => {
         if (r.status !== "APPROVED")
           return (
@@ -254,10 +254,10 @@ export default function OffersPage() {
     {
       key: "window",
       header: "الفترة",
-      secondary: true,
       render: (r) => (
-        <span className="whitespace-nowrap text-xs text-muted-foreground">
-          {formatDate(r.startDate)} ← {formatDate(r.endDate)}
+        <span className="text-xs text-muted-foreground">
+          <span className="whitespace-nowrap">{formatDate(r.startDate)} ←</span>{" "}
+          <span className="whitespace-nowrap">{formatDate(r.endDate)}</span>
         </span>
       ),
       sortValue: (r) => new Date(r.endDate).getTime(),
@@ -265,7 +265,6 @@ export default function OffersPage() {
     {
       key: "targetServices",
       header: "الخدمات",
-      secondary: true,
       render: (r) =>
         r.targetServices?.length ? (
           <span className="text-xs text-muted-foreground">
@@ -558,41 +557,13 @@ export default function OffersPage() {
           />
         </Field>
 
-        <fieldset>
-          <legend className="mb-1.5 text-[13px] font-semibold text-foreground">
-            الخدمات المشمولة
-          </legend>
-          <p className="mb-2 text-xs text-muted-foreground">
-            لا تختر شيئاً لشمول كل الخدمات
-          </p>
-          <div className="flex max-h-36 flex-wrap gap-1.5 overflow-y-auto rounded-xl border border-input p-2">
-            {SERVICE_TYPE_KEYS.map((t) => {
-              const on = form.targetServices.includes(t);
-              return (
-                <button
-                  key={t}
-                  type="button"
-                  aria-pressed={on}
-                  onClick={() =>
-                    setForm((f) => ({
-                      ...f,
-                      targetServices: on
-                        ? f.targetServices.filter((s) => s !== t)
-                        : [...f.targetServices, t],
-                    }))
-                  }
-                  className={`rounded-full px-2.5 py-1 text-xs font-medium transition-colors ${
-                    on
-                      ? "bg-primary text-primary-foreground"
-                      : "bg-muted text-muted-foreground hover:bg-accent"
-                  }`}
-                >
-                  {SERVICE_TYPE_LABELS[t]}
-                </button>
-              );
-            })}
-          </div>
-        </fieldset>
+        <Chips
+          legend="الخدمات المشمولة"
+          hint="لا تختر شيئاً لشمول كل الخدمات"
+          options={optionsOf(SERVICE_TYPE_LABELS)}
+          chosen={form.targetServices}
+          onToggle={(t) => setForm((f) => ({ ...f, targetServices: toggled(f.targetServices, t) }))}
+        />
 
         <label className="flex cursor-pointer items-center gap-2.5 text-sm text-foreground">
           <input

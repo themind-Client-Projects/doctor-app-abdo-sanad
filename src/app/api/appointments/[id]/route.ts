@@ -243,3 +243,5 @@ export const PATCH = withAuth<Ctx>({ roles: APPOINTMENT_ROLES }, async (req, { p
 
   return ok(appointment, { requestId });
 });
+
+export { updateAppointmentSchema };

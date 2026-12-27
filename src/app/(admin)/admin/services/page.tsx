@@ -8,7 +8,7 @@ import { useDashboardData } from "@/hooks/use-dashboard-data";
 import { useAllRows } from "@/hooks/use-all-rows";
 import { apiFetch, useMutation } from "@/hooks/use-mutation";
 import { DataTable, type Column } from "@/components/data/data-table";
-import { Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
+import { Chips, Field, FormDialog, fieldClass, toggled } from "@/components/data/form-dialog";
 import { SearchableSelect, type SelectOption } from "@/components/data/searchable-select";
 import { PageHeader, Pill, RowActions, toneForStatus } from "@/components/data/crud-kit";
 import {
@@ -232,6 +232,7 @@ export default function ServicesPage() {
     {
       key: "status",
       header: "الحالة",
+      phone: "badge",
       render: (r) => (
         <div className="flex flex-wrap gap-1">
           <Pill tone={toneForStatus(r.status)}>{labelOf(SERVICE_STATUS_LABELS, r.status)}</Pill>
@@ -242,14 +243,12 @@ export default function ServicesPage() {
     {
       key: "dailyCapacity",
       header: "الطاقة اليومية",
-      secondary: true,
       render: (r) => (r.dailyCapacity == null ? "غير محددة" : formatNumber(r.dailyCapacity)),
       sortValue: (r) => r.dailyCapacity ?? Number.MAX_SAFE_INTEGER,
     },
     {
       key: "governorates",
       header: "المحافظات",
-      secondary: true,
       render: (r) =>
         r.governorates?.length ? (
           <span className="text-xs text-muted-foreground">
@@ -263,7 +262,6 @@ export default function ServicesPage() {
     {
       key: "workHours",
       header: "أوقات العمل",
-      secondary: true,
       render: (r) => {
         const { from, to } = readHours(r.workHours);
         return from && to ? (
@@ -278,7 +276,6 @@ export default function ServicesPage() {
     {
       key: "flags",
       header: "خصائص",
-      secondary: true,
       render: (r) => (
         <div className="flex flex-wrap gap-1">
           {r.isHomeService ? <Pill tone="info">منزلية</Pill> : null}
@@ -504,41 +501,13 @@ export default function ServicesPage() {
           </Field>
         ) : null}
 
-        <fieldset>
-          <legend className="mb-1.5 text-[13px] font-semibold text-foreground">
-            المحافظات المغطاة
-          </legend>
-          <p className="mb-2 text-xs text-muted-foreground">
-            لا تختر شيئاً ليظهر في محافظته فقط. اختيارك يحدّد أين يظهر في التطبيق — عدا الأطباء، فيظهرون في محافظتهم
-          </p>
-          <div className="flex max-h-36 flex-wrap gap-1.5 overflow-y-auto rounded-xl border border-input p-2">
-            {(governorates ?? []).map((g) => {
-              const on = form.governorates.includes(g.name);
-              return (
-                <button
-                  key={g.id}
-                  type="button"
-                  aria-pressed={on}
-                  onClick={() =>
-                    setForm((f) => ({
-                      ...f,
-                      governorates: on
-                        ? f.governorates.filter((n) => n !== g.name)
-                        : [...f.governorates, g.name],
-                    }))
-                  }
-                  className={`rounded-full px-2.5 py-1 text-xs font-medium transition-colors ${
-                    on
-                      ? "bg-primary text-primary-foreground"
-                      : "bg-muted text-muted-foreground hover:bg-accent"
-                  }`}
-                >
-                  {g.name}
-                </button>
-              );
-            })}
-          </div>
-        </fieldset>
+        <Chips
+          legend="المحافظات المغطاة"
+          hint="لا تختر شيئاً ليظهر في محافظته فقط. اختيارك يحدّد أين يظهر في التطبيق — عدا الأطباء، فيظهرون في محافظتهم"
+          options={(governorates ?? []).map((g) => ({ value: g.name, label: g.name }))}
+          chosen={form.governorates}
+          onToggle={(name) => setForm((f) => ({ ...f, governorates: toggled(f.governorates, name) }))}
+        />
 
         <div className="flex flex-wrap gap-4">
           <Checkbox
@@ -600,6 +569,7 @@ function QuickAction({
       type="button"
       onClick={onClick}
       disabled={disabled}
+      data-more={tone === "positive" ? undefined : true}
       className={`whitespace-nowrap disabled:opacity-50 rounded-lg px-2 py-1.5 text-xs font-medium transition-colors ${tones[tone]}`}
     >
       {children}

@@ -8,7 +8,7 @@ export function PhoneLink({ phone }: { phone: string | null | undefined }) {
   const number = publicPhone(phone);
   if (!number) return null;
   return (
-    <a href={`tel:${number}`} className="block w-fit text-xs text-primary hover:underline" dir="ltr">
+    <a href={`tel:${number}`} className="block w-fit text-xs text-primary hover:underline max-md:py-1.5 max-md:text-sm" dir="ltr">
       {number}
     </a>
   );
@@ -17,7 +17,7 @@ export function PhoneLink({ phone }: { phone: string | null | undefined }) {
 /** To «الملف الطبي» — the allergies, while the patient is on the line. */
 export function MedicalFileLink({ patientId }: { patientId: string }) {
   return (
-    <Link href={`/operations/medical?patient=${patientId}`} className="block w-fit text-xs text-primary hover:underline">
+    <Link href={`/operations/medical?patient=${patientId}`} className="block w-fit text-xs text-primary hover:underline max-md:py-1.5 max-md:text-[13px]">
       الملف الطبي
     </Link>
   );

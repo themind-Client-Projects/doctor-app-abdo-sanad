@@ -6,12 +6,13 @@ import { useAllRows } from "@/hooks/use-all-rows";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
 import { apiFetch, useMutation } from "@/hooks/use-mutation";
 import { DataTable, type Column } from "@/components/data/data-table";
-import { Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
+import { Choices, Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
 import { PageHeader, Pill, type PillTone } from "@/components/data/crud-kit";
 import { SearchableSelect } from "@/components/data/searchable-select";
 import { ShareWhatsAppButton } from "@/components/features/prescriptions/share-buttons";
 import { LineListField } from "@/components/data/line-list-field";
 import { INCOMING_STAGE_LABELS, labelOf } from "@/lib/labels";
+import { COMMON_LAB_TESTS, SUGGESTED_SPECIALTIES } from "@/lib/choices";
 import { formatDateTime } from "@/lib/format";
 import { MEDICATION_FORM_LABELS, RADIOLOGY_EXAM_LABELS } from "@/server/services/referral-forms";
 import {
@@ -115,7 +116,7 @@ const patientName = (d: Doc) => d.order?.patientName ?? d.patient?.name ?? "مر
 /** Opened synchronously from the click, so the browser treats it as the user's. */
 const printUrl = (id: string) => `/prescriptions/${id}/print`;
 
-export function DoctorDocuments({ openNew }: { openNew: boolean }) {
+export function DoctorDocuments() {
   // Every row: the search and filters run here, and only saw the newest hundred.
   const { data, isLoading, error, refetch, complete } = useAllRows<Doc>({
     url: "/api/prescriptions",
@@ -123,7 +124,7 @@ export function DoctorDocuments({ openNew }: { openNew: boolean }) {
   });
   const refresh = useCallback(() => void refetch(), [refetch]);
 
-  const [editing, setEditing] = useState<Doc | "new" | null>(openNew ? "new" : null);
+  const [editing, setEditing] = useState<Doc | "new" | null>(null);
 
   const { mutate: cancel, isPending: cancelling } = useMutation(
     async (id: string) => apiFetch(`/api/prescriptions/${id}/cancel`, { method: "POST", body: "{}" }),
@@ -188,6 +189,7 @@ export function DoctorDocuments({ openNew }: { openNew: boolean }) {
       {
         key: "status",
         header: "الحالة",
+        phone: (d) => (d.progress?.rejectReason ? "line" : "badge"),
         render: (d) => (
           <div className="space-y-1">
             <Pill tone={STATE_TONE[d.progress?.state ?? "awaiting"] ?? "neutral"}>{stateLabel(d)}</Pill>
@@ -335,43 +337,6 @@ type Exam = { exam: string; region: string };
 const BLANK_MED: Med = { name: "", dose: "", form: "", route: "", duration: "" };
 const blankMed = (m: Med) => Object.values(m).every((v) => !v.trim());
 const BLANK_EXAM: Exam = { exam: "", region: "" };
-
-/**
- * «قائمة اختيار التحاليل المطلوبة» (#21) — the common panels as one-tap
- * choices, with a free line for anything else. The owner did not supply the
- * list; this one is the routine outpatient set and is only a shortcut — any
- * test can still be typed.
- */
-const COMMON_TESTS = [
-  "CBC — تحليل دم شامل",
-  "FBS — سكر صائم",
-  "HbA1c — السكر التراكمي",
-  "Lipid profile — الدهون",
-  "Urea & Creatinine — وظائف الكلى",
-  "LFT — وظائف الكبد",
-  "TSH — الغدة الدرقية",
-  "Vitamin D",
-  "CRP",
-  "ESR",
-  "Ferritin",
-  "GUE — تحليل البول",
-];
-
-/** The owner's twelve specialties (#50), offered as suggestions. */
-const SPECIALTIES = [
-  "طب عام",
-  "باطنية وقلبية",
-  "أطفال",
-  "نسائية وتوليد",
-  "جراحة عامة",
-  "عظام ومفاصل",
-  "عيون",
-  "أنف وأذن وحنجرة",
-  "جلدية وتجميل",
-  "أسنان",
-  "بولية",
-  "نفسية وعصبية",
-];
 
 function DocumentDialog({ draft, onClose, onDone }: { draft: Doc | null; onClose: () => void; onDone: () => void }) {
   const initial = draft ? readBody(draft.kind, draft.medications, draft.details) : null;
@@ -560,7 +525,7 @@ function DocumentDialog({ draft, onClose, onDone }: { draft: Doc | null; onClose
     <FormDialog
       open
       title={draft ? "إكمال المسودة" : "وصفة جديدة"}
-      description="نموذج واحد لكل الأنواع — صالحة ٣٠ يوماً من تاريخ الإرسال"
+      description="نموذج واحد لكل الأنواع — صالحة 30 يوماً من تاريخ الإرسال"
       onClose={onClose}
       onSubmit={() => void send()}
       isPending={sending}
@@ -608,7 +573,7 @@ function DocumentDialog({ draft, onClose, onDone }: { draft: Doc | null; onClose
                 setKind(k);
                 setRecipientId("");
               }}
-              className={`rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors ${
+              className={`tap rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors ${
                 kind === k
                   ? "border-primary bg-primary text-primary-foreground"
                   : "border-border text-foreground hover:bg-accent"
@@ -627,7 +592,7 @@ function DocumentDialog({ draft, onClose, onDone }: { draft: Doc | null; onClose
           <fieldset>
             <legend className="mb-1.5 text-[13px] font-semibold text-foreground">التحاليل المطلوبة</legend>
             <div className="flex flex-wrap gap-1.5">
-              {COMMON_TESTS.map((t) => {
+              {COMMON_LAB_TESTS.map((t) => {
                 const on = tests.includes(t);
                 return (
                   <button
@@ -635,7 +600,7 @@ function DocumentDialog({ draft, onClose, onDone }: { draft: Doc | null; onClose
                     type="button"
                     aria-pressed={on}
                     onClick={() => setTests(on ? tests.filter((x) => x !== t) : [...tests, t])}
-                    className={`rounded-full border px-2.5 py-1 text-xs transition-colors ${
+                    className={`tap rounded-full border px-2.5 py-1 text-xs transition-colors max-md:px-3.5 ${
                       on ? "border-primary bg-primary/10 text-primary" : "border-border text-muted-foreground hover:bg-accent"
                     }`}
                   >
@@ -649,8 +614,8 @@ function DocumentDialog({ draft, onClose, onDone }: { draft: Doc | null; onClose
             id="doc-lab-other"
             label="تحاليل أخرى"
             hint="تحليل في كل سطر"
-            items={tests.filter((t) => !COMMON_TESTS.includes(t))}
-            onChange={(other) => setTests([...tests.filter((t) => COMMON_TESTS.includes(t)), ...other])}
+            items={tests.filter((t) => !COMMON_LAB_TESTS.includes(t))}
+            onChange={(other) => setTests([...tests.filter((t) => COMMON_LAB_TESTS.includes(t)), ...other])}
           />
         </>
       ) : null}
@@ -659,10 +624,10 @@ function DocumentDialog({ draft, onClose, onDone }: { draft: Doc | null; onClose
         <div className="space-y-2">
           <p className="text-[13px] font-semibold text-foreground">الفحوصات والمنطقة المطلوب تصويرها</p>
           {exams.map((e, i) => (
-            <div key={i} className="flex gap-2">
+            <div key={i} className="flex gap-2 max-md:flex-wrap">
               <select
                 aria-label={`نوع الفحص ${i + 1}`}
-                className={`${fieldClass} flex-1`}
+                className={`${fieldClass} md:flex-1`}
                 value={e.exam}
                 onChange={(ev) => setExams(exams.map((x, j) => (j === i ? { ...x, exam: ev.target.value } : x)))}
               >
@@ -675,7 +640,7 @@ function DocumentDialog({ draft, onClose, onDone }: { draft: Doc | null; onClose
               </select>
               <input
                 aria-label={`المنطقة ${i + 1}`}
-                className={`${fieldClass} flex-1`}
+                className={`${fieldClass} min-w-0 flex-1`}
                 placeholder="المنطقة — مثال: الركبة اليسرى"
                 value={e.region}
                 maxLength={160}
@@ -686,7 +651,7 @@ function DocumentDialog({ draft, onClose, onDone }: { draft: Doc | null; onClose
                   type="button"
                   aria-label={`حذف الفحص ${i + 1}`}
                   onClick={() => setExams(exams.filter((_, j) => j !== i))}
-                  className="rounded-lg border border-border px-2 text-muted-foreground hover:bg-accent"
+                  className="min-w-11 rounded-lg border border-border px-2 text-muted-foreground hover:bg-accent [&>svg]:mx-auto md:min-w-0"
                 >
                   <Trash2 size={14} />
                 </button>
@@ -696,7 +661,7 @@ function DocumentDialog({ draft, onClose, onDone }: { draft: Doc | null; onClose
           <button
             type="button"
             onClick={() => setExams([...exams, { ...BLANK_EXAM }])}
-            className="flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+            className="tap flex items-center gap-1 text-xs font-medium text-primary hover:underline"
           >
             <Plus size={14} /> فحص آخر
           </button>
@@ -727,7 +692,7 @@ function DocumentDialog({ draft, onClose, onDone }: { draft: Doc | null; onClose
               onChange={(e) => setSpecialty(e.target.value)}
             />
             <datalist id="doc-specialties">
-              {SPECIALTIES.map((s) => (
+              {SUGGESTED_SPECIALTIES.map((s) => (
                 <option key={s} value={s} />
               ))}
             </datalist>
@@ -800,20 +765,17 @@ function DocumentDialog({ draft, onClose, onDone }: { draft: Doc | null; onClose
         />
       </Field>
 
-      <fieldset className="space-y-2 rounded-xl border border-border p-3">
-        <legend className="px-1 text-[13px] font-semibold text-foreground">الإرسال إلى</legend>
-        {routes.map((r) => (
-          <label key={r} className="flex items-center gap-2 text-sm text-foreground">
-            <input
-              type="radio"
-              name="doc-route"
-              className="h-4 w-4 accent-primary"
-              checked={route === r}
-              onChange={() => setVia(r)}
-            />
-            {r === "DIRECT" ? (kind === "PHARMACY" ? "صيدلية محددة" : "قسم داخل مجمعك") : ROUTE_LABELS[r]}
-          </label>
-        ))}
+      <div className="space-y-2">
+        <Choices
+          name="doc-route"
+          legend="الإرسال إلى"
+          value={route}
+          onChange={setVia}
+          options={routes.map((r) => ({
+            key: r,
+            label: r === "DIRECT" ? (kind === "PHARMACY" ? "صيدلية محددة" : "قسم داخل مجمعك") : ROUTE_LABELS[r],
+          }))}
+        />
         {route === "DIRECT" ? (
           <SearchableSelect
             id="doc-recipient"
@@ -826,7 +788,7 @@ function DocumentDialog({ draft, onClose, onDone }: { draft: Doc | null; onClose
             disabled={recipientsLoading}
           />
         ) : null}
-      </fieldset>
+      </div>
     </FormDialog>
   );
 }
@@ -843,10 +805,11 @@ function MedicineRows({ value, onChange }: { value: Med[]; onChange: (next: Med[
       <p className="text-[13px] font-semibold text-foreground">الأدوية</p>
       {value.map((m, i) => (
         <div key={i} className="space-y-2 rounded-xl border border-border p-3">
-          <div className="flex gap-2">
+          {/* A name to a line of its own on a phone: a half-seen one is a wrong drug. */}
+          <div className="flex gap-2 max-md:flex-col">
             <input
               aria-label={`اسم الدواء ${i + 1}`}
-              className={`${fieldClass} flex-[2]`}
+              className={`${fieldClass} md:flex-[2]`}
               placeholder="اسم الدواء والتركيز *"
               value={m.name}
               maxLength={160}
@@ -854,17 +817,17 @@ function MedicineRows({ value, onChange }: { value: Med[]; onChange: (next: Med[
             />
             <input
               aria-label={`الجرعة ${i + 1}`}
-              className={`${fieldClass} flex-1`}
+              className={`${fieldClass} md:flex-1`}
               placeholder="الجرعة (اختياري)"
               value={m.dose}
               maxLength={80}
               onChange={(e) => set(i, { dose: e.target.value })}
             />
           </div>
-          <div className="flex gap-2">
+          <div className="grid grid-cols-2 gap-2 md:flex">
             <select
               aria-label={`الشكل ${i + 1}`}
-              className={`${fieldClass} flex-1`}
+              className={`${fieldClass} max-md:col-span-2 md:flex-1`}
               value={m.form}
               onChange={(e) => set(i, { form: e.target.value })}
             >
@@ -896,7 +859,7 @@ function MedicineRows({ value, onChange }: { value: Med[]; onChange: (next: Med[
             <button
               type="button"
               onClick={() => onChange(value.filter((_, j) => j !== i))}
-              className="text-xs text-muted-foreground hover:text-destructive"
+              className="tap text-xs text-muted-foreground hover:text-destructive"
             >
               حذف الدواء
             </button>
@@ -906,7 +869,7 @@ function MedicineRows({ value, onChange }: { value: Med[]; onChange: (next: Med[
       <button
         type="button"
         onClick={() => onChange([...value, { ...BLANK_MED }])}
-        className="flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+        className="tap flex items-center gap-1 text-xs font-medium text-primary hover:underline"
       >
         <Plus size={14} /> دواء آخر
       </button>

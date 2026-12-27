@@ -1,7 +1,7 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect } from "react";
+import { usePathname, useSearchParams } from "next/navigation";
 import { ArrowRight, Route } from "lucide-react";
 import { useServerFilters } from "@/hooks/use-server-filters";
 import { useWorklist } from "@/hooks/use-worklist";
@@ -43,13 +43,20 @@ export default function TrackingPage() {
 }
 
 function TrackingView() {
-  const linked = useSearchParams().get("order");
-  const [selectedId, setSelectedId] = useState<string | null>(linked);
+  // The address holds the open order: on a phone it covers the list, and the
+  // phone's own «رجوع» has to close it rather than leave the screen.
+  const selectedId = useSearchParams().get("order");
+  const pathname = usePathname();
+  const select = (id: string | null) => {
+    const to = id ? `${pathname}?order=${id}` : pathname;
+    if (id && selectedId) window.history.replaceState(null, "", to);
+    else window.history.pushState(null, "", to);
+  };
 
-  // The user can come back to this route with another id.
+  // Opened from far down the list, the order would start at its middle.
   useEffect(() => {
-    if (linked) setSelectedId(linked);
-  }, [linked]);
+    if (selectedId && window.innerWidth < 1024) window.scrollTo({ top: 0 });
+  }, [selectedId]);
 
   const filters = useServerFilters(FILTERS);
   const { status, q, owner } = filters.params;
@@ -65,7 +72,9 @@ function TrackingView() {
 
   return (
     <div className="space-y-5">
-      <PageHeader title="متابعة التنفيذ" subtitle="مراحل كل طلب من الإنشاء حتى الاكتمال" icon={Route} />
+      <div className={selectedId ? "hidden lg:block" : ""}>
+        <PageHeader title="متابعة التنفيذ" subtitle="مراحل كل طلب من الإنشاء حتى الاكتمال" icon={Route} />
+      </div>
 
       <div className={selectedId ? "hidden lg:block" : ""}>
         <ServerFilterBar
@@ -96,7 +105,7 @@ function TrackingView() {
                 <li key={order.id}>
                   <button
                     type="button"
-                    onClick={() => setSelectedId(order.id)}
+                    onClick={() => select(order.id)}
                     aria-pressed={selectedId === order.id}
                     className={`w-full rounded-xl border p-4 text-start transition-colors ${
                       selectedId === order.id
@@ -129,8 +138,8 @@ function TrackingView() {
             <>
               <button
                 type="button"
-                onClick={() => setSelectedId(null)}
-                className="mb-3 inline-flex items-center gap-1.5 text-sm font-medium text-primary lg:hidden"
+                onClick={() => select(null)}
+                className="tap mb-1 inline-flex items-center gap-1.5 text-sm font-medium text-primary lg:hidden"
               >
                 <ArrowRight size={15} aria-hidden />
                 كل الطلبات

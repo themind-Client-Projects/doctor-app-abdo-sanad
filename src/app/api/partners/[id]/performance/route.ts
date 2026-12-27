@@ -11,7 +11,7 @@ export const GET = withAuth<Ctx>({ roles: ROLES.OPERATIONS }, async (req, { para
 
   const partner = await prisma.partner.findUnique({
     where: { id },
-    select: { rating: true, totalTasks: true },
+    select: { rating: true },
   });
   if (!partner) return fail(ErrorCode.NOT_FOUND, 404, "الشريك غير موجود", { requestId });
 

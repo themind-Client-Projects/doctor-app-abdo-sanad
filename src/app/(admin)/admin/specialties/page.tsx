@@ -140,7 +140,6 @@ export default function SpecialtiesPage() {
     {
       key: "sortOrder",
       header: "الترتيب",
-      secondary: true,
       align: "end",
       render: (r) => formatNumber(r.sortOrder),
       sortValue: (r) => r.sortOrder,
@@ -148,6 +147,7 @@ export default function SpecialtiesPage() {
     {
       key: "isActive",
       header: "الحالة",
+      phone: "badge",
       render: (r) => (
         <Pill tone={r.isActive ? "positive" : "neutral"}>{r.isActive ? "ظاهر" : "مخفي"}</Pill>
       ),

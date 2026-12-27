@@ -6,10 +6,12 @@ import {
   ChevronRight,
   ChevronsUpDown,
   Loader2,
+  MoreHorizontal,
   Search,
+  SlidersHorizontal,
   X,
 } from "lucide-react";
-import { memo, useCallback, useDeferredValue, useEffect, useId, useMemo, useState } from "react";
+import { isValidElement, memo, useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { arabicWords, matchesArabic } from "@/lib/arabic-search";
 
 /**
@@ -22,9 +24,11 @@ import { arabicWords, matchesArabic } from "@/lib/arabic-search";
  *
  * Three defects it fixes by construction, all of which shipped in the old
  * hand-rolled tables:
- *  - the body **scrolls** horizontally. 18 of 20 tables sat inside
- *    `overflow-hidden`, which CLIPPED columns with no scroll affordance and
- *    silently hid data on narrow screens;
+ *  - no column is lost on a narrow screen. 18 of 20 tables sat inside
+ *    `overflow-hidden`, which CLIPPED columns; the scrolling that replaced it
+ *    left the row's buttons — «موافق» among them — off the edge of a phone.
+ *    Below `md` each row is a card instead: the same `<table>`, laid out by CSS,
+ *    so nothing is rendered twice;
  *  - it renders `error` as an error. Screens destructured only
  *    `{data, isLoading}`, so a 401 or a 500 looked exactly like an empty list;
  *  - long lists paginate, so a partner with 800 transactions does not mount
@@ -36,13 +40,21 @@ import { arabicWords, matchesArabic } from "@/lib/arabic-search";
  * every cell.
  */
 
+type PhonePlace = "title" | "badge" | "line" | "block" | "hide";
+
 export type Column<T> = {
   key: string;
   header: string;
   /** Defaults to `String(row[key])`. */
   render?: (row: T) => React.ReactNode;
-  /** Hidden below `md` — use for secondary columns on narrow screens. */
-  secondary?: boolean;
+  /**
+   * Where the column stands in the phone's card. The first is the `title`
+   * unless another says so; the rest are a labelled `line` each.
+   *  - `badge`  beside the title — a status
+   *  - `block`  the full width, without a label
+   *  - `hide`   said elsewhere in the card, or nothing to say for this row
+   */
+  phone?: PhonePlace | ((row: T) => PhonePlace);
   align?: "start" | "end";
   /** Value to sort on. Provide to make the header clickable. */
   sortValue?: (row: T) => string | number;
@@ -70,6 +82,7 @@ export function DataTable<T extends { id: string }>({
   filters,
   emptyMessage = "لا توجد بيانات بعد",
   actions,
+  phoneActions,
   toolbar,
   pageSize = PAGE_SIZE,
   initialQuery = "",
@@ -87,6 +100,8 @@ export function DataTable<T extends { id: string }>({
   filters?: FilterDef<T>[];
   emptyMessage?: string;
   actions?: (row: T) => React.ReactNode;
+  /** The card's buttons, for a table that keeps its own inside the columns. */
+  phoneActions?: (row: T) => React.ReactNode;
   toolbar?: React.ReactNode;
   pageSize?: number;
   /**
@@ -104,6 +119,9 @@ export function DataTable<T extends { id: string }>({
   const [active, setActive] = useState<Record<string, string>>({});
   const [sort, setSort] = useState<{ key: string; dir: "asc" | "desc" } | null>(null);
   const [page, setPage] = useState(1);
+  // On a phone the dropdowns wait behind «تصفية»: open, they push the first
+  // row below the fold.
+  const [showFilters, setShowFilters] = useState(false);
 
   // Keeps typing responsive: the input updates immediately, the (potentially
   // large) filter pass runs against the deferred value.
@@ -160,18 +178,29 @@ export function DataTable<T extends { id: string }>({
     );
   }, []);
 
-  const hasFilterApplied = query.trim() !== "" || Object.values(active).some(Boolean);
+  const filterCount = Object.values(active).filter(Boolean).length;
+  const hasFilterApplied = query.trim() !== "" || filterCount > 0;
   const clearAll = useCallback(() => {
     setQuery("");
     setActive({});
   }, []);
 
+  // The header a table is sorted by is not on a phone; its choices are.
+  const sortable = columns.filter((c) => c.sortValue);
+  // Not under a server's own filter bar: a second «تصفية» there, over one page.
+  const canSort = sortable.length > 0 && (rows?.length ?? 0) > 5 && Boolean(searchable || filters?.length);
+  const hasDrawer = Boolean(filters?.length) || canSort;
+
   return (
-    <div className="rounded-2xl border border-border bg-card">
-      {(searchable || filters?.length || toolbar) && (
-        <div className="flex flex-col gap-3 border-b border-border p-3 lg:flex-row lg:items-center">
+    <div className="md:rounded-2xl md:border md:border-border md:bg-card">
+      {(searchable || filters?.length || toolbar || canSort) && (
+        <div
+          className={`flex flex-wrap items-center gap-2 max-md:mb-3 md:gap-3 md:border-b md:border-border md:p-3 lg:flex-nowrap ${
+            searchable || filters?.length || toolbar ? "" : "md:hidden"
+          }`}
+        >
           {searchable ? (
-            <div className="relative min-w-0 flex-1">
+            <div className="relative min-w-0 flex-1 md:basis-full lg:basis-0">
               <label htmlFor={`${uid}-search`} className="sr-only">
                 {searchPlaceholder}
               </label>
@@ -186,15 +215,41 @@ export function DataTable<T extends { id: string }>({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={searchPlaceholder}
-                className="h-10 w-full rounded-xl border border-input bg-background pe-9 ps-3 text-sm outline-none transition-shadow placeholder:text-muted-foreground/70 focus:border-primary/40 focus:ring-4 focus:ring-primary/10"
+                className="h-11 w-full rounded-xl border border-input bg-card text-ellipsis pe-9 ps-3 text-sm outline-none transition-shadow md:h-10 md:bg-background placeholder:text-muted-foreground/70 focus:border-primary/40 focus:ring-4 focus:ring-primary/10"
               />
             </div>
           ) : null}
 
-          {filters?.length ? (
-            <div className="flex flex-wrap items-center gap-2">
-              {filters.map((f) => (
-                <div key={f.key}>
+          {hasDrawer ? (
+            <button
+              type="button"
+              onClick={() => setShowFilters((v) => !v)}
+              aria-expanded={showFilters}
+              className={`inline-flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl border bg-card px-3.5 text-sm font-medium md:hidden ${
+                searchable ? "" : "flex-1"
+              } ${filterCount > 0 || showFilters ? "border-primary/50 text-primary" : "border-input text-foreground"}`}
+            >
+              <SlidersHorizontal size={16} aria-hidden="true" />
+              تصفية
+              {filterCount > 0 ? (
+                <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1 text-xs font-bold text-primary-foreground">
+                  {filterCount}
+                </span>
+              ) : null}
+            </button>
+          ) : null}
+
+          {hasDrawer ? (
+            <div
+              className={`${
+                showFilters ? "grid" : "hidden"
+              } basis-full grid-cols-2 items-center gap-2 md:basis-auto md:flex-wrap ${
+                // The sort is a phone's: alone, it leaves nothing here but a gap.
+                filters?.length || hasFilterApplied ? "md:flex" : "md:hidden"
+              }`}
+            >
+              {filters?.map((f) => (
+                <div key={f.key} className="min-w-0">
                   <label htmlFor={`${uid}-${f.key}`} className="sr-only">
                     {f.label}
                   </label>
@@ -204,7 +259,7 @@ export function DataTable<T extends { id: string }>({
                     onChange={(e) =>
                       setActive((a) => ({ ...a, [f.key]: e.target.value }))
                     }
-                    className={`h-10 rounded-xl border bg-background px-3 text-sm outline-none transition-colors focus:border-primary/40 focus:ring-4 focus:ring-primary/10 ${
+                    className={`${selectClass} ${
                       active[f.key]
                         ? "border-primary/50 text-foreground"
                         : "border-input text-muted-foreground"
@@ -219,11 +274,33 @@ export function DataTable<T extends { id: string }>({
                   </select>
                 </div>
               ))}
+              {canSort ? (
+                <div className="min-w-0 md:hidden">
+                  <label htmlFor={`${uid}-sort`} className="sr-only">
+                    الترتيب
+                  </label>
+                  <select
+                    id={`${uid}-sort`}
+                    value={sort ? `${sort.key}:${sort.dir}` : ""}
+                    onChange={(e) => {
+                      const [key, dir] = e.target.value.split(":");
+                      setSort(key ? { key, dir: dir === "desc" ? "desc" : "asc" } : null);
+                    }}
+                    className={`${selectClass} ${sort ? "border-primary/50 text-foreground" : "border-input text-muted-foreground"}`}
+                  >
+                    <option value="">الترتيب</option>
+                    {sortable.flatMap((c) => [
+                      <option key={`${c.key}:asc`} value={`${c.key}:asc`}>{`${c.header} ↑`}</option>,
+                      <option key={`${c.key}:desc`} value={`${c.key}:desc`}>{`${c.header} ↓`}</option>,
+                    ])}
+                  </select>
+                </div>
+              ) : null}
               {hasFilterApplied ? (
                 <button
                   type="button"
                   onClick={clearAll}
-                  className="inline-flex h-10 items-center gap-1 rounded-xl px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                  className="inline-flex h-11 items-center justify-center gap-1 rounded-xl px-2.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground md:h-10 md:text-xs"
                 >
                   <X size={14} />
                   مسح
@@ -232,12 +309,12 @@ export function DataTable<T extends { id: string }>({
             </div>
           ) : null}
 
-          {toolbar ? <div className="flex items-center gap-2">{toolbar}</div> : null}
+          {toolbar ? <div className="flex items-center gap-2 max-md:basis-full">{toolbar}</div> : null}
         </div>
       )}
 
       {error ? (
-        <div className="flex flex-col items-center gap-3 p-10 text-center">
+        <div className="flex flex-col items-center gap-3 p-10 text-center max-md:rounded-2xl max-md:border max-md:border-border max-md:bg-card">
           <AlertCircle size={20} className="text-destructive" aria-hidden="true" />
           <p className="text-sm text-destructive">
             {typeof error === "string" ? error : "تعذّر تحميل البيانات"}
@@ -253,19 +330,20 @@ export function DataTable<T extends { id: string }>({
           ) : null}
         </div>
       ) : isLoading ? (
-        <div className="flex items-center justify-center gap-2 p-10 text-sm text-muted-foreground">
+        <div className="flex items-center justify-center gap-2 p-10 text-sm text-muted-foreground max-md:rounded-2xl max-md:border max-md:border-border max-md:bg-card">
           <Loader2 size={16} className="animate-spin" aria-hidden="true" />
           جاري التحميل...
         </div>
       ) : paged.length === 0 ? (
-        <p className="p-10 text-center text-sm text-muted-foreground">
+        <p className="p-10 text-center text-sm text-muted-foreground max-md:rounded-2xl max-md:border max-md:border-border max-md:bg-card">
           {hasFilterApplied ? "لا نتائج مطابقة" : emptyMessage}
         </p>
       ) : (
-        // Scrolls rather than clips — a 7-column table cannot fit a phone.
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[640px] text-sm">
-            <thead>
+        // From `md` up it scrolls rather than clips; below it there is no table
+        // to scroll — `block` all the way down, and each row a card.
+        <div className="md:overflow-x-auto">
+          <table className="w-full text-sm max-md:block md:min-w-[640px]">
+            <thead className="max-md:hidden">
               <tr className="border-b border-border text-xs text-muted-foreground">
                 {columns.map((c) => (
                   <th
@@ -278,9 +356,9 @@ export function DataTable<T extends { id: string }>({
                           : "descending"
                         : undefined
                     }
-                    className={`px-4 py-2.5 font-medium ${
+                    className={`px-3 py-2.5 font-medium md:px-2 min-[1400px]:px-3 md:first:ps-4 md:last:pe-4 ${
                       c.align === "end" ? "text-end" : "text-start"
-                    } ${c.secondary ? "hidden md:table-cell" : ""}`}
+                    }`}
                   >
                     {c.sortValue ? (
                       <button
@@ -299,15 +377,15 @@ export function DataTable<T extends { id: string }>({
                   </th>
                 ))}
                 {actions ? (
-                  <th scope="col" className="px-4 py-2.5 text-end font-medium">
+                  <th scope="col" className="px-3 py-2.5 md:px-2 min-[1400px]:px-3 text-end font-medium md:last:pe-4">
                     إجراءات
                   </th>
                 ) : null}
               </tr>
             </thead>
-            <tbody className="divide-y divide-border">
+            <tbody className="max-md:block max-md:space-y-3 md:divide-y md:divide-border">
               {paged.map((row) => (
-                <Row key={row.id} row={row} columns={columns} actions={actions} />
+                <Row key={row.id} row={row} columns={columns} actions={actions} phoneActions={phoneActions} />
               ))}
             </tbody>
           </table>
@@ -315,7 +393,7 @@ export function DataTable<T extends { id: string }>({
       )}
 
       {!isLoading && !error && sorted.length > 0 ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-2.5 text-xs text-muted-foreground">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-1 py-3 text-xs text-muted-foreground md:border-t md:border-border md:px-4 md:py-2.5">
           <span>
             {sorted.length === (rows ?? []).length
               ? `${sorted.length} سجل`
@@ -352,37 +430,124 @@ export function DataTable<T extends { id: string }>({
 
 /* --------------------------------- row ---------------------------------- */
 
+const selectClass =
+  "h-11 w-full rounded-xl border bg-card px-3 text-sm outline-none transition-colors focus:border-primary/40 focus:ring-4 focus:ring-primary/10 md:h-10 md:w-auto md:bg-background";
+
+/** «—» and nothing at all: a table needs the cell, a card does not need the line. */
+function isBlank(node: React.ReactNode): boolean {
+  if (node === null || node === undefined || node === false || node === "" || node === "—") return true;
+  if (Array.isArray(node)) return node.every(isBlank);
+  return isValidElement<{ children?: React.ReactNode }>(node) && typeof node.type === "string" && node.props.children !== undefined
+    ? isBlank(node.props.children)
+    : false;
+}
+
+const PLACE: Record<PhonePlace, string> = {
+  title: "max-md:order-1 max-md:block max-md:min-w-0 max-md:flex-1 max-md:p-0 max-md:text-[15px]",
+  badge: "max-md:order-2 max-md:block max-md:shrink-0 max-md:p-0",
+  // The label keeps its own column, so the eye runs down the values.
+  line: "phone-line max-md:order-3 max-md:grid max-md:basis-full max-md:grid-cols-[5.5rem_minmax(0,1fr)] max-md:items-start max-md:gap-2 max-md:p-0 max-md:text-start",
+  block: "phone-line max-md:order-3 max-md:block max-md:basis-full max-md:p-0 max-md:text-start",
+  hide: "max-md:hidden",
+};
+
 // Memoized so a parent re-render (dialog open, toast, poll) does not re-run
 // every cell's `render` for every visible row.
 const Row = memo(function Row<T extends { id: string }>({
   row,
   columns,
   actions,
+  phoneActions,
 }: {
   row: T;
   columns: Column<T>[];
   actions?: (row: T) => React.ReactNode;
+  phoneActions?: (row: T) => React.ReactNode;
 }) {
+  const hasTitle = columns.some((c) => c.phone === "title");
+  const own = actions?.(row);
+  const onPhone = phoneActions?.(row);
   return (
-    <tr className="transition-colors hover:bg-muted/40">
-      {columns.map((c) => (
-        <td
-          key={c.key}
-          className={`px-4 py-3 ${c.align === "end" ? "text-end" : "text-start"} ${
-            c.secondary ? "hidden md:table-cell" : ""
+    <tr className="transition-colors hover:bg-muted/40 max-md:flex max-md:flex-wrap max-md:items-start max-md:gap-x-3 max-md:gap-y-2 max-md:rounded-2xl max-md:border max-md:border-border max-md:bg-card max-md:p-4 max-md:shadow-sm max-md:hover:bg-card">
+      {columns.map((c, i) => {
+        const content = c.render ? c.render(row) : String((row as Record<string, unknown>)[c.key] ?? "—");
+        const asked = typeof c.phone === "function" ? c.phone(row) : c.phone;
+        const place: PhonePlace = asked ?? (i === 0 && !hasTitle ? "title" : "line");
+        return (
+          <td
+            key={c.key}
+            // Digits and codes run left to right; they still line up with the rest.
+            className={`px-3 py-3 md:px-2 min-[1400px]:px-3 md:first:ps-4 md:last:pe-4 ${c.align === "end" ? "text-end max-md:[&_[dir=ltr]]:text-right" : "text-start [&_[dir=ltr]]:text-right"} ${
+              PLACE[place !== "title" && isBlank(content) ? "hide" : place]
+            }`}
+          >
+            {place === "line" ? (
+              <span className="pt-0.5 text-xs text-muted-foreground md:hidden">{c.header}</span>
+            ) : null}
+            {/* One child beside the label, whatever the cell renders. */}
+            <div className="min-w-0 md:contents">{content}</div>
+          </td>
+        );
+      })}
+      {actions || !isBlank(onPhone) ? (
+        <ActionsCell
+          className={`px-3 py-3 text-end md:px-2 min-[1400px]:px-3 md:last:pe-4 ${actions ? "" : "md:hidden"} ${
+            isBlank(own) && isBlank(onPhone) ? "max-md:hidden" : CARD_ACTIONS
           }`}
         >
-          {c.render ? c.render(row) : String((row as Record<string, unknown>)[c.key] ?? "—")}
-        </td>
-      ))}
-      {actions ? <td className="px-4 py-3 text-end">{actions(row)}</td> : null}
+          {isBlank(onPhone) ? null : <div className="phone-actions md:hidden">{onPhone}</div>}
+          {own}
+        </ActionsCell>
+      ) : null}
     </tr>
   );
 }) as <T extends { id: string }>(props: {
   row: T;
   columns: Column<T>[];
   actions?: (row: T) => React.ReactNode;
+  phoneActions?: (row: T) => React.ReactNode;
 }) => React.ReactElement;
+
+/**
+ * On a phone a card shows the two buttons of its day; the others wait under
+ * «⋯». An invoice had five, with a red «حذف» across the whole card.
+ *
+ * What waits is marked `data-more` by the button itself — deleting always is —
+ * or is whatever comes after the second. Read from the page, not from props:
+ * a row's buttons change with its state, and some bring their own dialog.
+ */
+function ActionsCell({ className, children }: { className: string; children: React.ReactNode }) {
+  const cell = useRef<HTMLTableCellElement>(null);
+  const [open, setOpen] = useState(false);
+  useLayoutEffect(() => {
+    const all = [...(cell.current?.querySelectorAll<HTMLElement>("button, a") ?? [])].filter(
+      (e) => !e.closest("[role=dialog], .rest-toggle, .hidden, [class*='max-md:hidden'], [class*='max-md:!hidden']")
+    );
+    const plain = all.filter((e) => !("more" in e.dataset));
+    const shown = plain.length === all.length && all.length <= 3 ? all : (plain.length ? plain : all).slice(0, 2);
+    for (const e of all) e.toggleAttribute("data-rest", !shown.includes(e));
+    cell.current?.toggleAttribute("data-has-rest", shown.length < all.length);
+  });
+  return (
+    <td ref={cell} className={className} data-open={open || undefined}>
+      {children}
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        aria-label={open ? "إخفاء بقية الإجراءات" : "بقية الإجراءات"}
+        className="rest-toggle text-muted-foreground md:!hidden"
+      >
+        <MoreHorizontal size={18} aria-hidden="true" />
+      </button>
+      <span className="rest-break" aria-hidden="true" />
+    </td>
+  );
+}
+
+/** Full width at the foot of the card; `phone-actions` makes them a thumb's size. */
+const CARD_ACTIONS =
+  "phone-actions max-md:order-4 max-md:mt-1 max-md:basis-full max-md:border-t max-md:border-border max-md:p-0 max-md:pt-3";
 
 function PageButton({
   onClick,
@@ -401,7 +566,7 @@ function PageButton({
       onClick={onClick}
       disabled={disabled}
       aria-label={label}
-      className="rounded-lg border border-border p-1.5 text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-40"
+      className="flex h-11 w-11 items-center justify-center rounded-lg border border-border text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-40 md:h-7 md:w-7"
     >
       {children}
     </button>

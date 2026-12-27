@@ -138,3 +138,5 @@ export const DELETE = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params
   });
   return ok({ message: "تم حذف العرض" }, { requestId });
 });
+
+export { updateCampaignSchema };

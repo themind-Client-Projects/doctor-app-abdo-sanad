@@ -11,7 +11,6 @@ import { Timeline, type LadderStep } from "@/components/shared/timeline";
 import { PhoneLink } from "@/components/features/clinical/patient-cell";
 import { OrderRequestDetails, hasRequestDetails } from "@/components/features/orders/order-request-details";
 import { OrderDialogs, type OrderDialog } from "@/components/features/orders/order-dialogs";
-import { TRIP_LABELS } from "@/components/features/orders/trip-destination-dialog";
 import {
   OrderStatusPill,
   PaymentPill,
@@ -30,6 +29,7 @@ import {
   SERVICE_TYPE_LABELS,
   labelOf,
 } from "@/lib/labels";
+import { TRIP_TYPE_LABELS } from "@/lib/choices";
 import { formatCurrency, formatDate, formatDateTime } from "@/lib/format";
 import { publicPhone } from "@/lib/phone";
 import type { TripType } from "@/lib/trip-fields";
@@ -154,7 +154,7 @@ export function OrderPanel({ orderId, onChanged }: { orderId: string; onChanged:
       </div>
 
       {can.live ? (
-        <div className="mt-3 flex flex-wrap gap-2">
+        <div className="phone-actions mt-3 flex flex-wrap gap-2">
           {can.canAccept && order.visit !== "closed" ? (
             <button type="button" className={PRIMARY} disabled={busy} onClick={() => void actions.accept(order.id)}>
               قبول
@@ -208,7 +208,7 @@ export function OrderPanel({ orderId, onChanged }: { orderId: string; onChanged:
         {order.serviceType === "TAXI" ? (
           <Row label="الوجهة">
             {[order.destinationGovernorate, order.destinationArea, order.destinationLandmark].filter(Boolean).join(" - ") || "لم تُحدَّد"}
-            {order.tripType ? ` (${TRIP_LABELS[order.tripType as TripType] ?? order.tripType})` : ""}
+            {order.tripType ? ` (${TRIP_TYPE_LABELS[order.tripType as TripType] ?? order.tripType})` : ""}
             {order.companionServices ? <span className="block text-xs text-muted-foreground">{order.companionServices}</span> : null}
           </Row>
         ) : null}
@@ -226,7 +226,7 @@ export function OrderPanel({ orderId, onChanged }: { orderId: string; onChanged:
                 type="button"
                 onClick={() => setPricing(true)}
                 disabled={busy}
-                className="inline-flex items-center gap-1 rounded-lg bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary transition-colors hover:bg-primary/20 disabled:opacity-40"
+                className="tap inline-flex items-center gap-1 rounded-lg bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary transition-colors hover:bg-primary/20 disabled:opacity-40"
               >
                 <BadgeDollarSign size={12} aria-hidden />
                 {priced ? "إعادة التسعير" : "تسعير الطلب"}
@@ -264,7 +264,7 @@ export function OrderPanel({ orderId, onChanged }: { orderId: string; onChanged:
       <section className="mt-4 border-t border-border pt-4">
         <div className="mb-2 flex items-center justify-between gap-2">
           <h3 className="text-xs font-semibold text-foreground">منفّذو الطلب</h3>
-          <Link href={`/operations/calls?order=${order.id}`} className="text-xs font-medium text-primary hover:underline">
+          <Link href={`/operations/calls?order=${order.id}`} className="tap text-xs font-medium text-primary hover:underline">
             تسجيل مكالمة
           </Link>
         </div>
@@ -279,7 +279,7 @@ export function OrderPanel({ orderId, onChanged }: { orderId: string; onChanged:
                 <a
                   href={`tel:${publicPhone(p.phone)}`}
                   aria-label={`اتصال بـ ${p.name}`}
-                  className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
+                  className="tap inline-flex items-center gap-1 text-xs text-primary hover:underline"
                   dir="ltr"
                 >
                   <Phone size={12} aria-hidden />
@@ -312,7 +312,7 @@ export function OrderPanel({ orderId, onChanged }: { orderId: string; onChanged:
             type="button"
             onClick={() => setCompleting(true)}
             disabled={busy || !priced}
-            className={`${PRIMARY} h-10 w-full text-sm`}
+            className={`${PRIMARY} h-11 w-full text-sm`}
           >
             <CheckCircle2 size={15} aria-hidden />
             إكمال الطلب
@@ -344,7 +344,7 @@ export function OrderPanel({ orderId, onChanged }: { orderId: string; onChanged:
               <span className="text-muted-foreground"> · {formatDateTime(l.at)}</span>
               {l.reason ? <p className="text-muted-foreground">السبب (ظهر للمريض): {l.reason}</p> : null}
               {l.note ? <p className="text-muted-foreground">ملاحظة داخلية: {l.note}</p> : null}
-              {l.despite.length ? <p className="text-amber-600 dark:text-amber-400">أُكّد رغم: {l.despite.join("، ")}</p> : null}
+              {l.despite.length ? <p className="text-muted-foreground">أُكّد رغم: {l.despite.join("، ")}</p> : null}
             </li>
           ))}
         </Fold>
@@ -432,7 +432,7 @@ function CompleteDialog({ order, actions, onClose }: DialogProps) {
         </p>
       )}
       {order.resultMissing ? (
-        <label className="flex items-start gap-2 rounded-xl border border-amber-500/40 bg-amber-500/5 px-3 py-2.5 text-sm text-foreground">
+        <label className="flex items-start gap-2 rounded-xl border border-border bg-muted/40 px-3 py-2.5 text-sm text-foreground">
           <input type="checkbox" className="mt-1" checked={noResult} onChange={(e) => setNoResult(e.target.checked)} />
           لا نتيجة مرفوعة على هذا الطلب ولن يجد المريض شيئاً في «نتائجي» — أكمله مع ذلك
         </label>
@@ -443,23 +443,22 @@ function CompleteDialog({ order, actions, onClose }: DialogProps) {
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="min-w-0">
+    <div className="min-w-0 max-sm:grid max-sm:grid-cols-[5.5rem_minmax(0,1fr)] max-sm:items-baseline max-sm:gap-2">
       <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className="text-foreground">{children}</dd>
+      <dd className="min-w-0 text-foreground">{children}</dd>
     </div>
   );
 }
 
-const BANNER = {
-  positive: "border-emerald-500/30 bg-emerald-500/5",
-  warning: "border-amber-500/30 bg-amber-500/5",
-  danger: "border-red-500/30 bg-red-500/5",
-} as const;
+const BANNER = { positive: "bg-emerald-500", warning: "bg-amber-500", danger: "bg-red-500" } as const;
 
 function Banner({ tone, title, children }: { tone: keyof typeof BANNER; title: string; children: React.ReactNode }) {
   return (
-    <div className={`rounded-xl border px-3 py-2 text-xs leading-relaxed ${BANNER[tone]}`}>
-      <p className="font-semibold text-foreground">{title}</p>
+    <div className="rounded-xl bg-muted/60 px-3 py-2.5 text-xs leading-relaxed">
+      <p className="flex items-center gap-2 font-semibold text-foreground">
+        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${BANNER[tone]}`} aria-hidden />
+        {title}
+      </p>
       <p className="text-muted-foreground">{children}</p>
     </div>
   );
@@ -468,7 +467,7 @@ function Banner({ tone, title, children }: { tone: keyof typeof BANNER; title: s
 function Fold({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <details className="mt-4 border-t border-border pt-3">
-      <summary className="cursor-pointer text-xs font-semibold text-foreground">{title}</summary>
+      <summary className="cursor-pointer text-xs max-md:py-3 max-md:text-[13px] font-semibold text-foreground">{title}</summary>
       <ul className="mt-2 space-y-2">{children}</ul>
     </details>
   );

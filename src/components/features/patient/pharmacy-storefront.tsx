@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import { BackButton } from '@/components/shared/back-button';
 import { ProviderGallery, type ProviderMedia } from '@/components/shared/provider-gallery';
 import { MapPin, Clock, Star, ShoppingBag, Phone, Pill } from 'lucide-react';
 
@@ -144,6 +145,7 @@ export function PharmacyStorefront({ id: pharmacyId, channel }: { id: string; ch
       <header className="relative w-full h-56 sm:h-64 bg-gradient-to-br from-emerald-600 via-emerald-500 to-teal-500 rounded-b-[2.5rem] shadow-lg overflow-hidden flex-shrink-0">
         <div className="absolute -end-10 -top-10 w-48 h-48 bg-white/10 rounded-full blur-2xl" />
         <div className="absolute -start-6 bottom-0 w-36 h-36 bg-white/10 rounded-full blur-xl" />
+        <BackButton className="absolute start-5 top-4 bg-white/90" />
 
         <div className="absolute bottom-0 left-0 right-0 p-5">
           <div className="flex justify-between items-end gap-3">

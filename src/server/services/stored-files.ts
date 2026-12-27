@@ -260,6 +260,8 @@ export async function canView(identity: Identity | null, file: StoredFile): Prom
   if (isPlatformRole(identity.role)) return true;
   if (identity.userId === file.uploadedById) return true;
   if (identity.role === "PATIENT") return identity.userId === file.patientId;
+  // A driver carries the patient and never sees their file, in a complex or not.
+  if (identity.role === "DRIVER") return false;
   // «أقسام المجمع المرتبطة بالطلب»: a member of the uploader's complex who
   // holds this patient.
   const [mine, theirs] = await Promise.all([complexOfUser(identity.userId), complexOfUser(file.uploadedById)]);

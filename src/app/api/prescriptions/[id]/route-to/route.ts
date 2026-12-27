@@ -32,3 +32,5 @@ export const POST = withAuth<Ctx>({ roles: ROLES.OPERATIONS }, async (req, { par
     return ok({ routed: true, ...result }, { requestId });
   });
 });
+
+export { schema };

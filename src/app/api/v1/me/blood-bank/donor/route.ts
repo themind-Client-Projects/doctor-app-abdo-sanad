@@ -19,3 +19,5 @@ export const PATCH = withAuth({}, async (req, _ctx, identity) => {
   if (n.count === 0) return fail(ErrorCode.NOT_FOUND, 404, "لست مسجّلاً متبرعاً", { requestId });
   return ok({ available }, { requestId });
 });
+
+export { schema as donorAvailabilitySchema };

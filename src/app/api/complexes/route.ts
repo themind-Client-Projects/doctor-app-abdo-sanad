@@ -77,3 +77,6 @@ export const POST = withAuth({ roles: ROLES.ADMIN }, async (req, _ctx, identity)
     throw error;
   }
 });
+
+export { listQuerySchema };
+export { createComplexSchema };

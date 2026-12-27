@@ -330,3 +330,4 @@ export const POST = withAuth({ roles: ROLES.CLINICAL }, async (req, _ctx, identi
  * the server actually runs cannot drift apart.
  */
 export { createSchema as createReferralSchema };
+export { listQuerySchema };

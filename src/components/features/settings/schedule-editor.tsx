@@ -6,6 +6,7 @@ import { apiFetch, useMutation } from "@/hooks/use-mutation";
 import { fieldClass } from "@/components/data/form-dialog";
 import { invalidate } from "@/lib/request-cache";
 import { DAY_LABELS, WEEK_ORDER, holdsASlot, type DayHours } from "@/lib/doctor-hours";
+import { Notice } from "@/components/data/crud-kit";
 
 /**
  * أوقات الدوام — the hours every bookable appointment is cut from. Nothing in
@@ -89,12 +90,9 @@ export function ScheduleEditor({ url, emptyWarning }: { url: string; emptyWarnin
       {/* What is SAVED, not what is on screen: switching a day on fixes
           nothing for the patient until it is saved. */}
       {(data ?? []).length === 0 ? (
-        <p
-          role="alert"
-          className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300"
-        >
-          {emptyWarning}
-        </p>
+        <div role="alert">
+          <Notice>{emptyWarning}</Notice>
+        </div>
       ) : null}
 
       <ul className="divide-y divide-border rounded-xl border border-border">
@@ -112,7 +110,7 @@ export function ScheduleEditor({ url, emptyWarning }: { url: string; emptyWarnin
                 {DAY_LABELS[day]}
               </label>
               {d.on ? (
-                <div className="flex flex-1 flex-wrap items-center gap-2 text-sm text-muted-foreground">
+                <div className="flex flex-1 flex-wrap items-center gap-2 text-sm text-muted-foreground max-sm:basis-full">
                   <span>من</span>
                   <TimeSelect
                     label={`بداية دوام ${DAY_LABELS[day]}`}
@@ -142,7 +140,7 @@ export function ScheduleEditor({ url, emptyWarning }: { url: string; emptyWarnin
       <button
         type="submit"
         disabled={!valid || !changed || isPending}
-        className="h-10 rounded-xl bg-primary px-5 text-sm font-semibold text-primary-foreground disabled:opacity-60"
+        className="h-11 w-full rounded-xl bg-primary px-5 text-sm md:h-10 md:w-auto font-semibold text-primary-foreground disabled:opacity-60"
       >
         {isPending ? "جارِ الحفظ..." : "حفظ أوقات الدوام"}
       </button>
@@ -168,7 +166,7 @@ function TimeSelect({
     <select
       aria-label={label}
       dir="ltr"
-      className={`${fieldClass} !w-28`}
+      className={`${fieldClass} min-w-0 max-sm:flex-1 sm:!w-28`}
       value={value}
       onChange={(e) => onChange(e.target.value)}
     >

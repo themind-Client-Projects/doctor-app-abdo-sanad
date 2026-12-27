@@ -146,24 +146,22 @@ export default function PricingPage() {
     {
       key: "sanadPrice",
       header: "سعر سند",
-      secondary: true,
       render: (r) => (r.sanadPrice == null ? "—" : formatCurrency(r.sanadPrice)),
     },
     {
       key: "complexPrice",
       header: "سعر المجمع",
-      secondary: true,
       render: (r) => (r.complexPrice == null ? "—" : formatCurrency(r.complexPrice)),
     },
     {
       key: "discountPercent",
       header: "الخصم",
-      secondary: true,
       render: (r) => (r.discountPercent == null ? "—" : `${formatNumber(r.discountPercent)}%`),
     },
     {
       key: "isActive",
       header: "الحالة",
+      phone: "badge",
       render: (r) => (
         <Pill tone={r.isActive ? "positive" : "neutral"}>{r.isActive ? "مفعّل" : "معطّل"}</Pill>
       ),

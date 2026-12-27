@@ -15,7 +15,7 @@ if [ "${1:-}" = "stop" ]; then pg_ctl -D "$DIR/data" stop -m fast; exit 0; fi
 if ! pg_isready -q -h 127.0.0.1 -p $PORT; then
   [ -d "$DIR/data" ] || { mkdir -p "$DIR"; initdb -D "$DIR/data" -U warid -A trust --locale=C -E UTF8 >/dev/null; }
   pg_ctl -D "$DIR/data" -l "$DIR/pg.log" -w start \
-    -o "-p $PORT -c listen_addresses=127.0.0.1 -c unix_socket_directories=$DIR" >/dev/null
+    -o "-p $PORT -c listen_addresses=127.0.0.1 -c unix_socket_directories='$DIR'" >/dev/null
 fi
 if psql "$URL" -Atqc 'select 1 from "User" limit 1' >/dev/null 2>&1; then echo "ready: $URL"; exit 0; fi
 

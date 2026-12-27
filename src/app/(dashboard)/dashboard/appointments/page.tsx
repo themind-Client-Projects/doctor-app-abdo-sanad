@@ -1,6 +1,6 @@
 "use client";
 
-import { publicPhone } from "@/lib/phone";
+import { PhoneLink } from "@/components/features/clinical/patient-cell";
 import { useCallback, useMemo, useState } from "react";
 import { CalendarDays } from "lucide-react";
 import { useAllRows } from "@/hooks/use-all-rows";
@@ -8,7 +8,7 @@ import { apiFetch, useMutation } from "@/hooks/use-mutation";
 import { useRole } from "@/hooks/use-role";
 import { DataTable, type Column } from "@/components/data/data-table";
 import { Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
-import { PageHeader, Pill } from "@/components/data/crud-kit";
+import { PageHeader, Pill, Tabs } from "@/components/data/crud-kit";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { baghdadDayKey, startOfBaghdadDay } from "@/lib/time";
 
@@ -88,6 +88,11 @@ const feeOf = (a: Appointment) => {
 const awaitsCentre = (a: Appointment) =>
   a.status === "completed" && a.order !== null && !["COMPLETED", "CANCELLED"].includes(a.order.status);
 
+const VIEWS = [
+  { key: "upcoming", label: "القادمة" },
+  { key: "all", label: "كل المواعيد" },
+] as const;
+
 export default function AppointmentsPage() {
   const [upcomingOnly, setUpcomingOnly] = useState(true);
   const [editing, setEditing] = useState<Appointment | null>(null);
@@ -134,15 +139,7 @@ export default function AppointmentsPage() {
             <p className="truncate font-medium text-foreground">
               {r.patient?.name ?? "حساب غير متاح"}
             </p>
-            {r.patient?.phone ? (
-              <a
-                href={`tel:${publicPhone(r.patient.phone)}`}
-                className="truncate text-xs text-primary hover:underline"
-                dir="ltr"
-              >
-                {r.patient.phone}
-              </a>
-            ) : null}
+            <PhoneLink phone={r.patient?.phone} />
           </div>
         ),
         sortValue: (r) => r.patient?.name ?? "",
@@ -151,9 +148,9 @@ export default function AppointmentsPage() {
         key: "date",
         header: "التاريخ",
         render: (r) => (
-          <div className="min-w-0">
+          <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 md:block">
             <p className="whitespace-nowrap font-medium text-foreground">{formatDate(r.date)}</p>
-            <p className="text-xs text-muted-foreground" dir="ltr">
+            <p className="text-muted-foreground max-md:text-sm max-md:font-semibold max-md:text-primary md:text-xs" dir="ltr">
               {r.time}
             </p>
           </div>
@@ -163,13 +160,11 @@ export default function AppointmentsPage() {
       {
         key: "type",
         header: "النوع",
-        secondary: true,
         render: (r) => <span className="text-foreground">{TYPE_LABELS[r.type] ?? r.type}</span>,
       },
       {
         key: "fee",
         header: "الكشفية",
-        secondary: true,
         render: (r) => {
           const fee = feeOf(r);
           return <span className="whitespace-nowrap text-foreground">{fee === null ? "—" : formatCurrency(fee)}</span>;
@@ -178,6 +173,7 @@ export default function AppointmentsPage() {
       {
         key: "status",
         header: "الحالة",
+        phone: (r) => (awaitsCentre(r) ? "line" : "badge"),
         render: (r) => (
           <div className="space-y-1">
             <Pill tone={TONE[r.status] ?? "neutral"}>{STATUS_LABELS[r.status] ?? r.status}</Pill>
@@ -210,12 +206,15 @@ export default function AppointmentsPage() {
     <div className="space-y-5">
       <PageHeader
         title="مواعيدي"
-        subtitle={upcomingOnly ? "المواعيد القادمة فقط" : "كل المواعيد"}
+        subtitle="دفتر مواعيدك — سجّل الحضور من هنا"
         icon={CalendarDays}
-        action={{
-          label: upcomingOnly ? "إظهار الكل" : "القادمة فقط",
-          onClick: () => setUpcomingOnly((v) => !v),
-        }}
+      />
+
+      <Tabs
+        label="عرض المواعيد"
+        tabs={VIEWS}
+        value={upcomingOnly ? "upcoming" : "all"}
+        onChange={(view) => setUpcomingOnly(view === "upcoming")}
       />
 
       <DataTable
@@ -254,7 +253,7 @@ export default function AppointmentsPage() {
                 type="button"
                 disabled={isPending}
                 onClick={() => void save(r.id, { status: "completed" })}
-                className="whitespace-nowrap rounded-lg bg-primary/10 px-2.5 py-1.5 text-xs font-medium text-primary transition-colors hover:bg-primary/20 disabled:opacity-40"
+                className="whitespace-nowrap rounded-lg bg-primary/10 px-2.5 py-1.5 text-xs font-medium text-primary transition-colors hover:bg-primary/20 disabled:opacity-40 max-md:bg-primary max-md:text-primary-foreground"
               >
                 تم الكشف
               </button>

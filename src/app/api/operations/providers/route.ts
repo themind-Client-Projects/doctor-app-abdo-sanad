@@ -22,3 +22,5 @@ export const GET = withAuth({ roles: ROLES.OPERATIONS }, async (req) => {
   const rows = await dispatchBoard(type, { orderId, serviceType });
   return okList(rows, { nextCursor: null, hasMore: false, limit: rows.length }, { requestId });
 });
+
+export { querySchema };

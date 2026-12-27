@@ -125,3 +125,5 @@ export const POST = withAuth<Ctx>({ roles: ROLES.STAFF }, async (req, { params }
 
   return ok({ message: "تم تعيين كلمة المرور", sessionsEnded: revoked }, { requestId });
 });
+
+export { setPasswordSchema };

@@ -148,22 +148,6 @@ export interface ServiceStatusSummary {
   total: number;
 }
 
-/** Partner list item for admin management */
-export interface PartnerListItem {
-  id: string;
-  name: string;
-  type: UserRole;
-  phone: string;
-  email?: string;
-  governorate?: string;
-  status: PartnerStatus;
-  rating: number;
-  totalTasks: number;
-  isSanadLinked: boolean;
-  complexName?: string;
-  createdAt: Date;
-}
-
 /** Commission rule for the engine */
 export interface CommissionRuleData {
   id: string;

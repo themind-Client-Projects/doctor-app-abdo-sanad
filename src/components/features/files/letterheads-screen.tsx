@@ -5,7 +5,7 @@ import { FileImage, Trash2, Upload } from "lucide-react";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
 import { useAllRows } from "@/hooks/use-all-rows";
 import { apiFetch, useMutation } from "@/hooks/use-mutation";
-import { PageHeader } from "@/components/data/crud-kit";
+import { PageHeader, Notice } from "@/components/data/crud-kit";
 import { FormDialog } from "@/components/data/form-dialog";
 import { SearchableSelect, type SelectOption } from "@/components/data/searchable-select";
 import { LoadError } from "@/components/shared/load-error";
@@ -68,9 +68,7 @@ export function LetterheadsScreen() {
     <div className="space-y-5">
       <PageHeader title="الترويسات" subtitle="ترويسة الطبيب أو المجمع — تُطبع أعلى الوصفات والطلبات" icon={FileImage} />
       {data && !ready ? (
-        <p className="rounded-lg bg-amber-500/10 p-3 text-sm text-amber-700 dark:text-amber-300">
-          التخزين غير مفعّل بعد — يُفعَّل رفع الترويسات عند إضافة مفتاح التخزين.
-        </p>
+        <Notice>التخزين غير مفعّل بعد — يُفعَّل رفع الترويسات عند إضافة مفتاح التخزين.</Notice>
       ) : null}
 
       <div className="flex flex-wrap items-end gap-3 rounded-xl border border-border bg-card p-4">

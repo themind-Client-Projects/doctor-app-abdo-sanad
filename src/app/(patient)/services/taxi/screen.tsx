@@ -341,17 +341,20 @@ export default function TaxiServicePage() {
               <div className="bg-white p-5 rounded-3xl shadow-sm border border-gray-100 space-y-5">
                 <div>
                   <label htmlFor="taxi-from-gov" className="block text-sm font-bold text-gray-700 mb-2">محافظة الانطلاق</label>
-                  <select
-                    id="taxi-from-gov"
-                    value={pickupGovernorateId}
-                    onChange={(e) => setPickedGovernorateId(e.target.value)}
-                    className="w-full bg-gray-50 text-gray-900 rounded-2xl py-3.5 px-4 border border-gray-100 focus:border-primary/50 outline-none focus:ring-2 focus:ring-primary/20 transition-colors"
-                  >
-                    <option value="">— المحافظة —</option>
-                    {(governorates ?? []).map((g) => (
-                      <option key={g.id} value={g.id}>{g.name}</option>
-                    ))}
-                  </select>
+                  <div className="relative">
+                    <select
+                      id="taxi-from-gov"
+                      value={pickupGovernorateId}
+                      onChange={(e) => setPickedGovernorateId(e.target.value)}
+                      className="w-full bg-gray-50 text-gray-900 rounded-2xl py-3.5 pr-4 pl-10 border border-gray-100 focus:border-primary/50 outline-none focus:ring-2 focus:ring-primary/20 transition-colors appearance-none"
+                    >
+                      <option value="">— المحافظة —</option>
+                      {(governorates ?? []).map((g) => (
+                        <option key={g.id} value={g.id}>{g.name}</option>
+                      ))}
+                    </select>
+                    <ChevronDown className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-gray-400" />
+                  </div>
                 </div>
                 <div>
                   <label className="block text-sm font-bold text-gray-700 mb-2">من أين ننطلق؟ (الموقع الحالي)</label>
@@ -387,19 +390,22 @@ export default function TaxiServicePage() {
 
                 <div className="space-y-2">
                   <label className="block text-sm font-bold text-gray-700">إلى أين نتجه؟ (الوجهة)</label>
-                  <select
-                    aria-label="محافظة الوجهة"
-                    value={destGovernorateId}
-                    onChange={(e) => setDestGovernorateId(e.target.value)}
-                    className="w-full bg-gray-50 text-gray-900 rounded-2xl py-3.5 px-4 border border-gray-100 focus:border-primary/50 outline-none focus:ring-2 focus:ring-primary/20 transition-colors"
-                  >
-                    <option value="">— المحافظة —</option>
-                    {(governorates ?? []).map((g) => (
-                      <option key={g.id} value={g.id}>
-                        {g.name}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="relative">
+                    <select
+                      aria-label="محافظة الوجهة"
+                      value={destGovernorateId}
+                      onChange={(e) => setDestGovernorateId(e.target.value)}
+                      className="w-full bg-gray-50 text-gray-900 rounded-2xl py-3.5 pr-4 pl-10 border border-gray-100 focus:border-primary/50 outline-none focus:ring-2 focus:ring-primary/20 transition-colors appearance-none"
+                    >
+                      <option value="">— المحافظة —</option>
+                      {(governorates ?? []).map((g) => (
+                        <option key={g.id} value={g.id}>
+                          {g.name}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-gray-400" />
+                  </div>
                   <div className="relative">
                     <div className="absolute inset-y-0 right-0 flex items-center pr-3 pointer-events-none">
                       <MapPin className="w-5 h-5 text-rose-500" />

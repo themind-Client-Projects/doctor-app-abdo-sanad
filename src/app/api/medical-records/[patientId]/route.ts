@@ -155,3 +155,5 @@ export const PUT = withAuth<Ctx>({ roles: RECORD_WRITE_ROLES }, async (req, { pa
 
   return ok(data, { requestId });
 });
+
+export { updateRecordSchema };

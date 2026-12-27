@@ -33,3 +33,5 @@ export const PATCH = withAuth({ roles: ROLES.OPERATIONS }, async (req, _ctx, ide
   });
   return ok(row, { requestId });
 });
+
+export { schema };

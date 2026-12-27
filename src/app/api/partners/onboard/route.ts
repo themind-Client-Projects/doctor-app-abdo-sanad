@@ -297,3 +297,5 @@ export const POST = withAuth({ roles: ROLES.ADMIN }, async (req, _ctx, identity)
 
   return ok({ ...data, ownedComplex: liveComplex(data.ownedComplex) }, { status: 201, requestId });
 });
+
+export { onboardSchema };

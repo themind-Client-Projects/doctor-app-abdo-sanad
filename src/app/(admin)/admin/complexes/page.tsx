@@ -138,6 +138,7 @@ export default function ComplexesPage() {
     {
       key: "status",
       header: "الحالة",
+      phone: "badge",
       render: (r) => (
         <Pill tone={toneForStatus(r.partner.status)}>{labelOf(PARTNER_STATUS_LABELS, r.partner.status)}</Pill>
       ),
@@ -161,14 +162,12 @@ export default function ComplexesPage() {
     {
       key: "partners",
       header: "المنتسبون",
-      secondary: true,
       render: (r) => formatNumber(r.partners?.length ?? 0),
       sortValue: (r) => r.partners?.length ?? 0,
     },
     {
       key: "types",
       header: "أنواع المنتسبين",
-      secondary: true,
       render: (r) => {
         const types = [...new Set((r.partners ?? []).map((p) => p.type))];
         return types.length ? (
@@ -222,6 +221,7 @@ export default function ComplexesPage() {
             {r.partner.status === "ACTIVE" ? (
               <button
                 type="button"
+                data-more
                 onClick={() => setSuspending(r)}
                 className="whitespace-nowrap rounded-lg px-2 py-1.5 text-xs font-medium text-red-600 transition-colors hover:bg-red-500/10 dark:text-red-400"
               >
@@ -239,6 +239,7 @@ export default function ComplexesPage() {
             )}
             <button
               type="button"
+              data-more
               onClick={() => setFigures(r)}
               className="whitespace-nowrap rounded-lg px-2 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
             >
@@ -253,6 +254,7 @@ export default function ComplexesPage() {
             </button>
             <button
               type="button"
+              data-more
               onClick={() => setMembers(r)}
               className="whitespace-nowrap rounded-lg px-2 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
             >

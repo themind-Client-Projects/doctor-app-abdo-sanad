@@ -98,3 +98,5 @@ export const PUT = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params },
 
   return answer(canHavePassword(role) && !target.passwordHash);
 });
+
+export { roleSchema };

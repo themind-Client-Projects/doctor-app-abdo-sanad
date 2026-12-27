@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
 import { STALE_TIME } from "@/lib/request-cache";
 import { apiFetch, useMutation } from "@/hooks/use-mutation";
-import { Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
+import { Chips, Field, FormDialog, fieldClass, toggled } from "@/components/data/form-dialog";
 import { Pill } from "@/components/data/crud-kit";
 import { SERVICE_TYPE_KEYS, SERVICE_TYPE_LABELS, labelOf } from "@/lib/labels";
 import { formatCurrency, formatDate } from "@/lib/format";
@@ -149,7 +149,7 @@ export function ContractTab({
   const toggle = (key: "services" | "governorates", value: string) =>
     setForm((f) => {
       const on = f[key].includes(value);
-      const next = { ...f, [key]: on ? f[key].filter((x) => x !== value) : [...f[key], value] };
+      const next = { ...f, [key]: toggled(f[key], value) };
       if (key === "services" && on) {
         next.minPrices = Object.fromEntries(Object.entries(f.minPrices).filter(([k]) => k !== value));
       }
@@ -329,44 +329,5 @@ function Item({ label, children }: { label: string; children: React.ReactNode })
         {children}
       </dd>
     </div>
-  );
-}
-
-function Chips({
-  legend,
-  hint,
-  options,
-  chosen,
-  onToggle,
-}: {
-  legend: string;
-  hint?: string;
-  options: { value: string; label: string }[];
-  chosen: string[];
-  onToggle: (value: string) => void;
-}) {
-  return (
-    <fieldset>
-      <legend className="mb-1.5 text-[13px] font-semibold text-foreground">{legend}</legend>
-      {hint ? <p className="mb-2 text-xs text-muted-foreground">{hint}</p> : null}
-      <div className="flex max-h-36 flex-wrap gap-1.5 overflow-y-auto rounded-xl border border-input p-2">
-        {options.map((o) => {
-          const on = chosen.includes(o.value);
-          return (
-            <button
-              key={o.value}
-              type="button"
-              aria-pressed={on}
-              onClick={() => onToggle(o.value)}
-              className={`rounded-full px-2.5 py-1 text-xs font-medium transition-colors ${
-                on ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:bg-accent"
-              }`}
-            >
-              {o.label}
-            </button>
-          );
-        })}
-      </div>
-    </fieldset>
   );
 }

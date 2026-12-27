@@ -113,7 +113,6 @@ export default function SanadPage() {
       {
         key: "order",
         header: "الطلب والدفع",
-        secondary: true,
         render: (r) =>
           r.order ? (
             <div className="text-xs text-muted-foreground">
@@ -130,6 +129,7 @@ export default function SanadPage() {
       {
         key: "stage",
         header: "الحالة",
+        phone: "badge",
         render: (r) => {
           const ended = OUTCOME[r.status];
           return ended ? <Pill tone={ended.tone}>{ended.label}</Pill> : <StagePill stages={CALL_STAGES} value={r.stage} />;

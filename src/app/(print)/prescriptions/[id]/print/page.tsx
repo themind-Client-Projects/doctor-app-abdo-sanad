@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
-import { auth } from "@/lib/auth";
+import { pageIdentity } from "@/lib/api-auth";
 import { isPlatformRole } from "@/lib/roles";
 import { PrintButton } from "@/components/features/referrals/print-button";
 import { PdfButton, ShareWhatsAppButton } from "@/components/features/prescriptions/share-buttons";
@@ -34,9 +34,8 @@ type Props = { params: Promise<{ id: string }> };
 
 export default async function PrintPrescriptionPage({ params }: Props) {
   const { id } = await params;
-  const session = await auth();
-  const user = session?.user;
-  if (!user?.id || !user.role) notFound();
+  const user = await pageIdentity();
+  if (!user) notFound();
 
   const data = await loadPrescriptionSheet(id);
   if (!data) notFound();
@@ -45,7 +44,7 @@ export default async function PrintPrescriptionPage({ params }: Props) {
   const allowed =
     isPlatformRole(user.role) ||
     (user.role === "DOCTOR" && user.doctorProfileId === row.doctorId) ||
-    (sent && user.role === "PATIENT" && user.id === row.patientId) ||
+    (sent && user.role === "PATIENT" && user.userId === row.patientId) ||
     (sent && user.role === "PHARMACY" && Boolean(user.partnerId) && row.pharmacyId === user.partnerId) ||
     (sent &&
       (user.role === "LAB" || user.role === "RADIOLOGY") &&

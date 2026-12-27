@@ -98,3 +98,5 @@ export const POST = withAuth({ roles: OFFER_ROLES }, async (req, _ctx, identity)
   });
   return ok(data, { status: 201, requestId });
 });
+
+export { schema };

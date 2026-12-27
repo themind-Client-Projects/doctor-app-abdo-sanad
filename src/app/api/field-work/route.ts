@@ -19,3 +19,5 @@ export const GET = withAuth({ roles: FIELD_ROLES }, async (req, _ctx, identity) 
     throw error;
   }
 });
+
+export { querySchema };

@@ -54,3 +54,5 @@ export const PATCH = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params 
     throw error;
   }
 });
+
+export { settleSchema };

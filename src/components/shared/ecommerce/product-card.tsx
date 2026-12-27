@@ -54,11 +54,11 @@ export function ProductCard({ product }: ProductCardProps) {
           <span className="font-extrabold text-gray-900">{formatNumber(product.price)} <span className="text-[10px] text-gray-500 font-normal">د.ع</span></span>
           
           {quantity > 0 ? (
-            <div className="flex items-center gap-2 bg-primary/5 rounded-xl border border-primary/20 p-1">
+            <div className="flex items-center gap-1.5 bg-primary/5 rounded-xl border border-primary/20 p-1">
               <button 
                 aria-label={`إنقاص ${product.name}`}
                 onClick={() => setQuantity(product.pharmacyId, product.id, quantity - 1)}
-                className="w-6 h-6 flex items-center justify-center bg-white text-primary rounded-lg shadow-sm hover:bg-primary hover:text-white transition-colors"
+                className="w-8 h-8 flex items-center justify-center bg-white text-primary rounded-lg shadow-sm hover:bg-primary hover:text-white transition-colors"
               >
                 <Minus className="w-3 h-3" />
               </button>
@@ -67,7 +67,7 @@ export function ProductCard({ product }: ProductCardProps) {
                 aria-label={`زيادة ${product.name}`}
                 disabled={!product.inStock}
                 onClick={() => setQuantity(product.pharmacyId, product.id, quantity + 1)}
-                className="w-6 h-6 flex items-center justify-center bg-white text-primary rounded-lg shadow-sm hover:bg-primary hover:text-white transition-colors"
+                className="w-8 h-8 flex items-center justify-center bg-white text-primary rounded-lg shadow-sm hover:bg-primary hover:text-white transition-colors"
               >
                 <Plus className="w-3 h-3" />
               </button>
@@ -77,9 +77,9 @@ export function ProductCard({ product }: ProductCardProps) {
               disabled={!product.inStock}
               aria-label={`أضف ${product.name} إلى السلة`}
               onClick={() => add(product)}
-              className="w-8 h-8 rounded-xl bg-gray-50 flex items-center justify-center text-gray-400 hover:bg-primary hover:text-white hover:shadow-md hover:shadow-primary/20 transition-colors active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
+              className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center text-primary hover:bg-primary hover:text-white hover:shadow-md hover:shadow-primary/20 transition-colors active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              <ShoppingCart className="w-4 h-4" />
+              <ShoppingCart className="w-5 h-5" />
             </button>
           )}
         </div>

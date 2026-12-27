@@ -50,6 +50,7 @@ import {
   type IncomingStage,
   type Stamps,
 } from "@/server/services/incoming-rules";
+import { STAMP, lockWork } from "@/server/services/incoming-stamps";
 
 /**
  * جدول العمل الوارد — the database half. Rules live in `incoming-rules.ts`.
@@ -70,7 +71,7 @@ import {
 export const SECTION_ROLES = ["LAB", "PHARMACY", "RADIOLOGY"] as const;
 export type SectionRole = (typeof SECTION_ROLES)[number];
 
-function isSectionRole(role: string): role is SectionRole {
+export function isSectionRole(role: string): role is SectionRole {
   return (SECTION_ROLES as readonly string[]).includes(role);
 }
 
@@ -793,12 +794,6 @@ export async function listIncoming(
 
 /* ------------------------------- actions ---------------------------------- */
 
-const STAMP = {
-  received: { at: "receivedAt", by: "receivedById" },
-  prepared: { at: "preparedAt", by: "preparedById" },
-  sent: { at: "sentAt", by: "sentById" },
-} as const;
-
 const ACTION_LABEL: Record<"receive" | "prepare" | "send", string> = {
   receive: "استلمت",
   prepare: "جهزت",
@@ -1120,7 +1115,7 @@ async function press(
  */
 async function claimFirstPress(tx: Prisma.TransactionClient, source: Loaded, partnerId: string) {
   const id = source.record.id;
-  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${keyOf(partnerId, source.type, id)}))::text`;
+  await lockWork(tx, partnerId, source.type, id);
   const taken = await tx.incomingWork.count({
     where: { partnerId, sourceType: source.type, sourceId: id, rejectedAt: null },
   });

@@ -83,3 +83,5 @@ export const GET = withAuth({}, async (req, _ctx, identity) => {
 
   return ok({ balance: wallet.balance, transactions, totals }, { requestId });
 });
+
+export { querySchema as myWalletQuerySchema };

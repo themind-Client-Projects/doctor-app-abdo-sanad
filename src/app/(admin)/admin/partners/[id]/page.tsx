@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useParams, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
@@ -23,7 +23,7 @@ import {
 import type { LucideIcon } from "lucide-react";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
 import { apiFetch, useMutation } from "@/hooks/use-mutation";
-import { Pill, toneForStatus } from "@/components/data/crud-kit";
+import { Pill, toneForStatus, Notice } from "@/components/data/crud-kit";
 import { FormDialog } from "@/components/data/form-dialog";
 import { LoadError } from "@/components/shared/load-error";
 import { ScheduleEditor } from "@/components/features/settings/schedule-editor";
@@ -135,10 +135,15 @@ export default function PartnerDetailPage() {
   const asked = useSearchParams().get("tab");
   const [tab, setTab] = useState<TabKey>(() => TABS.find((t) => t.key === asked)?.key ?? "general");
   const [ask, setAsk] = useState<Ask | null>(null);
+  // The strip scrolls on a phone, and a link may open a tab at its far end.
+  const strip = useRef<HTMLDivElement>(null);
 
   const { data: partner, isLoading, error, refetch } = useDashboardData<Partner>({ url: `/api/partners/${id}` });
   const isDoctor = partner?.type === "DOCTOR";
   const found = partner !== null;
+  useEffect(() => {
+    strip.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ inline: "center", block: "nearest" });
+  }, [tab, found]);
 
   const contract = useDashboardData<Contract>({ url: `/api/partners/${id}/contract`, enabled: found });
   // Only a doctor is booked by the hour. Read here as well as in the editor
@@ -228,16 +233,15 @@ export default function PartnerDetailPage() {
       </div>
 
       {isDoctor && hours && hours.length === 0 && tab !== "schedule" ? (
-        <button
-          type="button"
-          onClick={() => setTab("schedule")}
-          className="w-full rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-start text-sm font-semibold text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300"
-        >
-          لا أوقات دوام لهذا الطبيب — لا يستطيع المرضى حجز موعد معه. أضِف أوقات الدوام.
-        </button>
+        <Notice>
+          لا أوقات دوام لهذا الطبيب — لا يستطيع المرضى حجز موعد معه.{" "}
+          <button type="button" onClick={() => setTab("schedule")} className="font-semibold text-primary underline-offset-2 hover:underline max-md:min-h-10">
+            أضِف أوقات الدوام
+          </button>
+        </Notice>
       ) : null}
 
-      <div role="tablist" className="hide-scrollbar flex gap-1 overflow-x-auto border-b border-border pb-1">
+      <div ref={strip} role="tablist" className="hide-scrollbar flex gap-1 overflow-x-auto border-b border-border pb-1">
         {TABS.filter((t) => !t.only || t.only === partner.type).map((t) => (
           <button
             key={t.key}
@@ -245,7 +249,7 @@ export default function PartnerDetailPage() {
             role="tab"
             aria-selected={tab === t.key}
             onClick={() => setTab(t.key)}
-            className={`inline-flex items-center gap-1.5 whitespace-nowrap border-b-2 px-4 py-2.5 text-sm font-medium transition-colors ${
+            className={`inline-flex items-center gap-1.5 whitespace-nowrap border-b-2 px-4 py-2.5 text-sm max-md:min-h-11 max-md:px-3 font-medium transition-colors ${
               tab === t.key ? "border-primary text-primary" : "border-transparent text-muted-foreground hover:text-foreground"
             }`}
           >
@@ -608,7 +612,7 @@ function Small({ disabled, onClick, children }: { disabled: boolean; onClick: ()
       type="button"
       disabled={disabled}
       onClick={onClick}
-      className="rounded-lg px-2 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-50"
+      className="tap rounded-lg px-2 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-50 max-md:border max-md:border-border max-md:px-3.5"
     >
       {children}
     </button>

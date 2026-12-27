@@ -116,12 +116,15 @@ export default function ProductsPage() {
     {
       key: "price",
       header: "السعر",
-      render: (p) => <span className="whitespace-nowrap">{formatCurrency(p.price)}</span>,
+      phone: "badge",
+      render: (p) => <span className="whitespace-nowrap max-md:font-semibold">{formatCurrency(p.price)}</span>,
       sortValue: (p) => p.price,
     },
     {
       key: "stock",
       header: "التوفر",
+      // Its toggle says it, at the foot of the card.
+      phone: "hide",
       render: (p) => (
         <button
           type="button"
@@ -137,9 +140,11 @@ export default function ProductsPage() {
     {
       key: "flags",
       header: "الحالة",
-      secondary: true,
       render: (p) => (
         <div className="flex flex-wrap gap-1">
+          <span className="md:hidden">
+            <Pill tone={p.inStock ? "positive" : "danger"}>{p.inStock ? "متوفر" : "نفذت الكمية"}</Pill>
+          </span>
           <Pill tone={p.hidden ? "neutral" : "info"}>{p.hidden ? "مخفي عن المرضى" : "ظاهر للمرضى"}</Pill>
           {p.requiresRx ? <Pill tone="warning">بوصفة طبية</Pill> : null}
         </div>
@@ -206,12 +211,23 @@ export default function ProductsPage() {
             <button
               type="button"
               disabled={patching}
+              onClick={() => void patch(p.id, { inStock: !p.inStock })}
+              className={`rounded-lg border px-2 font-medium disabled:opacity-40 md:hidden ${
+                p.inStock ? "border-border text-foreground" : "border-primary/40 text-primary"
+              }`}
+            >
+              {p.inStock ? "نفذت الكمية" : "متوفر"}
+            </button>
+            <button
+              type="button"
+              disabled={patching}
               onClick={() => void patch(p.id, { hidden: !p.hidden })}
               aria-label={`${p.hidden ? "إظهار" : "إخفاء"} ${p.name}`}
               title={p.hidden ? "إظهار للمرضى" : "إخفاء عن المرضى"}
-              className="rounded-lg p-2 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-40"
+              className="rounded-lg p-2 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-40 max-md:border max-md:border-border max-md:font-medium max-md:text-foreground"
             >
               {p.hidden ? <Eye size={15} aria-hidden /> : <EyeOff size={15} aria-hidden />}
+              <span className="md:hidden">{p.hidden ? "إظهار" : "إخفاء"}</span>
             </button>
             <button
               type="button"
@@ -227,9 +243,10 @@ export default function ProductsPage() {
                 }))
               }
               aria-label={`تعديل ${p.name}`}
-              className="rounded-lg p-2 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              className="rounded-lg p-2 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground max-md:border max-md:border-border max-md:font-medium max-md:text-foreground"
             >
               <Pencil size={15} aria-hidden />
+              <span className="md:hidden">تعديل</span>
             </button>
           </div>
         )}

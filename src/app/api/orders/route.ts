@@ -7,7 +7,7 @@ import { ROLES, isPlatformRole, withAuth } from "@/lib/api-auth";
 import { orderScopeFor } from "@/lib/order-slots";
 import { BOARD_INCLUDE, describeOrders, searchOrderIds, type BoardOrder } from "@/server/services/order-board";
 import { createPhoneOrder } from "@/server/services/phone-order";
-import { FIELD_ROLES, acceptedOrderIds, hideUntilAccepted } from "@/server/services/field-work";
+import { FIELD_ROLES, acceptedOrderIds, asProviderSees } from "@/server/services/field-work";
 import { orderFailure } from "./order-failure";
 import { slotSchema } from "./slot";
 import { ErrorCode, fail, keysetArgs, ok, okList, toPage } from "@/lib/api-response";
@@ -146,7 +146,7 @@ export const GET = withAuth({ roles: ROLES.STAFF }, async (req, _ctx, identity) 
   // Whoever answers the phones sees who holds an order and who refused it; a
   // provider sees the job.
   const present = async (rows: BoardOrder[]) =>
-    callCentre ? describeOrders(rows) : hideUntilAccepted(identity, rows.map(jobOnly));
+    callCentre ? describeOrders(rows) : asProviderSees(identity, rows.map(jobOnly));
 
   // Keyset paging — preferred. Offset paging over `createdAt desc` duplicates
   // and skips rows as new orders arrive between requests.
@@ -184,7 +184,7 @@ export const GET = withAuth({ roles: ROLES.STAFF }, async (req, _ctx, identity) 
   );
 });
 
-/** Without the other providers' names and phones — the order's own columns stay. */
+/** Without the other providers' names and phones; `asProviderSees` drops the rest. */
 function jobOnly(o: BoardOrder) {
   const {
     assignedDoctor: _d,
@@ -215,3 +215,6 @@ export const POST = withAuth({ roles: ROLES.OPERATIONS }, async (req, _ctx, iden
     return orderFailure(error, requestId);
   }
 });
+
+export { listQuerySchema };
+export { createOrderSchema };

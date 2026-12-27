@@ -33,3 +33,5 @@ export const POST = withAuth({ roles: ROLES.ADMIN }, async (req) => {
     throw error;
   }
 });
+
+export { previewSchema };

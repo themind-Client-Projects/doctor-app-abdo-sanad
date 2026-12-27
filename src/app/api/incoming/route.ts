@@ -29,3 +29,5 @@ export const GET = withAuth({ roles: ["SUPER_ADMIN", ...SECTION_ROLES] }, async 
     throw error;
   }
 });
+
+export { querySchema };

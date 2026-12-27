@@ -197,7 +197,8 @@ const columnsFor = (slot: Slot): Column<Provider>[] => [
         <PhoneLink phone={r.phone} />
         {r.complex ? <p className="text-xs text-muted-foreground">{r.complex}</p> : null}
         {r.doubts.map((d) => (
-          <p key={d} className="text-xs font-medium text-amber-600 dark:text-amber-400">
+          <p key={d} className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" aria-hidden />
             {d}
           </p>
         ))}
@@ -226,7 +227,7 @@ const columnsFor = (slot: Slot): Column<Provider>[] => [
   {
     key: "completedOrders",
     header: "المنجزة",
-    secondary: true,
+    phone: "hide",
     align: "end",
     render: (r) => formatNumber(r.completedOrders),
     sortValue: (r) => r.completedOrders,
@@ -234,6 +235,7 @@ const columnsFor = (slot: Slot): Column<Provider>[] => [
   {
     key: "rating",
     header: "التقييم",
+    phone: (r) => (r.rating === null ? "hide" : "line"),
     // No rating is not a bad one.
     render: (r) => (r.rating === null ? muted("لا تقييم بعد") : <span className="tabular-nums">{r.rating.toFixed(1)} ★</span>),
     sortValue: (r) => r.rating ?? 0,
@@ -350,7 +352,7 @@ function DispatchScreen({ linkedOrder, linkedTab, query }: { linkedOrder: string
         selected={selected}
       />
 
-      <div className="flex gap-1 overflow-x-auto pb-1 hide-scrollbar" role="tablist" aria-label="نوع المنفّذ">
+      <div className="hide-scrollbar grid grid-cols-3 gap-1.5 md:flex md:gap-1 md:overflow-x-auto md:pb-1" role="tablist" aria-label="نوع المنفّذ">
         {SLOTS.map((s) => {
           const Icon = s.icon;
           const active = s.key === slot.key;
@@ -362,8 +364,8 @@ function DispatchScreen({ linkedOrder, linkedTab, query }: { linkedOrder: string
               role="tab"
               aria-selected={active}
               onClick={() => setTab(s.key)}
-              className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-4 py-2.5 text-sm font-medium transition-colors ${
-                active ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground"
+              className={`inline-flex min-h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-1 text-[13px] font-medium transition-colors max-md:border md:px-4 md:text-sm ${
+                active ? "border-primary bg-primary text-primary-foreground" : "border-border text-muted-foreground hover:bg-accent hover:text-foreground"
               }`}
             >
               <Icon size={16} aria-hidden />
@@ -410,7 +412,7 @@ function DispatchScreen({ linkedOrder, linkedTab, query }: { linkedOrder: string
               onClick={() => press(r)}
               aria-label={`${label} — ${r.name}`}
               title={selected ? undefined : "اختر طلباً أولاً"}
-              className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg bg-primary/10 px-2.5 py-1.5 text-xs font-medium text-primary transition-colors hover:bg-primary/20 disabled:cursor-not-allowed disabled:opacity-40"
+              className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg bg-primary/10 px-2.5 py-1.5 text-xs font-medium text-primary transition-colors hover:bg-primary/20 disabled:cursor-not-allowed disabled:opacity-40 max-md:enabled:bg-primary max-md:enabled:text-primary-foreground"
             >
               <Send size={12} aria-hidden />
               {label}
@@ -591,7 +593,7 @@ function AssignDialog({
         </>
       ) : null}
       {doubtful ? (
-        <label className="flex items-start gap-2 rounded-xl border border-amber-500/40 bg-amber-500/5 px-3 py-2.5 text-sm text-foreground">
+        <label className="flex items-start gap-2 rounded-xl border border-border bg-muted/40 px-3 py-2.5 text-sm text-foreground">
           <input type="checkbox" className="mt-1" checked={sure} onChange={(e) => setSure(e.target.checked)} />
           <span>
             {provider.doubts.join("، ")} — عيّنه مع ذلك

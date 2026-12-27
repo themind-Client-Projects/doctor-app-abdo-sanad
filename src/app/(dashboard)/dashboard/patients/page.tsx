@@ -1,6 +1,6 @@
 "use client";
 
-import { publicPhone } from "@/lib/phone";
+import { PhoneLink } from "@/components/features/clinical/patient-cell";
 import { Suspense, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { FolderOpen, HeartPulse, Users } from "lucide-react";
@@ -95,13 +95,7 @@ function PatientsTable() {
           <div className="min-w-0">
             <p className="truncate font-medium text-foreground">{r.name ?? "بلا اسم"}</p>
             {r.phone ? (
-              <a
-                href={`tel:${publicPhone(r.phone)}`}
-                className="truncate text-xs text-primary hover:underline"
-                dir="ltr"
-              >
-                {r.phone}
-              </a>
+              <PhoneLink phone={r.phone} />
             ) : (
               <span className="text-xs text-muted-foreground">لا يوجد رقم</span>
             )}
@@ -113,7 +107,7 @@ function PatientsTable() {
         key: "address",
         header: "العنوان",
         render: (r) => (
-          <span className="block max-w-[220px] truncate text-xs text-muted-foreground">
+          <span className="block text-xs text-muted-foreground md:max-w-[220px] md:truncate">
             {r.address ?? "—"}
           </span>
         ),
@@ -167,6 +161,7 @@ function PatientsTable() {
       {
         key: "file",
         header: "ملف المريض",
+        phone: "hide",
         render: (r) => (
           <button
             type="button"
@@ -218,6 +213,16 @@ function PatientsTable() {
           },
         ]}
         emptyMessage="لا مرضى بعد"
+        phoneActions={(r) => (
+          <button
+            type="button"
+            onClick={() => setFileFor(r)}
+            className="rounded-lg border border-border px-2.5 font-medium text-foreground"
+          >
+            <FolderOpen size={15} aria-hidden />
+            ملف المريض
+          </button>
+        )}
         actions={
           canEditRecord
             ? (r) => (

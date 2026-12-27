@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { ImagePlus, Trash2 } from "lucide-react";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
 import { apiFetch, useMutation } from "@/hooks/use-mutation";
-import { Pill, type PillTone } from "@/components/data/crud-kit";
+import { Pill, type PillTone, Notice } from "@/components/data/crud-kit";
 import { FormDialog } from "@/components/data/form-dialog";
 import { LoadError } from "@/components/shared/load-error";
 import { uploadFile } from "./upload-file";
@@ -74,9 +74,7 @@ export function PartnerMediaPanel({ partnerId }: { partnerId: string }) {
   return (
     <div className="space-y-6">
       {!data.storageReady ? (
-        <p className="rounded-lg bg-amber-500/10 p-3 text-sm text-amber-700 dark:text-amber-300">
-          التخزين غير مفعّل بعد — يُفعَّل الرفع عند إضافة مفتاح التخزين.
-        </p>
+        <Notice>التخزين غير مفعّل بعد — يُفعَّل الرفع عند إضافة مفتاح التخزين.</Notice>
       ) : null}
       {SLOTS.map((slot) => {
         const files = data.files.filter((f) => f.purpose === slot.purpose);

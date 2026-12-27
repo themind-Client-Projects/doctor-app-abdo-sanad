@@ -3,20 +3,44 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { signOut } from "next-auth/react";
 import {
-  LogOut,
-  Menu,
-  Moon,
-  Sun,
+  Building2,
+  Crown,
+  FileText,
+  Handshake,
+  LayoutDashboard,
+  Megaphone,
+  PercentSquare,
+  Receipt,
+  TicketPercent,
+  UserPlus,
+  Users,
   X,
 } from "lucide-react";
 import { AdminInboxBell } from "./admin-inbox-bell";
 import { ADMIN_NAV } from "./admin-nav";
-import { useDarkMode } from "@/hooks/use-dark-mode";
-import { useRole } from "@/hooks/use-role";
-import { USER_ROLE_LABELS, labelOf } from "@/lib/labels";
+import { StaffBottomNav, type NavLink, type QuickAction } from "@/components/shared/staff-bottom-nav";
+import { StaffHeader } from "@/components/shared/staff-header";
 import { cn } from "@/lib/utils";
+
+const LINKS: readonly [NavLink, NavLink, NavLink] = [
+  { label: "الرئيسية", href: "/admin", icon: LayoutDashboard },
+  { label: "الشركاء", href: "/admin/partners", icon: Handshake },
+  { label: "المرضى", href: "/admin/patients", icon: Users },
+];
+
+/** Each opens the form of the screen it names. */
+const QUICK: readonly QuickAction[] = [
+  { label: "إضافة شريك", href: "/admin/partners?new=1", icon: Handshake },
+  { label: "إضافة مستخدم", href: "/admin/users?new=1", icon: UserPlus },
+  { label: "خدمة جديدة", href: "/admin/services?new=1", icon: FileText },
+  { label: "عرض جديد", href: "/admin/offers?new=1", icon: PercentSquare },
+  { label: "كوبون جديد", href: "/admin/coupons?new=1", icon: TicketPercent },
+  { label: "إعلان جديد", href: "/admin/banners?new=1", icon: Megaphone },
+  { label: "فاتورة جديدة", href: "/admin/invoices?new=1", icon: Receipt },
+  { label: "منح عضوية", href: "/admin/memberships?new=1", icon: Crown },
+  { label: "مجمع جديد", href: "/admin/complexes?new=1", icon: Building2 },
+];
 
 /**
  * Admin shell — sidebar + header.
@@ -43,15 +67,20 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
   }, [navOpen]);
 
   return (
-    <div className="min-h-screen bg-muted/30 print:bg-white" dir="rtl">
+    <div className="staff min-h-screen bg-muted/30 print:bg-white" dir="rtl">
       <AdminSidebar open={navOpen} onClose={() => setNavOpen(false)} pathname={pathname} />
 
       {/* Offset on the START side — the sidebar docks right in RTL.
           Only applied once it is actually docked. */}
       <div className="lg:ps-72 print:ps-0">
-        <AdminHeader onOpenNav={() => setNavOpen(true)} />
-        <main className="mx-auto max-w-[1600px] p-4 sm:p-6">{children}</main>
+        <StaffHeader home="/admin" title="لوحة المدير العام" onMenu={() => setNavOpen(true)} bell={<AdminInboxBell />} />
+        {/* Clear of the bottom bar on a phone. */}
+        <main className="mx-auto max-w-[1600px] p-4 pb-[calc(6.5rem+env(safe-area-inset-bottom,0px))] sm:p-6 md:pb-6 print:p-0">
+          {children}
+        </main>
       </div>
+
+      <StaffBottomNav links={LINKS} centre={QUICK} onMore={() => setNavOpen(true)} moreOpen={navOpen} />
     </div>
   );
 }
@@ -128,9 +157,9 @@ function AdminSidebar({
                         href={item.href}
                         aria-current={active ? "page" : undefined}
                         className={cn(
-                          "flex items-center gap-3 rounded-xl px-3 py-2 text-sm transition-colors",
+                          "flex items-center gap-3 rounded-xl px-3 py-3 text-sm transition-colors lg:py-2",
                           active
-                            ? "bg-primary text-primary-foreground font-semibold"
+                            ? "bg-primary/10 font-semibold text-primary"
                             : "text-muted-foreground hover:bg-accent hover:text-foreground"
                         )}
                       >
@@ -145,80 +174,7 @@ function AdminSidebar({
           ))}
         </nav>
 
-        <SidebarFooter />
       </aside>
     </>
-  );
-}
-
-function SidebarFooter() {
-  const { userName, role } = useRole();
-  return (
-    <div className="shrink-0 border-t border-border p-3">
-      <div className="flex items-center gap-3 rounded-xl px-2 py-2">
-        <span className="flex h-9 w-9 items-center justify-center rounded-full bg-primary/10 text-sm font-bold text-primary">
-          {userName?.slice(0, 1) ?? "؟"}
-        </span>
-        <span className="min-w-0 flex-1 leading-tight">
-          <span className="block truncate text-sm font-semibold text-foreground">{userName}</span>
-          <span className="block text-[11px] text-muted-foreground">
-            {labelOf(USER_ROLE_LABELS, role)}
-          </span>
-        </span>
-        {/* Logout actually works now — signOut was exported and never imported,
-            so all three logout buttons in the app were dead. */}
-        <button
-          onClick={() => void signOut({ callbackUrl: "/login" })}
-          className="rounded-lg p-2 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
-          aria-label="تسجيل الخروج"
-          title="تسجيل الخروج"
-        >
-          <LogOut size={16} />
-        </button>
-      </div>
-    </div>
-  );
-}
-
-function AdminHeader({ onOpenNav }: { onOpenNav: () => void }) {
-  const { isDark, toggle, mounted } = useDarkMode();
-
-  return (
-    <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b border-border bg-card/80 px-4 backdrop-blur print:hidden sm:px-6">
-      <button
-        onClick={onOpenNav}
-        className="rounded-lg p-2 text-muted-foreground hover:bg-accent lg:hidden"
-        aria-label="فتح القائمة"
-      >
-        <Menu size={20} />
-      </button>
-
-      {/* The "بحث شامل في النظام" field lived here and searched nothing: its
-          only handler was `onSubmit={e => e.preventDefault()}`, with no state,
-          no query and no results view. A prominent search box that swallows
-          every query teaches people the system cannot find their record.
-          Each screen has its own working search over its own rows. */}
-
-      <div className="ms-auto flex items-center gap-1">
-        <button
-          onClick={toggle}
-          className="rounded-lg p-2 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-          // The resolved theme is unknowable during SSR, so the icon and label
-          // stay neutral until hydration — otherwise the server and client
-          // render different trees and React throws a hydration mismatch.
-          aria-label={!mounted ? "تبديل المظهر" : isDark ? "الوضع النهاري" : "الوضع الليلي"}
-        >
-          {!mounted ? (
-            <span className="block h-[18px] w-[18px]" aria-hidden="true" />
-          ) : isDark ? (
-            <Sun size={18} />
-          ) : (
-            <Moon size={18} />
-          )}
-        </button>
-
-        <AdminInboxBell />
-      </div>
-    </header>
   );
 }

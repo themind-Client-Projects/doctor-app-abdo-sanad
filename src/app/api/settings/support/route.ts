@@ -36,3 +36,5 @@ export const PUT = withAuth({ roles: ROLES.ADMIN }, async (req, _ctx, identity) 
   }
   return ok({ whatsapp: value }, { requestId });
 });
+
+export { schema };

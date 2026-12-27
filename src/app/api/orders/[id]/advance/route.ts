@@ -138,3 +138,5 @@ export const POST = withAuth<Ctx>({ roles: ROLES.STAFF }, async (req, { params }
     return orderFailure(error, requestId);
   }
 });
+
+export { advanceSchema };

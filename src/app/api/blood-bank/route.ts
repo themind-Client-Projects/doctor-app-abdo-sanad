@@ -157,3 +157,5 @@ export const POST = withAuth({ roles: ROLES.OPERATIONS }, async (req, _ctx, iden
 
   return ok(data, { status: 201, requestId });
 });
+
+export { listQuerySchema };

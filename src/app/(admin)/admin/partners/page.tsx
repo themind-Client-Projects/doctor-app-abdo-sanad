@@ -17,13 +17,12 @@ import { useDashboardData } from "@/hooks/use-dashboard-data";
 import { useAllRows } from "@/hooks/use-all-rows";
 import { apiFetch, useMutation } from "@/hooks/use-mutation";
 import { DataTable, type Column } from "@/components/data/data-table";
-import { Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
+import { Chips, Field, FormDialog, fieldClass, toggled } from "@/components/data/form-dialog";
 import { SearchableSelect, type SelectOption } from "@/components/data/searchable-select";
-import { PageHeader, Pill, RowActions, toneForStatus } from "@/components/data/crud-kit";
+import { PageHeader, Pill, RowActions, toneForStatus, Tabs } from "@/components/data/crud-kit";
 import {
   PARTNER_STATUS_LABELS,
   PARTNER_TYPE_LABELS,
-  SERVICE_TYPE_KEYS,
   SERVICE_TYPE_LABELS,
   labelOf,
   optionsOf,
@@ -59,7 +58,7 @@ type Partner = {
   email: string | null;
   address: string | null;
   rating: number;
-  totalTasks: number;
+  completedOrders: number;
   channels: { channel: string; status: string }[];
   governorateId: string | null;
   complexId: string | null;
@@ -374,6 +373,7 @@ export default function PartnersPage() {
     {
       key: "status",
       header: "الحالة",
+      phone: "badge",
       render: (r) => (
         <Pill tone={toneForStatus(r.status)}>{labelOf(PARTNER_STATUS_LABELS, r.status)}</Pill>
       ),
@@ -382,7 +382,6 @@ export default function PartnersPage() {
       // One column for both, so the row's actions fit beside it on a laptop.
       key: "governorate",
       header: "المحافظة والمجمع",
-      secondary: true,
       render: (r) => (
         <div>
           <p className="text-foreground">{r.governorate?.name ?? "—"}</p>
@@ -394,7 +393,6 @@ export default function PartnersPage() {
     {
       key: "contract",
       header: "العقد",
-      secondary: true,
       render: (r) => {
         const state = contractState(r.contract);
         return <Pill tone={CONTRACT_STATE_TONES[state]}>{CONTRACT_STATE_LABELS[state]}</Pill>;
@@ -403,18 +401,16 @@ export default function PartnersPage() {
     {
       key: "rating",
       header: "التقييم",
-      secondary: true,
       align: "end",
       render: (r) => (r.rating ? `${r.rating.toFixed(1)} ★` : "—"),
       sortValue: (r) => r.rating ?? 0,
     },
     {
-      key: "totalTasks",
-      header: "المهام",
-      secondary: true,
+      key: "completedOrders",
+      header: "طلبات مكتملة",
       align: "end",
-      render: (r) => formatNumber(r.totalTasks ?? 0),
-      sortValue: (r) => r.totalTasks ?? 0,
+      render: (r) => formatNumber(r.completedOrders),
+      sortValue: (r) => r.completedOrders,
     },
   ];
 
@@ -433,25 +429,15 @@ export default function PartnersPage() {
         }}
       />
 
-      <div role="tablist" aria-label="قائمة الشركاء" className="flex gap-1 rounded-xl border border-border bg-card p-1 sm:max-w-sm">
-        {[
-          { on: false, label: "الشركاء" },
-          { on: true, label: "المؤرشفون" },
-        ].map((t) => (
-          <button
-            key={t.label}
-            type="button"
-            role="tab"
-            aria-selected={archived === t.on}
-            onClick={() => setArchived(t.on)}
-            className={`flex-1 rounded-lg px-3 py-2 text-sm font-semibold transition-colors ${
-              archived === t.on ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
+      <Tabs
+        label="قائمة الشركاء"
+        value={archived ? "archived" : "active"}
+        onChange={(key) => setArchived(key === "archived")}
+        tabs={[
+          { key: "active", label: "الشركاء" },
+          { key: "archived", label: "المؤرشفون" },
+        ]}
+      />
 
       {/* Census across the six partner types the requirement names. */}
       {archived ? null : (
@@ -541,6 +527,7 @@ export default function PartnersPage() {
             ) : r.status === "ACTIVE" ? (
               <button
                 type="button"
+                data-more
                 onClick={() => setSuspending(r)}
                 className="whitespace-nowrap rounded-lg px-2 py-1.5 text-xs font-medium text-red-600 transition-colors hover:bg-red-500/10 dark:text-red-400"
               >
@@ -702,42 +689,13 @@ export default function PartnersPage() {
             edited from محرك النسب where versioning applies. */}
         {!editing ? (
           <>
-            <Field
-              label="الخدمات التي يقدّمها"
-              htmlFor="p-services"
+            <Chips
+              legend="الخدمات التي يقدّمها"
               hint="لكل خدمة قاعدة نسب وإعداد تشغيل — بلا خدمة لا يمكن تسوية أي طلب"
-            >
-              <div
-                id="p-services"
-                className="flex flex-wrap gap-1.5 rounded-xl border border-input bg-background p-2.5"
-              >
-                {SERVICE_TYPE_KEYS.map((key) => {
-                  const on = form.services.includes(key);
-                  return (
-                    <button
-                      key={key}
-                      type="button"
-                      aria-pressed={on}
-                      onClick={() =>
-                        setForm((f) => ({
-                          ...f,
-                          services: on
-                            ? f.services.filter((x) => x !== key)
-                            : [...f.services, key],
-                        }))
-                      }
-                      className={`rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                        on
-                          ? "bg-primary text-primary-foreground"
-                          : "bg-muted text-muted-foreground hover:bg-accent"
-                      }`}
-                    >
-                      {labelOf(SERVICE_TYPE_LABELS, key)}
-                    </button>
-                  );
-                })}
-              </div>
-            </Field>
+              options={optionsOf(SERVICE_TYPE_LABELS)}
+              chosen={form.services}
+              onToggle={(key) => setForm((f) => ({ ...f, services: toggled(f.services, key) }))}
+            />
 
             <Field
               label="نسبة الشريك %"

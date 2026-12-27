@@ -199,7 +199,7 @@ export async function rotateRefreshToken(
     },
   });
 
-  if (!user || !user.isActive) {
+  if (!user || !user.isActive || user.deletedAt) {
     await revokeFamily(existing.familyId);
     return { ok: false, reason: "inactive" };
   }

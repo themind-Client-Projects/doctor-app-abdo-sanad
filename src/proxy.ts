@@ -9,6 +9,9 @@ import {
   roleRoutes,
 } from "@/lib/roles";
 
+/** The patient's documents that a phone app opens in a web view. */
+const PRINTABLE = /^\/(prescriptions\/[^/]+\/print|bookings\/[^/]+\/voucher)$/;
+
 /**
  * Page-level access control.
  *
@@ -39,6 +42,8 @@ export default auth((req) => {
   // an account that has neither — patients sign in by phone.
   if (isPatientPrivate(pathname)) {
     if (signedIn) return NextResponse.next();
+    // The phone app opening a document with its token. The page checks it.
+    if (PRINTABLE.test(pathname) && req.headers.has("authorization")) return NextResponse.next();
     const signinUrl = new URL("/signin", req.url);
     signinUrl.searchParams.set("callbackUrl", pathname + req.nextUrl.search);
     return NextResponse.redirect(signinUrl);

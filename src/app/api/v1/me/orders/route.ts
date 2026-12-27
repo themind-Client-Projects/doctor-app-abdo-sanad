@@ -76,3 +76,5 @@ export const GET = withAuth({}, async (req, _ctx, identity) => {
     { requestId }
   );
 });
+
+export { listQuerySchema as myOrdersQuerySchema };

@@ -6,7 +6,8 @@ import { useRouter } from "next/navigation";
 import { Bell, Loader2, Search } from "lucide-react";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
 import { useNotifications } from "@/hooks/use-notifications";
-import { formatRelative } from "@/lib/format";
+import { HeaderCount, headerButton } from "@/components/shared/staff-header";
+import { formatRelative, withRefs } from "@/lib/format";
 
 // ─────────────────────────────────────────────────────────────
 // The two header controls that were drawn and never wired.
@@ -66,19 +67,17 @@ export function NotificationBell({
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
         aria-label={unreadCount > 0 ? `الإشعارات — ${unreadCount} غير مقروء` : "الإشعارات"}
-        className="relative flex h-9 w-9 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        className={headerButton}
       >
-        <Bell size={18} />
-        {unreadCount > 0 && (
-          <span className="absolute -top-0.5 -left-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-destructive text-[10px] font-bold text-destructive-foreground">
-            {unreadCount > 9 ? "9+" : unreadCount}
-          </span>
-        )}
+        <Bell size={20} />
+        <HeaderCount count={unreadCount} />
       </button>
 
       {open && (
         <div
-          className="absolute left-0 top-full z-50 mt-1 w-80 overflow-hidden rounded-xl border border-border bg-card shadow-lg"
+          // On a phone the whole width under the header: hung from a bell that is
+          // not at the edge, 320px of it ran off the screen.
+          className="fixed inset-x-3 top-[3.75rem] z-50 overflow-hidden rounded-2xl border border-border bg-card shadow-lg md:absolute md:inset-x-auto md:left-0 md:top-full md:mt-1 md:w-80"
           dir="rtl"
         >
           <div className="border-b border-border px-3 py-2">
@@ -88,7 +87,7 @@ export function NotificationBell({
           {recent.length === 0 ? (
             <p className="px-3 py-6 text-center text-sm text-muted-foreground">لا إشعارات</p>
           ) : (
-            <ul className="max-h-80 divide-y divide-border overflow-y-auto">
+            <ul className="max-h-[60dvh] divide-y divide-border overflow-y-auto md:max-h-80">
               {recent.map((n) => (
                 <li key={n.id}>
                   <button
@@ -122,7 +121,7 @@ export function NotificationBell({
                           {n.title}
                         </p>
                         {n.body ? (
-                          <p className="line-clamp-2 text-xs text-muted-foreground">{n.body}</p>
+                          <p className="line-clamp-2 text-xs text-muted-foreground">{withRefs(n.body)}</p>
                         ) : null}
                         <p className="mt-0.5 text-[11px] text-muted-foreground">
                           {formatRelative(n.createdAt)}
@@ -139,7 +138,7 @@ export function NotificationBell({
             <Link
               href={viewAllHref}
               onClick={() => setOpen(false)}
-              className="block border-t border-border px-3 py-2 text-center text-xs font-medium text-primary transition-colors hover:bg-accent"
+              className="block border-t border-border px-3 py-3 text-center text-xs font-medium md:py-2 text-primary transition-colors hover:bg-accent"
             >
               عرض كل الإشعارات
             </Link>
@@ -199,7 +198,7 @@ export function GlobalSearch() {
   const hits = enabled ? (data ?? []) : [];
 
   return (
-    <div ref={ref} className="relative w-full max-w-sm">
+    <div ref={ref} className="relative w-full">
       <Search
         size={16}
         className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground"
@@ -215,7 +214,7 @@ export function GlobalSearch() {
         onFocus={() => setOpen(true)}
         placeholder="البحث الشامل..."
         aria-label="البحث الشامل"
-        className="h-9 w-full rounded-lg border border-input bg-background pr-9 pl-3 text-sm text-foreground transition-shadow placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+        className="h-10 w-full rounded-full border border-input bg-background pr-9 pl-3 text-sm text-foreground transition-shadow placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
       />
       {isLoading && enabled ? (
         <Loader2

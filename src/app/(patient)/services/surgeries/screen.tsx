@@ -3,8 +3,7 @@
 import { useState } from 'react';
 import Image from 'next/image';
 import { useUrlParams } from '@/components/initial-data';
-import { ChevronDown } from 'lucide-react';
-import { useLocationStore } from '@/stores/patient/location.store';
+import { FlexibleHeader } from '@/components/shared/flexible-header';
 import { CitySelectorDrawer } from '@/components/features/patient/city-selector-drawer';
 import { SurgeryBookingDrawer } from '@/components/features/patient/surgery-booking-drawer';
 import { useAuthGuard } from '@/hooks/use-auth-guard';
@@ -13,7 +12,6 @@ import { Button } from '@/components/ui/button';
 export default function SurgeriesPage() {
   // سند opens this page with `?channel=SANAD` — see `surgeriesPath`.
   const channel = useUrlParams().get('channel') === 'SANAD' ? 'SANAD' : 'DIRECT';
-  const { selectedCity, hasChosenCity, openCitySelector } = useLocationStore();
   const [isBookingOpen, setIsBookingOpen] = useState(false);
   const { ensureSignedIn } = useAuthGuard();
 
@@ -34,22 +32,9 @@ export default function SurgeriesPage() {
 
   return (
     <div className="flex flex-col min-h-screen bg-gray-50 pb-36 font-sans relative">
-      {/* Page Title */}
-      <div className="px-5 pt-2 pb-4">
-        <div className="flex items-center justify-between mb-4">
-          <h1 className="text-xl font-extrabold text-gray-900">العمليات الجراحية</h1>
-          <button 
-            onClick={openCitySelector}
-            className="flex items-center gap-1.5 font-bold text-xs text-primary hover:text-primary/80 bg-primary/5 px-2.5 py-1.5 rounded-full transition-colors"
-          >
-            <ChevronDown className="w-3 h-3" />
-            {selectedCity ?? (hasChosenCity ? 'كل المدن' : 'اختر مدينة')}
-          </button>
-        </div>
-
-        {/* The search box is gone: a surgery is described to the call centre in
-            the form, there is no list of operations to search. */}
-      </div>
+      {/* No search box: a surgery is described to the call centre in the form,
+          there is no list of operations to search. */}
+      <FlexibleHeader title="العمليات الجراحية" showBackButton isCompact showCitySelector />
 
       {/* Main Content */}
       <main className="px-5 mt-4 space-y-6">

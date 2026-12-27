@@ -18,3 +18,5 @@ export const GET = withAuth({ roles: ["DOCTOR", "SUPER_ADMIN", "OPERATIONS"] }, 
   const { kind } = parseQuery(req.nextUrl.searchParams, querySchema);
   return ok(await recipientsFor(identity, kind), { requestId });
 });
+
+export { querySchema };

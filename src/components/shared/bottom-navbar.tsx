@@ -62,7 +62,7 @@ export function BottomNavbar() {
                 </div>
                 <span
                   className={cn(
-                    'text-[10px] leading-tight transition-colors truncate max-w-[56px] text-center mt-auto pt-[36px]',
+                    'text-[11px] leading-tight transition-colors truncate max-w-[64px] text-center mt-auto pt-[36px]',
                     isActive ? 'text-primary font-bold' : 'text-gray-500 font-medium'
                   )}
                 >
@@ -98,7 +98,7 @@ export function BottomNavbar() {
               </div>
               <span
                 className={cn(
-                  'text-[10px] leading-tight transition-colors truncate max-w-[56px] text-center mt-auto',
+                  'text-[11px] leading-tight transition-colors truncate max-w-[64px] text-center mt-auto',
                   isActive ? 'text-primary font-bold' : 'text-gray-500 font-medium'
                 )}
               >

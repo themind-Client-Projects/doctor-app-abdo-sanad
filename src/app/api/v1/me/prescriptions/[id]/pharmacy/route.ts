@@ -25,3 +25,5 @@ export const POST = withAuth<Ctx>({}, async (req, { params }, identity) => {
     return ok({ done: true }, { requestId });
   });
 });
+
+export { schema as choosePharmacySchema };

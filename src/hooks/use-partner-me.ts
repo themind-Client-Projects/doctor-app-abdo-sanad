@@ -24,7 +24,7 @@ export type PartnerMe = {
   email: string | null;
   address: string | null;
   rating: number | null;
-  totalTasks: number | null;
+  completedOrders: number;
   governorate: { name: string } | null;
   complex: { id: string; name: string } | null;
   ownedComplex: { id: string; name: string } | null;

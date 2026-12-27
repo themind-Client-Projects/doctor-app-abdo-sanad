@@ -169,6 +169,7 @@ export default function CouponsPage() {
     {
       key: "state",
       header: "الحالة",
+      phone: "badge",
       render: (c) => {
         const s = stateOf(c);
         return <Pill tone={s.tone}>{s.label}</Pill>;

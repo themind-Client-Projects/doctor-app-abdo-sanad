@@ -1,5 +1,7 @@
 "use client";
 
+import { useState } from "react";
+import { SlidersHorizontal } from "lucide-react";
 import { fieldClass } from "@/components/data/form-dialog";
 
 /**
@@ -41,10 +43,33 @@ export function ServerFilterBar({
   isActive: boolean;
   onReset: () => void;
 }) {
+  // On a phone the dropdowns wait behind «تصفية», as `DataTable`'s own do.
+  const [showFilters, setShowFilters] = useState(false);
+  const chosen = selects.filter((s) => values[s.key]).length;
+  const place = showFilters ? "" : "max-md:hidden";
+  const toggle = (className: string) => (
+    <button
+      type="button"
+      onClick={() => setShowFilters((v) => !v)}
+      aria-expanded={showFilters}
+      className={`inline-flex h-11 items-center justify-center gap-1.5 rounded-xl border bg-card px-3.5 text-sm font-medium md:hidden ${className} ${
+        chosen > 0 || showFilters ? "border-primary/50 text-primary" : "border-input text-foreground"
+      }`}
+    >
+      <SlidersHorizontal size={16} aria-hidden="true" />
+      تصفية
+      {chosen > 0 ? (
+        <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1 text-xs font-bold text-primary-foreground">
+          {chosen}
+        </span>
+      ) : null}
+    </button>
+  );
+
   return (
-    <div className="flex flex-col gap-2 rounded-2xl border border-border bg-card p-3 lg:flex-row lg:items-center">
+    <div className="grid grid-cols-2 items-center gap-2 md:flex md:flex-wrap md:rounded-2xl md:border md:border-border md:bg-card md:p-3 xl:flex-nowrap">
       {search ? (
-        <div className="min-w-0 flex-1">
+        <div className="col-span-2 flex min-w-0 flex-1 gap-2 md:basis-full xl:basis-0">
           <label htmlFor={`${idPrefix}-q`} className="sr-only">
             {search.placeholder}
           </label>
@@ -54,13 +79,16 @@ export function ServerFilterBar({
             value={values.q ?? ""}
             onChange={(e) => onChange("q", e.target.value)}
             placeholder={search.placeholder}
-            className={fieldClass}
+            className={`${fieldClass} text-ellipsis max-md:bg-card`}
           />
+          {selects.length > 0 ? toggle("shrink-0") : null}
         </div>
+      ) : selects.length > 0 ? (
+        toggle("col-span-2")
       ) : null}
 
       {selects.map((select) => (
-        <div key={select.key} className="shrink-0">
+        <div key={select.key} className={`min-w-0 md:shrink-0 ${place}`}>
           <label htmlFor={`${idPrefix}-${select.key}`} className="sr-only">
             {select.label}
           </label>
@@ -68,7 +96,7 @@ export function ServerFilterBar({
             id={`${idPrefix}-${select.key}`}
             value={values[select.key] ?? ""}
             onChange={(e) => onChange(select.key, e.target.value)}
-            className={`${fieldClass} w-auto min-w-[9rem]`}
+            className={`${fieldClass} max-md:bg-card md:w-auto md:min-w-[9rem] ${values[select.key] ? "border-primary/50" : ""}`}
           >
             <option value="">{select.placeholder}</option>
             {select.options.map((option) => (
@@ -84,7 +112,7 @@ export function ServerFilterBar({
         <button
           type="button"
           onClick={onReset}
-          className="shrink-0 rounded-xl px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          className={`h-11 shrink-0 rounded-xl px-3 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground ${place}`}
         >
           مسح
         </button>

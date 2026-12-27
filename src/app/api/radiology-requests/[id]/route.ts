@@ -32,3 +32,5 @@ export const PATCH = withAuth<Ctx>({ roles: ["SUPER_ADMIN", "OPERATIONS", "RADIO
   const input = await parseBody(req, updateRadiologyRequestSchema);
   return clinicalResponse(requestId, async () => ok(await updateStudy(identity, id, input), { requestId }));
 });
+
+export { updateRadiologyRequestSchema };

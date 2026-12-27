@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { MEDICATION_FORMS, RADIOLOGY_EXAM_LABELS } from "@/server/services/referral-forms";
+import { MEDICATION_FORMS, RADIOLOGY_EXAM_LABELS, examCodeSchema } from "@/server/services/referral-forms";
 
 /**
  * «وصفة جديدة» — one form, five documents (owner's answers #20–#24). The rules,
@@ -113,7 +113,7 @@ export const radiologyDetailsSchema = z
       .array(
         z
           .object({
-            exam: z.string().refine((v) => v in RADIOLOGY_EXAM_LABELS, { message: "نوع فحص غير معروف" }),
+            exam: examCodeSchema,
             region: text(160),
           })
           .strict()

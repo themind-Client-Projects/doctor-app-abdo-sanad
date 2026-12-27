@@ -89,6 +89,7 @@ export default function FinancePage() {
       {
         key: "createdAt",
         header: "التاريخ",
+        phone: "line",
         render: (r) => (
           <span className="whitespace-nowrap text-xs text-muted-foreground">
             {formatDateTime(r.createdAt)}
@@ -99,6 +100,7 @@ export default function FinancePage() {
       {
         key: "description",
         header: "البيان",
+        phone: "title",
         render: (r) => (
           <div className="min-w-0">
             <p className="truncate text-foreground">{r.description || "حركة مالية"}</p>
@@ -123,6 +125,7 @@ export default function FinancePage() {
         key: "amount",
         header: "المبلغ",
         align: "end",
+        phone: "badge",
         render: (r) => (
           <span
             className={`whitespace-nowrap font-semibold tabular-nums ${
@@ -156,16 +159,16 @@ export default function FinancePage() {
           zero the request cannot vouch for. */}
       {earningsError || (earnings && (earnings.hasWallet || owedAll > 0)) ? (
         <div className="grid gap-3 sm:grid-cols-2">
-          <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/5 p-4">
+          <div className="rounded-2xl border border-border bg-card p-4">
             <p className="text-sm font-semibold text-foreground">أرباحك الصافية</p>
-            <p className="mt-1 text-2xl font-bold text-emerald-600 dark:text-emerald-400">
+            <p className="mt-1 text-2xl font-bold tabular-nums text-primary">
               {earningsError ? "—" : formatCurrency(earnings?.balance ?? 0)}
             </p>
             <p className="mt-1 text-xs text-muted-foreground">رصيد محفظتك الآن: حصصك من الطلبات وما أودعته الإدارة، بعد ما حُوِّل إليك أو خُصم</p>
           </div>
-          <div className="rounded-2xl border border-amber-500/30 bg-amber-500/5 p-4">
+          <div className="rounded-2xl border border-border bg-card p-4">
             <p className="text-sm font-semibold text-foreground">مبالغ مستحقة للتطبيق بذمتك</p>
-            <p className="mt-1 text-2xl font-bold text-amber-600 dark:text-amber-400">
+            <p className="mt-1 text-2xl font-bold tabular-nums text-foreground">
               {earningsError ? "—" : formatCurrency(earnings?.owedToApp ?? 0)}
             </p>
             <p className="mt-1 text-xs text-muted-foreground">
@@ -255,7 +258,7 @@ export default function FinancePage() {
         </Account>
       ) : null}
 
-      <div className="flex flex-wrap items-end gap-3 rounded-2xl border border-border bg-card p-3">
+      <div className="grid grid-cols-2 items-end gap-3 rounded-2xl border border-border bg-card p-3 md:flex md:flex-wrap">
         <Day label="من" value={from} max={to} onChange={setFrom} />
         <Day label="إلى" value={to} min={from} onChange={setTo} />
         {from || to ? (
@@ -265,13 +268,13 @@ export default function FinancePage() {
               setFrom("");
               setTo("");
             }}
-            className="h-10 rounded-xl px-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            className="h-11 rounded-xl px-3 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground max-md:order-last max-md:col-span-2 md:h-10 md:text-xs"
           >
             كل الفترات
           </button>
         ) : null}
         {summary ? (
-          <p className="pb-2.5 text-xs text-muted-foreground">
+          <p className="text-xs text-muted-foreground max-md:col-span-2 md:pb-2.5">
             إيداعات {formatCurrency(summary.credit)} · خصومات {formatCurrency(summary.debit)}
           </p>
         ) : null}
@@ -280,7 +283,7 @@ export default function FinancePage() {
             href={`/statements/${partner.id}${period ? `?${period}` : ""}`}
             target="_blank"
             rel="noreferrer"
-            className="ms-auto inline-flex h-10 items-center gap-1.5 rounded-xl border border-border px-3 text-xs font-semibold text-foreground transition-colors hover:bg-accent"
+            className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl border border-border px-3 text-sm font-semibold text-foreground transition-colors hover:bg-accent max-md:col-span-2 md:ms-auto md:h-10 md:text-xs"
           >
             <Printer size={14} aria-hidden="true" />
             كشف حساب للطباعة
@@ -328,7 +331,7 @@ function Day({
   onChange: (day: string) => void;
 }) {
   return (
-    <label className="text-xs text-muted-foreground">
+    <label className="min-w-0 text-xs text-muted-foreground">
       {label}
       <input
         type="date"
@@ -336,7 +339,7 @@ function Day({
         min={min || undefined}
         max={max || undefined}
         onChange={(e) => onChange(e.target.value)}
-        className="mt-1 block h-10 rounded-xl border border-input bg-background px-3 text-sm text-foreground"
+        className="mt-1 block h-11 w-full min-w-0 rounded-xl border border-input bg-background px-3 text-sm text-foreground md:h-10 md:w-auto"
       />
     </label>
   );
@@ -381,7 +384,7 @@ function Line({
             target="_blank"
             rel="noreferrer"
             aria-label={`طباعة ${title}`}
-            className="rounded-lg p-2 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            className="-me-2 flex h-11 w-11 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground md:me-0 md:h-8 md:w-8"
           >
             <Printer size={15} aria-hidden="true" />
           </a>

@@ -6,7 +6,7 @@ import { LoadError } from '@/components/shared/load-error';
 import { useDashboardData } from '@/hooks/use-dashboard-data';
 import { readResults } from '@/components/features/clinical/result-rows';
 import { ImageLinks } from '@/components/features/clinical/result-views';
-import { formatDate } from '@/lib/format';
+import { formatDate, withRefs } from '@/lib/format';
 
 /**
  * نتائجي — the tests and scans done for this patient: the lab's figures and
@@ -60,7 +60,7 @@ export default function ResultsPage() {
                   <div className="min-w-0 flex-1">
                     <h2 className="font-bold text-gray-900">{r.title}</h2>
                     <p className="mt-0.5 text-xs text-gray-500">
-                      {[r.provider, r.orderNumber ? `طلب #${r.orderNumber}` : null, r.requestedBy ? `بطلب من ${r.requestedBy}` : null, formatDate(r.updatedAt)]
+                      {[r.provider, r.orderNumber ? withRefs(`طلب #${r.orderNumber}`) : null, r.requestedBy ? `بطلب من ${r.requestedBy}` : null, formatDate(r.updatedAt)]
                         .filter(Boolean)
                         .join(' · ')}
                     </p>

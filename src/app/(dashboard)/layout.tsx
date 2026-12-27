@@ -6,6 +6,7 @@ import { SessionProvider } from "next-auth/react";
 import type { UserRole } from "@/types/dashboard";
 import { DashboardSidebar } from "@/components/dashboard/dashboard-sidebar";
 import { DashboardHeader } from "@/components/dashboard/dashboard-header";
+import { ProviderBottomNav } from "@/components/dashboard/provider-bottom-nav";
 import { usePartnerMe } from "@/hooks/use-partner-me";
 import { useRole } from "@/hooks/use-role";
 
@@ -67,10 +68,9 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <div className="min-h-screen bg-background" dir="rtl">
+    <div className="staff min-h-screen bg-muted/30 md:bg-background" dir="rtl">
       <DashboardSidebar
         role={role}
-        userName={userName}
         entityName={entityName}
         collapsed={collapsed}
         onToggle={() => setCollapsed((v) => !v)}
@@ -84,14 +84,15 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
       >
         <DashboardHeader
           entityName={entityName}
-          userName={userName}
           search={SEARCH[role]}
           onMenu={() => setOpenOn(pathname)}
         />
-        <main className="min-w-0 flex-1 p-4 sm:p-6">
+        {/* Clear of the bottom bar on a phone. */}
+        <main className="min-w-0 flex-1 p-4 pb-[calc(6.5rem+env(safe-area-inset-bottom,0px))] sm:p-6 md:pb-6">
           {children}
         </main>
       </div>
+      <ProviderBottomNav role={role} onMore={() => setOpenOn(pathname)} moreOpen={openOn === pathname} />
     </div>
   );
 }

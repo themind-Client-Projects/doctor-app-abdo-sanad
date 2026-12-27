@@ -187,7 +187,7 @@ export default function HomePage() {
         <section>
           <div className="flex justify-between items-center mb-4">
             <h3 className="text-lg font-bold text-gray-800">حجوزاتي القادمة</h3>
-            <Link href="/bookings" className="text-sm text-primary font-medium">
+            <Link href="/bookings" className="-my-3 py-3 ps-3 text-sm text-primary font-medium">
               عرض الكل
             </Link>
           </div>

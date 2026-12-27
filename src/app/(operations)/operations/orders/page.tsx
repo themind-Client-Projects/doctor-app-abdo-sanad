@@ -81,7 +81,11 @@ export default function OperationsOrdersPage() {
 }
 
 function Keyed() {
-  return <OrdersScreen key={useSearchParams().toString()} />;
+  const query = new URLSearchParams(useSearchParams());
+  // `new` opens the form and leaves the address at once; keyed on it, the
+  // screen started over and took the open form with it.
+  query.delete("new");
+  return <OrdersScreen key={query.toString()} />;
 }
 
 function OrdersScreen() {
@@ -110,8 +114,9 @@ function OrdersScreen() {
       {
         key: "orderNumber",
         header: "الطلب",
+        phone: "line",
         render: (r) => (
-          <div className="min-w-0">
+          <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 md:block">
             <p className="font-medium text-foreground" dir="ltr">
               {shortNo(r)}
             </p>
@@ -126,6 +131,7 @@ function OrdersScreen() {
       {
         key: "patient",
         header: "المريض",
+        phone: "title",
         render: (r) => (
           <div className="min-w-0">
             <p className="font-medium text-foreground">{r.patientName}</p>
@@ -138,14 +144,16 @@ function OrdersScreen() {
       {
         key: "priority",
         header: "الأولوية",
+        phone: (r) => (r.priority === "NORMAL" ? "hide" : "line"),
         render: (r) => <PriorityPill priority={r.priority} />,
         sortValue: (r) => PRIORITY_RANK[r.priority] ?? 3,
       },
       {
         key: "status",
         header: "الحالة",
+        phone: (r) => (r.hold?.reason || r.refusal?.reason ? "line" : "badge"),
         render: (r) => (
-          <div className="flex max-w-56 flex-wrap gap-1">
+          <div className="flex max-w-56 flex-wrap gap-1 max-md:max-w-40 max-md:justify-end">
             <OrderStatusPill status={r.status} />
             <OrderFlags order={r} />
             {r.hold?.reason ? <p className="w-full text-xs text-muted-foreground">{r.hold.reason}</p> : null}
@@ -175,6 +183,7 @@ function OrdersScreen() {
       {
         key: "owner",
         header: "يتابعه",
+        phone: (r) => (r.owner ? "line" : "hide"),
         render: (r) =>
           r.owner ? (
             <div>
@@ -190,8 +199,8 @@ function OrdersScreen() {
         key: "payment",
         header: "الدفع",
         render: (r) => (
-          <div className="space-y-0.5">
-            <p className="whitespace-nowrap text-xs text-foreground">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 md:block md:space-y-0.5">
+            <p className="whitespace-nowrap text-xs text-foreground max-md:text-sm">
               {r.totalAmount === null ? "لم يُسعّر" : formatCurrency(r.totalAmount)}
             </p>
             <p className="text-xs text-muted-foreground">{labelOf(PAYMENT_METHOD_LABELS, r.paymentMethod)}</p>
@@ -232,13 +241,48 @@ function OrdersScreen() {
         onRetry={refresh}
         isPartial={list.isPartial}
         emptyMessage={filters.isActive ? "لا طلبات مطابقة" : "لا طلبات مفتوحة الآن"}
+        phoneActions={(r) => {
+          const can = allowedActions(r.status);
+          const busy = actions.isPending;
+          const track = `/operations/tracking?order=${r.id}`;
+          return (
+            <>
+              {r.visit === "closed" && !can.canResume ? (
+                <Link href={track} className={PHONE.main}>
+                  إكمال الطلب
+                </Link>
+              ) : can.canAccept ? (
+                <button type="button" disabled={busy} onClick={() => void actions.accept(r.id)} className={PHONE.main}>
+                  قبول
+                </button>
+              ) : can.canResume ? (
+                <button type="button" disabled={busy} onClick={() => void actions.resume(r.id)} className={PHONE.main}>
+                  استئناف
+                </button>
+              ) : can.canAssign && providersOf(r).length === 0 ? (
+                <Link href={`/operations/dispatch?order=${r.id}`} className={PHONE.main}>
+                  تعيين المنفّذ
+                </Link>
+              ) : null}
+              {can.canReject ? (
+                <button type="button" disabled={busy} onClick={() => setDialog({ kind: "reject", order: r })} className={PHONE.danger}>
+                  رفض
+                </button>
+              ) : null}
+              <Link href={track} className={PHONE.other}>
+                فتح الطلب
+              </Link>
+            </>
+          );
+        }}
         actions={(r) => {
           const can = allowedActions(r.status);
           const open = (kind: NonNullable<OrderDialog>["kind"]) => () => setDialog({ kind, order: r });
           const busy = actions.isPending;
           const no = shortNo(r);
           return (
-            <div className="flex max-w-44 flex-wrap items-center justify-end gap-0.5">
+            // `!`: a phone has its own three, and the rest wait inside the order.
+            <div className="flex min-w-36 max-w-44 flex-wrap items-center justify-end gap-0.5 max-md:!hidden">
               {can.canAccept && r.visit !== "closed" ? (
                 <IconAction verb="قبول" no={no} tone="positive" disabled={busy} onClick={() => void actions.accept(r.id)}>
                   <Check size={15} />
@@ -312,10 +356,19 @@ function OrdersScreen() {
 
 /* -------------------------------------------------------------------------- */
 
+/** The card's buttons: what the order waits for, and the way in to the rest. */
+const PHONE = {
+  main: "rounded-lg bg-primary px-3 font-semibold text-primary-foreground disabled:opacity-40",
+  danger: "rounded-lg border border-destructive/30 px-3 font-medium text-destructive disabled:opacity-40",
+  other: "rounded-lg border border-border px-3 font-medium text-foreground",
+} as const;
+
 const TONES = {
-  positive: "text-emerald-600 hover:bg-emerald-500/10 dark:text-emerald-400",
-  danger: "text-red-600 hover:bg-red-500/10 dark:text-red-400",
-  warning: "text-amber-600 hover:bg-amber-500/10 dark:text-amber-400",
+  // Coloured under the pointer: eleven rows of green, red and amber icons were
+  // the loudest thing on the page.
+  positive: "text-muted-foreground hover:bg-emerald-500/10 hover:text-emerald-600 dark:hover:text-emerald-400",
+  danger: "text-muted-foreground hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-400",
+  warning: "text-muted-foreground hover:bg-amber-500/10 hover:text-amber-600 dark:hover:text-amber-400",
   neutral: "text-muted-foreground hover:bg-accent hover:text-foreground",
 } as const;
 

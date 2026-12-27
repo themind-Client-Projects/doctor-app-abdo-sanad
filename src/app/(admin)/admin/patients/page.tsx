@@ -132,7 +132,6 @@ export default function PatientsPage() {
     {
       key: "location",
       header: "الموقع",
-      secondary: true,
       render: (r) => (
         <span className="text-xs text-muted-foreground">
           {[r.governorate?.name, r.area].filter(Boolean).join(" - ") || "—"}
@@ -142,7 +141,6 @@ export default function PatientsPage() {
     {
       key: "createdAt",
       header: "مسجّل منذ",
-      secondary: true,
       render: (r) => (
         <span className="whitespace-nowrap text-xs text-muted-foreground">
           {formatDate(r.createdAt)}

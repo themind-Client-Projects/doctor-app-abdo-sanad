@@ -61,7 +61,7 @@ export function CartDrawer({ open, onOpenChange, pharmacyId, items, pharmacyName
           <DrawerHeader className="text-right px-5 border-b border-gray-100 pb-4">
             <div className="flex justify-between items-center">
               <DrawerClose asChild>
-                <button className="w-8 h-8 flex items-center justify-center rounded-full bg-gray-50 text-gray-500 hover:bg-gray-100">
+                <button aria-label="إغلاق" className="w-10 h-10 flex items-center justify-center rounded-full bg-gray-50 text-gray-500 hover:bg-gray-100">
                   <X className="w-4 h-4" />
                 </button>
               </DrawerClose>
@@ -97,7 +97,7 @@ export function CartDrawer({ open, onOpenChange, pharmacyId, items, pharmacyName
                       <button 
                         aria-label={`حذف ${item.name}`}
                         onClick={() => setQuantity(pharmacyId, item.id, 0)}
-                        className="text-gray-300 hover:text-red-500 transition-colors p-1"
+                        className="text-gray-300 hover:text-red-500 transition-colors p-3 -m-2"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -110,7 +110,7 @@ export function CartDrawer({ open, onOpenChange, pharmacyId, items, pharmacyName
                         <button 
                           aria-label={`إنقاص ${item.name}`}
                           onClick={() => setQuantity(pharmacyId, item.id, item.quantity - 1)}
-                          className="w-6 h-6 flex items-center justify-center bg-white rounded shadow-sm text-gray-600 hover:text-primary"
+                          className="w-9 h-9 flex items-center justify-center bg-white rounded shadow-sm text-gray-600 hover:text-primary"
                         >
                           <Minus className="w-3 h-3" />
                         </button>
@@ -119,7 +119,7 @@ export function CartDrawer({ open, onOpenChange, pharmacyId, items, pharmacyName
                           aria-label={`زيادة ${item.name}`}
                           disabled={!item.inStock}
                           onClick={() => setQuantity(pharmacyId, item.id, item.quantity + 1)}
-                          className="w-6 h-6 flex items-center justify-center bg-white rounded shadow-sm text-gray-600 hover:text-primary"
+                          className="w-9 h-9 flex items-center justify-center bg-white rounded shadow-sm text-gray-600 hover:text-primary"
                         >
                           <Plus className="w-3 h-3" />
                         </button>

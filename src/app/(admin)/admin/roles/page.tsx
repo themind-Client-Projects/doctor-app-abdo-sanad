@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { Check, Minus, ShieldCheck } from "lucide-react";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
-import { PageHeader } from "@/components/data/crud-kit";
+import { PageHeader, Pill } from "@/components/data/crud-kit";
 import { USER_ROLE_KEYS, USER_ROLE_LABELS } from "@/lib/labels";
 import { formatNumber } from "@/lib/format";
 
@@ -104,7 +104,21 @@ export default function RolesPage() {
             وتغييرها يتم في إعداد النظام لا من الواجهة.
           </p>
         </div>
-        <div className="overflow-x-auto">
+        <ul className="divide-y divide-border md:hidden">
+          {CAPABILITIES.map((cap) => (
+            <li key={cap.key} className="space-y-2 px-4 py-3">
+              <p className="text-sm font-medium text-foreground">{cap.label}</p>
+              <p className="flex flex-wrap gap-1.5">
+                {USER_ROLE_KEYS.filter((role) => cap.roles.includes(role)).map((role) => (
+                  <Pill key={role} tone="positive">
+                    {USER_ROLE_LABELS[role]}
+                  </Pill>
+                ))}
+              </p>
+            </li>
+          ))}
+        </ul>
+        <div className="hidden overflow-x-auto md:block">
           <table className="w-full min-w-[720px] text-sm">
             <thead>
               <tr className="border-b border-border text-xs text-muted-foreground">

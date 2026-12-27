@@ -30,3 +30,5 @@ export const GET = withPublic(async (req) => {
   });
   return ok(data, { requestId });
 });
+
+export { querySchema as bannersQuerySchema };

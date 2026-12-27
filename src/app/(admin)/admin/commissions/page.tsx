@@ -341,7 +341,6 @@ export default function CommissionsPage() {
       {
         key: "contract",
         header: "العقد",
-        secondary: true,
         render: (r) =>
           contractLive(r.contract) ? (
             <Pill tone="positive">فعّال</Pill>

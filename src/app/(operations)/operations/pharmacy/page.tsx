@@ -92,7 +92,7 @@ export default function PharmacyPage() {
               href={`/prescriptions/${r.id}/print`}
               target="_blank"
               rel="noopener"
-              className="text-xs text-primary hover:underline"
+              className="text-xs text-primary hover:underline max-md:inline-block max-md:py-1.5 max-md:text-[13px]"
             >
               عرض الوصفة
             </a>
@@ -119,12 +119,12 @@ export default function PharmacyPage() {
       {
         key: "status",
         header: "المرحلة",
+        phone: "badge",
         render: (r) => <StagePill stages={ALL_STAGES} value={r.status} />,
       },
       {
         key: "createdAt",
         header: "التاريخ",
-        secondary: true,
         render: (r) => (
           <span className="whitespace-nowrap text-xs text-muted-foreground">{formatDateTime(r.sentAt ?? r.createdAt)}</span>
         ),
@@ -138,7 +138,7 @@ export default function PharmacyPage() {
     <div className="space-y-5">
       <PageHeader
         title="الصيدليات"
-        subtitle="٥ مراحل — استلام ثم تجهيز ثم جاهزة ثم توصيل، والمرتجعات"
+        subtitle="5 مراحل — استلام ثم تجهيز ثم جاهزة ثم توصيل، والمرتجعات"
         icon={PillIcon}
       />
 

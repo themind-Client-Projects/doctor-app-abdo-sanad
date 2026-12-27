@@ -136,8 +136,8 @@ function RadiologyFields({ value, set }: { value: ClinicalDraft; set: SetFn }) {
 
       {/* The reason this screen exists. An imaging centre needs a stated answer,
           and an unset field is refused by the server rather than read as "no". */}
-      <fieldset className="rounded-xl border border-amber-300 bg-amber-50/60 p-3 dark:border-amber-800/60 dark:bg-amber-950/20">
-        <legend className="px-1 text-[13px] font-bold text-amber-800 dark:text-amber-300">
+      <fieldset className="rounded-xl border border-border bg-muted/40 p-3">
+        <legend className="px-1 text-[13px] font-bold text-foreground">
           معلومات سريرية مهمة — إجابة إلزامية
         </legend>
         <YesNo
@@ -155,7 +155,7 @@ function RadiologyFields({ value, set }: { value: ClinicalDraft; set: SetFn }) {
           value={value.metalImplant as boolean | null}
           onChange={(v) => set("metalImplant", v)}
         />
-        <p className="mt-2 text-xs text-amber-800/80 dark:text-amber-300/70">
+        <p className="mt-2 text-xs text-muted-foreground">
           لا يمكن إرسال الطلب دون الإجابة على الثلاثة — قسم الأشعة يحتاج «لا» مُصرَّحاً بها، لا حقلاً فارغاً.
         </p>
       </fieldset>
@@ -200,7 +200,7 @@ function YesNo({
 }) {
   const name = `yn-${label}`;
   return (
-    <div className="flex items-center justify-between gap-3 border-b border-amber-200/60 py-2 last:border-0 dark:border-amber-800/30">
+    <div className="flex items-center justify-between gap-3 border-b border-border py-2 last:border-0">
       <span className="text-sm font-medium text-foreground">{label}</span>
       <div className="flex shrink-0 gap-3">
         {[

@@ -95,3 +95,5 @@ export const POST = withAuth({ roles: ROLES.OPERATIONS }, async (req) => {
 
   return ok(notification, { status: 201, requestId });
 });
+
+export { sendNotificationSchema };

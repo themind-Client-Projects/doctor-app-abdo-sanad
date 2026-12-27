@@ -61,3 +61,5 @@ export const POST = withAuth<Ctx>(
     }
   }
 );
+
+export { actSchema };

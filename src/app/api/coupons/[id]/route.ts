@@ -181,3 +181,5 @@ export const DELETE = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params
   });
   return ok({ deactivated: false, message: "تم حذف الكوبون" }, { requestId });
 });
+
+export { updateCouponSchema };

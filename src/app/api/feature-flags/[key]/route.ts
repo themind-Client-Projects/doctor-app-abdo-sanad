@@ -50,3 +50,5 @@ export const PATCH = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params 
 
   return ok(data, { requestId });
 });
+
+export { updateSchema };

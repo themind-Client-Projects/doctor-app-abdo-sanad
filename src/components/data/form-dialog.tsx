@@ -77,9 +77,12 @@ export function FormDialog({
     if (!open) return;
 
     restoreRef.current = document.activeElement as HTMLElement | null;
+    // By touch, the form is read first: the cursor in its first field raised the
+    // keyboard over the half of the sheet being read.
+    const byTouch = window.matchMedia("(pointer: coarse)").matches;
     // Focus the first FIELD, so a keyboard user lands where they type. Searched
     // from the panel, the first match was the «إغلاق» button in the header.
-    const first =
+    const first = byTouch ? panelRef.current :
       bodyRef.current?.querySelector<HTMLElement>(
         "input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled])"
       ) ?? panelRef.current?.querySelector<HTMLElement>("button");
@@ -125,7 +128,9 @@ export function FormDialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4"
+      // `!m-0`: most screens hold their dialogs in a `space-y-*` column, whose
+      // margin pushed the whole overlay down and left a bright strip above it.
+      className="fixed inset-0 z-50 !m-0 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4"
       onMouseDown={(e) => {
         // Only a click on the backdrop itself closes — not a drag that ends there.
         if (e.target === e.currentTarget) onClose();
@@ -136,11 +141,15 @@ export function FormDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="form-dialog-title"
+        tabIndex={-1}
         dir="rtl"
-        className="max-h-[90vh] w-full overflow-y-auto rounded-t-2xl border border-border bg-card p-5 shadow-xl sm:max-w-lg sm:rounded-2xl"
+        // `dvh`: under the address bar, 90vh put the save button off the screen.
+        // The title and the buttons stand still; only what is between them moves.
+        className="flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-3xl border border-border bg-card shadow-xl outline-none sm:max-h-[90dvh] sm:max-w-lg sm:rounded-2xl"
       >
-        <div className="mb-4 flex items-start justify-between gap-4">
-          <div>
+        <span aria-hidden="true" className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-muted-foreground/25 sm:hidden" />
+        <div className="flex shrink-0 items-start justify-between gap-4 px-5 pb-3 pt-3 sm:pt-5">
+          <div className="min-w-0">
             <h2 id="form-dialog-title" className="text-base font-bold text-foreground">
               {title}
             </h2>
@@ -152,7 +161,7 @@ export function FormDialog({
             type="button"
             onClick={onClose}
             aria-label="إغلاق"
-            className="rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            className="-me-2 -mt-1 flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
           >
             <X size={18} />
           </button>
@@ -160,8 +169,8 @@ export function FormDialog({
 
         {readOnly ? (
           <>
-            <div ref={bodyRef} className="space-y-4">{children}</div>
-            <div className="mt-6">
+            <div ref={bodyRef} className={BODY}>{children}</div>
+            <div className={FOOTER}>
               <button
                 type="button"
                 onClick={onClose}
@@ -173,18 +182,19 @@ export function FormDialog({
           </>
         ) : (
         <form
+          className="flex min-h-0 flex-1 flex-col"
           onSubmit={(e) => {
             e.preventDefault();
             onSubmit();
           }}
         >
-          <div ref={bodyRef} className="space-y-4">{children}</div>
+          <div ref={bodyRef} className={BODY}>{children}</div>
 
-          <div className="mt-6 flex gap-2">
+          <div className={`${FOOTER} flex flex-wrap gap-2`}>
             <button
               type="submit"
               disabled={isPending || submitDisabled}
-              className={`flex h-11 flex-1 items-center justify-center gap-2 rounded-xl text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
+              className={`flex h-11 flex-1 ${extraActions ? "max-sm:basis-full" : ""} items-center justify-center gap-2 rounded-xl text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
                 submitTone === "danger"
                   ? "bg-destructive text-destructive-foreground hover:bg-destructive/90"
                   : "bg-primary text-primary-foreground hover:bg-primary/90"
@@ -208,6 +218,10 @@ export function FormDialog({
   );
 }
 
+const BODY = "min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-5 pb-5 pt-1";
+const FOOTER =
+  "shrink-0 border-t border-border bg-card px-5 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] sm:pb-4";
+
 /* ------------------------------- fields --------------------------------- */
 
 export function Field({
@@ -229,6 +243,91 @@ export function Field({
       {children}
       {hint ? <p className="mt-1.5 text-xs text-muted-foreground">{hint}</p> : null}
     </div>
+  );
+}
+
+/** One of a few, each the height of a thumb. */
+export function Choices<K extends string>({
+  name,
+  legend,
+  options,
+  value,
+  onChange,
+}: {
+  name: string;
+  legend: string;
+  options: readonly { key: K; label: string }[];
+  value: K | "";
+  onChange: (key: K) => void;
+}) {
+  return (
+    <fieldset>
+      <legend className="mb-1.5 text-[13px] font-semibold text-foreground">{legend}</legend>
+      <div className="space-y-2">
+        {options.map((o) => (
+          <label
+            key={o.key}
+            className={`flex min-h-11 cursor-pointer items-center gap-2.5 rounded-xl border px-3 text-sm text-foreground transition-colors ${
+              value === o.key ? "border-primary/50 bg-primary/5 font-medium" : "border-border hover:bg-accent/50"
+            }`}
+          >
+            <input
+              type="radio"
+              name={name}
+              className="h-4 w-4 accent-primary"
+              checked={value === o.key}
+              onChange={() => onChange(o.key)}
+            />
+            {o.label}
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
+/** `list` with `value` put in, or taken out if it was there. */
+export function toggled<T>(list: T[], value: T): T[] {
+  return list.includes(value) ? list.filter((v) => v !== value) : [...list, value];
+}
+
+/** Any number of a few. */
+export function Chips({
+  legend,
+  hint,
+  options,
+  chosen,
+  onToggle,
+}: {
+  legend: string;
+  hint?: string;
+  options: { value: string; label: string }[];
+  chosen: string[];
+  onToggle: (value: string) => void;
+}) {
+  return (
+    <fieldset className="min-w-0">
+      <legend className="mb-1.5 text-[13px] font-semibold text-foreground">{legend}</legend>
+      {hint ? <p className="mb-2 text-xs text-muted-foreground">{hint}</p> : null}
+      <div className="flex flex-wrap gap-1.5 rounded-xl border border-input p-2 md:max-h-36 md:overflow-y-auto">
+        {options.map((o) => {
+          const on = chosen.includes(o.value);
+          return (
+            <button
+              key={o.value}
+              type="button"
+              aria-pressed={on}
+              onClick={() => onToggle(o.value)}
+              className={`tap rounded-full px-2.5 py-1 text-xs font-medium transition-colors max-md:px-3.5 ${
+                on ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:bg-accent"
+              }`}
+            >
+              {o.label}
+            </button>
+          );
+        })}
+      </div>
+    </fieldset>
   );
 }
 

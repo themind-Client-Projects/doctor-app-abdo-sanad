@@ -254,3 +254,6 @@ export const POST = withAuth({ roles: ROLES.ADMIN }, async (req, _ctx, identity)
 
   return ok(present(created), { status: 201, requestId });
 });
+
+export { listQuerySchema };
+export { createUserSchema };

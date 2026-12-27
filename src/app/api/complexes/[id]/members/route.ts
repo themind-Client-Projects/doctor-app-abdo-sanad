@@ -95,3 +95,5 @@ export const DELETE = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params
 
   return ok({ message: "تمت إزالة الشريك من المجمع" }, { requestId });
 });
+
+export { addMemberSchema };

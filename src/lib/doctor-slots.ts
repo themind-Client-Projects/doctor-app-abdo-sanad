@@ -44,6 +44,26 @@ export function hoursOn<T extends WorkingHours>(schedules: readonly T[], dayKey:
   return schedules.find((r) => r.dayOfWeek === weekday) ?? null;
 }
 
+/** How far ahead a patient picks a day. */
+export const BOOKING_DAYS = 14;
+
+/**
+ * The days a patient can still book, each with its free half-hours.
+ *
+ * For a client that cannot import `freeSlots`: the phone app would otherwise
+ * write the rule a second time, in another language, and drift from it.
+ */
+export function freeDays(
+  schedules: readonly WorkingHours[],
+  booked: readonly TakenSlot[],
+  now: Date = new Date()
+): { date: string; times: string[] }[] {
+  const today = startOfBaghdadDay(now).getTime();
+  return Array.from({ length: BOOKING_DAYS }, (_, i) => baghdadDayKey(new Date(today + i * 86_400_000)))
+    .map((date) => ({ date, times: freeSlots(schedules, booked, date, now) }))
+    .filter((day) => day.times.length > 0);
+}
+
 /** The half-hours of a day still free: working hours, less taken, less passed. */
 export function freeSlots(
   schedules: readonly WorkingHours[],

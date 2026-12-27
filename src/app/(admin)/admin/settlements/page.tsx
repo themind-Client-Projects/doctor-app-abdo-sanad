@@ -17,7 +17,7 @@ import { apiFetch, useMutation } from "@/hooks/use-mutation";
 import { DataTable, type Column } from "@/components/data/data-table";
 import { DateRangeField } from "@/components/data/date-range-field";
 import { FormDialog } from "@/components/data/form-dialog";
-import { PageHeader, Pill, StatTile } from "@/components/data/crud-kit";
+import { PageHeader, Pill, StatTile, Tabs } from "@/components/data/crud-kit";
 import { ServerFilterBar } from "@/components/data/server-filter-bar";
 import { windowEndIso, windowStartIso } from "@/lib/date-window";
 import {
@@ -119,28 +119,7 @@ export default function SettlementsPage() {
         icon={Scale}
       />
 
-      <div
-        role="tablist"
-        aria-label="عرض التسويات"
-        className="flex gap-1 rounded-xl border border-border bg-card p-1"
-      >
-        {TABS.map((t) => (
-          <button
-            key={t.key}
-            type="button"
-            role="tab"
-            aria-selected={tab === t.key}
-            onClick={() => setTab(t.key)}
-            className={`flex-1 rounded-lg px-4 py-2 text-sm font-semibold transition-colors ${
-              tab === t.key
-                ? "bg-[hsl(var(--primary))] text-primary-foreground"
-                : "text-muted-foreground hover:bg-muted"
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
+      <Tabs label="عرض التسويات" tabs={TABS} value={tab} onChange={setTab} />
 
       {/* Both panels stay mounted only while selected: each owns a request, and
           a hidden tab must not keep polling a money endpoint. */}
@@ -252,7 +231,6 @@ function PendingPanel() {
       {
         key: "why",
         header: "السبب",
-        secondary: true,
         render: (r) =>
           r.reversedAt ? (
             <Pill tone="info">عُكست التسوية · {formatDateTime(r.reversedAt)}</Pill>
@@ -265,7 +243,6 @@ function PendingPanel() {
       {
         key: "createdAt",
         header: "أُنشئ",
-        secondary: true,
         render: (r) => (
           <span className="text-xs text-muted-foreground">{formatDateTime(r.createdAt)}</span>
         ),
@@ -277,7 +254,7 @@ function PendingPanel() {
 
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+      <div className="grid grid-cols-2 gap-3 max-sm:[&>:first-child]:col-span-2 sm:grid-cols-3">
         <StatTile
           icon={Coins}
           label="قيمة العمل غير المُسوّى"
@@ -473,6 +450,7 @@ function HistoryPanel() {
       {
         key: "status",
         header: "الحالة",
+        phone: "badge",
         render: (r) =>
           r.status === "SETTLED" ? (
             <Pill tone="positive">مُسوّاة</Pill>
@@ -484,7 +462,6 @@ function HistoryPanel() {
       {
         key: "settledAt",
         header: "التاريخ",
-        secondary: true,
         render: (r) => (
           <span className="text-xs text-muted-foreground">
             {r.status === "REVERSED" && r.reversedAt

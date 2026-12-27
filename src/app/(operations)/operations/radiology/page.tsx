@@ -74,7 +74,6 @@ export default function RadiologyPage() {
       {
         key: "center",
         header: "المركز",
-        secondary: true,
         render: (r) => <span className="text-xs text-muted-foreground">{r.provider.name ?? "مركز غير متاح"}</span>,
         sortValue: (r) => r.provider.name ?? "",
       },
@@ -91,6 +90,7 @@ export default function RadiologyPage() {
       {
         key: "status",
         header: "المرحلة",
+        phone: "badge",
         render: (r) => <StagePill stages={radiologyStagesFor(r)} value={r.status} />,
       },
     ],
@@ -101,7 +101,7 @@ export default function RadiologyPage() {
     <div className="space-y-5">
       <PageHeader
         title="الأشعة"
-        subtitle="٥ مراحل — الموعد ثم التصوير ثم التقرير ثم الصور ثم الإرسال للطبيب والمريض"
+        subtitle="5 مراحل — الموعد ثم التصوير ثم التقرير ثم الصور ثم الإرسال للطبيب والمريض"
         icon={ScanLine}
       />
 

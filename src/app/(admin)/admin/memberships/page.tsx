@@ -147,7 +147,6 @@ export default function MembershipsPage() {
     {
       key: "visits",
       header: "الاستخدام",
-      secondary: true,
       render: (m) => {
         // Only counted allowances — the unlimited and informational rows have
         // no "used of total" to show.
@@ -167,6 +166,7 @@ export default function MembershipsPage() {
     {
       key: "status",
       header: "الحالة",
+      phone: "badge",
       render: (m) => <Pill tone={STATUS[m.effectiveStatus].tone}>{STATUS[m.effectiveStatus].label}</Pill>,
     },
   ];

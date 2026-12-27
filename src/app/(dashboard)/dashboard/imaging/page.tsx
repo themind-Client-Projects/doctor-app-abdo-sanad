@@ -1,14 +1,13 @@
 "use client";
 
-import { Suspense, useCallback, useMemo, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { useCallback, useMemo, useState } from "react";
 import { FileText, ImageIcon, ScanLine } from "lucide-react";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
 import { useStageMutation } from "@/hooks/use-stage-mutation";
 import { apiFetch, useMutation } from "@/hooks/use-mutation";
 import { DataTable, type Column } from "@/components/data/data-table";
 import { Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
-import { PageHeader } from "@/components/data/crud-kit";
+import { PageHeader, Notice } from "@/components/data/crud-kit";
 import { SearchableSelect } from "@/components/data/searchable-select";
 import { PipelineStrip, StagePill } from "@/components/data/status-pipeline";
 import { ServerFilterBar } from "@/components/data/server-filter-bar";
@@ -65,19 +64,7 @@ type OpenOrder = {
 /** Assigned but not finished — what the centre is actually holding. */
 const OPEN_ORDER_STATUSES = "ASSIGNED,IN_TRANSIT,ARRIVED,IN_PROGRESS";
 
-// `?new=1` opens the booking form on arrival — the home page's "حجز فحص"
-// shortcut lands here. `useSearchParams` suspends, hence the boundary.
 export default function ImagingPage() {
-  return (
-    <Suspense fallback={null}>
-      <ImagingScreen />
-    </Suspense>
-  );
-}
-
-function ImagingScreen() {
-  const openNew = useSearchParams().get("new") === "1";
-
   const filters = useServerFilters(EMPTY);
   const { data, isLoading, error, refetch, counts, summary, isPartial } = useWorklist<Study>({
     url: "/api/radiology-requests",
@@ -85,7 +72,7 @@ function ImagingScreen() {
     refreshInterval: 30_000,
   });
 
-  const [booking, setBooking] = useState(openNew);
+  const [booking, setBooking] = useState(false);
   const [reporting, setReporting] = useState<Study | null>(null);
 
   const refresh = useCallback(() => void refetch(), [refetch]);
@@ -125,12 +112,12 @@ function ImagingScreen() {
       {
         key: "status",
         header: "المرحلة",
+        phone: "badge",
         render: (r) => <StagePill stages={radiologyStagesFor(r)} value={r.status} />,
       },
       {
         key: "attachments",
         header: "المرفقات",
-        secondary: true,
         render: (r) => {
           const images = imageLinks(r.images).length;
           const hasReport = Boolean(r.report && r.report.trim());
@@ -437,9 +424,7 @@ function ReportDialog({
       submitLabel={correcting ? "حفظ التصحيح" : "حفظ التقرير"}
     >
       {correcting ? (
-        <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-300">
-          أُرسل هذا التقرير. يُسجَّل ما كان وما صار، ويصل الطبيبَ والمريضَ إشعار بالتصحيح.
-        </p>
+        <Notice>أُرسل هذا التقرير. يُسجَّل ما كان وما صار، ويصل الطبيبَ والمريضَ إشعار بالتصحيح.</Notice>
       ) : null}
       <Field label="التقرير الطبي" htmlFor="rq-report" hint="قراءة أخصائي الأشعة">
         <textarea

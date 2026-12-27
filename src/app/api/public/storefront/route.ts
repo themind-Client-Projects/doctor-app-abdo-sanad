@@ -115,3 +115,5 @@ export const GET = withPublic(async (req) => {
 
   return ok({ banners, plans, offers, specialties }, { requestId });
 });
+
+export { querySchema as storefrontQuerySchema };

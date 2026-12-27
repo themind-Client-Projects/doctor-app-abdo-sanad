@@ -58,3 +58,5 @@ export const POST = withAuth({}, async (req, _ctx, identity) => {
     throw error;
   }
 });
+
+export { bodySchema as topupSchema };

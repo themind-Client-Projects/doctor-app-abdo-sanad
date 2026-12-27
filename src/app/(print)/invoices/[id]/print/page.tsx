@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
-import { auth } from "@/lib/auth";
+import { pageIdentity } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
 import { isPlatformRole } from "@/lib/roles";
 import { formatCurrency, formatDate } from "@/lib/format";
@@ -22,8 +22,8 @@ export const dynamic = "force-dynamic";
 
 export default async function PrintInvoicePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const user = (await auth())?.user;
-  if (!user?.id || !user.role) notFound();
+  const user = await pageIdentity();
+  if (!user) notFound();
 
   const invoice = await prisma.invoice.findFirst({
     where: { id, ...(isPlatformRole(user.role) ? {} : { partnerId: user.partnerId ?? "" }) },

@@ -83,3 +83,5 @@ export const POST = withAuth({}, async (req, _ctx, identity) => {
 
   return ok(order, { status: 201, requestId });
 });
+
+export { schema as serviceRequestSchema };

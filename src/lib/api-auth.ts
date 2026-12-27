@@ -1,3 +1,4 @@
+import { headers } from "next/headers";
 import { randomUUID } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import type { UserRole } from "@prisma/client";
@@ -86,7 +87,7 @@ export async function requireAuth(
   // when every outstanding token is invalid at once.
   const header = req.headers.get("authorization");
   if (header) {
-    const bearer = await identityFromBearer(req);
+    const bearer = await identityFromBearer(header);
     if (!bearer) {
       throw new AuthError(401, "انتهت صلاحية الجلسة، يرجى تحديث الدخول");
     }
@@ -116,9 +117,8 @@ export async function requireAuth(
  * A malformed or expired token yields null rather than throwing, so the caller
  * falls through to the cookie path and ultimately gets a clean 401.
  */
-async function identityFromBearer(req: NextRequest): Promise<Identity | null> {
-  const header = req.headers.get("authorization");
-  if (!header?.toLowerCase().startsWith("bearer ")) return null;
+async function identityFromBearer(header: string): Promise<Identity | null> {
+  if (!header.toLowerCase().startsWith("bearer ")) return null;
 
   const claims = await verifyAccessToken(header.slice(7).trim());
   if (!claims) return null;
@@ -151,6 +151,30 @@ async function identityFromSession(): Promise<Identity | null> {
 }
 
 /**
+ * Who is opening this printable page, or null.
+ *
+ * The same two doors as the API. A phone app shows a prescription or an invoice
+ * by loading the page with its token in the `Authorization` header; it holds no
+ * cookie, so a page reading only the session was «not found» to it.
+ */
+export async function pageIdentity(): Promise<Identity | null> {
+  const header = (await headers()).get("authorization");
+  return header ? identityFromBearer(header) : identityFromSession();
+}
+
+/** Who a wrapped handler answers. */
+export type Access = "PUBLIC" | "OPTIONAL" | "WEBHOOK" | "SIGNED_IN" | readonly UserRole[];
+
+/**
+ * A wrapped handler that says who it lets in.
+ *
+ * `scripts/generate-openapi.ts` reads it, so the document handed to an app
+ * developer names the roles the server enforces, not the ones a comment claims.
+ */
+const withAccess = <Handler extends object>(access: Access, handler: Handler): Handler & { access: Access } =>
+  Object.assign(handler, { access });
+
+/**
  * Wrap a route handler so it cannot run for an unauthenticated caller.
  *
  * Fails closed by construction: authorisation runs before the handler, and any
@@ -167,7 +191,7 @@ export function withAuth<Ctx = unknown>(
   opts: { roles?: readonly UserRole[] },
   handler: (req: NextRequest, ctx: Ctx, identity: Identity) => Promise<Response>
 ) {
-  return async (req: NextRequest, ctx: Ctx): Promise<Response> => {
+  return withAccess(opts.roles ?? "SIGNED_IN", async (req: NextRequest, ctx: Ctx): Promise<Response> => {
     // One id per request, echoed on the response and included in every log
     // line, so "a user says it broke" becomes a single greppable key.
     const requestId = req.headers.get("x-request-id") ?? randomUUID();
@@ -185,7 +209,7 @@ export function withAuth<Ctx = unknown>(
     } catch (error) {
       return withRequestId(toErrorResponse(req, error, requestId), requestId);
     }
-  };
+  });
 }
 
 /**
@@ -213,7 +237,7 @@ export function withAuth<Ctx = unknown>(
 export function withPublic<Ctx = unknown>(
   handler: (req: NextRequest, ctx: Ctx) => Promise<Response>
 ) {
-  return async (req: NextRequest, ctx: Ctx): Promise<Response> => {
+  return withAccess("PUBLIC", async (req: NextRequest, ctx: Ctx): Promise<Response> => {
     const requestId = req.headers.get("x-request-id") ?? randomUUID();
 
     // A public write is never intended. Blocking it here means a future PATCH
@@ -231,7 +255,7 @@ export function withPublic<Ctx = unknown>(
     } catch (error) {
       return withRequestId(toErrorResponse(req, error, requestId), requestId);
     }
-  };
+  });
 }
 
 /**
@@ -250,7 +274,7 @@ export function withPublic<Ctx = unknown>(
 export function withMaybeAuth<Ctx = unknown>(
   handler: (req: NextRequest, ctx: Ctx, identity: Identity | null) => Promise<Response>
 ) {
-  return async (req: NextRequest, ctx: Ctx): Promise<Response> => {
+  return withAccess("OPTIONAL", async (req: NextRequest, ctx: Ctx): Promise<Response> => {
     const requestId = req.headers.get("x-request-id") ?? randomUUID();
 
     if (req.method !== "GET" && req.method !== "HEAD") {
@@ -272,10 +296,17 @@ export function withMaybeAuth<Ctx = unknown>(
     // Safe because identity here only ever ADDS to a response: null grants
     // nothing, so degrading can never widen access. The unexpected case is
     // still logged rather than swallowed silently.
+    //
+    // A caller that SENT a token is not a visitor, though. Answering an expired
+    // one with `user: null` told the phone app its patient had signed out, when
+    // all it had to do was refresh.
     let identity: Identity | null = null;
     try {
       identity = await requireAuth(req);
     } catch (error) {
+      if (error instanceof AuthError && req.headers.has("authorization")) {
+        return withRequestId(toErrorResponse(req, error, requestId), requestId);
+      }
       if (!(error instanceof AuthError)) {
         console.warn(
           `[maybe-auth] ${req.nextUrl.pathname} could not resolve a session requestId=${requestId}`,
@@ -289,7 +320,7 @@ export function withMaybeAuth<Ctx = unknown>(
     } catch (error) {
       return withRequestId(toErrorResponse(req, error, requestId), requestId);
     }
-  };
+  });
 }
 
 /**
@@ -310,7 +341,7 @@ export function withMaybeAuth<Ctx = unknown>(
 export function withWebhook<Ctx = unknown>(
   handler: (req: NextRequest, ctx: Ctx) => Promise<Response>
 ) {
-  return async (req: NextRequest, ctx: Ctx): Promise<Response> => {
+  return withAccess("WEBHOOK", async (req: NextRequest, ctx: Ctx): Promise<Response> => {
     const requestId = req.headers.get("x-request-id") ?? randomUUID();
     try {
       return withRequestId(await handler(req, ctx), requestId);
@@ -320,7 +351,7 @@ export function withWebhook<Ctx = unknown>(
       console.error(`[webhook] ${req.method} ${req.nextUrl.pathname} requestId=${requestId}`, error);
       return withRequestId(toErrorResponse(req, error, requestId), requestId);
     }
-  };
+  });
 }
 
 function withRequestId(res: Response, requestId: string): Response {

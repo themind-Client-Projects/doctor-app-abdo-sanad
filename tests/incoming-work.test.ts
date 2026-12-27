@@ -80,6 +80,19 @@ async function press(bearer: string, source: string, id: string, body: Record<st
   } as never);
 }
 
+/** The section's other screen moves the same work: «الوصفات», «الإحالات». */
+async function elsewhere(bearer: string, screen: "prescriptions" | "referrals", id: string, body: Record<string, unknown>) {
+  const { PATCH } = screen === "prescriptions"
+    ? await import("@/app/api/prescriptions/[id]/route")
+    : await import("@/app/api/referrals/[id]/route");
+  const request = new NextRequest(`http://localhost/api/${screen}/${id}`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json", authorization: `Bearer ${bearer}` },
+    body: JSON.stringify(body),
+  });
+  return PATCH(request, { params: Promise.resolve({ id }) } as never);
+}
+
 const find = (rows: Row[], id: string) => rows.find((r) => r.sourceId === id);
 
 async function makeOrder(extra: Record<string, unknown> = {}) {
@@ -363,6 +376,53 @@ describe("a prescription sent to a pharmacy", () => {
     expect(done.pharmacistName).toBe("صيدلي الاختبار");
   });
 
+  it("keeps the time of a step taken on «الوصفات», on one line (#10)", async () => {
+    if (!pharmacy?.partnerId || !doctor || !patientId) return console.warn("SKIP: fixtures missing");
+    const p = await makePrescription();
+    expect((await elsewhere(pharmacy.token, "prescriptions", p.id, { status: "preparing" })).status).toBe(200);
+    const row = find(await list(pharmacy.token), p.id)!;
+    expect([row.stage, row.next, row.undo.allowed]).toEqual(["received", "prepare", true]);
+    expect(row.receivedAt).not.toBeNull();
+    // The table carries on from there, and takes back what the other screen did.
+    expect((await press(pharmacy.token, "prescription", p.id, { action: "prepare" })).status).toBe(200);
+    expect((await press(pharmacy.token, "prescription", p.id, { action: "undo" })).status).toBe(200);
+    expect((await elsewhere(pharmacy.token, "prescriptions", p.id, { status: "ready" })).status).toBe(200);
+    expect(
+      (await elsewhere(pharmacy.token, "prescriptions", p.id, { status: "delivered", pharmacistName: "صيدلي الاختبار" })).status
+    ).toBe(200);
+    const work = await prisma.incomingWork.findMany({ where: { sourceId: p.id } });
+    expect(work).toHaveLength(1);
+    expect(work[0]).toMatchObject({ receivedById: pharmacy.userId, preparedById: pharmacy.userId, sentById: pharmacy.userId });
+    expect((await list(pharmacy.token, "archive")).filter((x) => x.sourceId === p.id)).toHaveLength(1);
+  });
+
+  it("stamps the order's line once all its prescriptions got there", async () => {
+    if (!pharmacy?.partnerId || !doctor || !patientId) return console.warn("SKIP: fixtures missing");
+    const o = await makeOrder({ serviceType: "MEDICINE_DELIVERY", assignedLabId: null, assignedPharmacyId: pharmacy.partnerId });
+    const [first, second] = [await makePrescription({ orderId: o.id }), await makePrescription({ orderId: o.id })];
+    await elsewhere(pharmacy.token, "prescriptions", first.id, { status: "preparing" });
+    expect(find(await list(pharmacy.token), o.id)).toMatchObject({ stage: "new", receivedAt: null });
+    await elsewhere(pharmacy.token, "prescriptions", second.id, { status: "preparing" });
+    const row = find(await list(pharmacy.token), o.id)!;
+    expect(row.stage).toBe("received");
+    expect(row.receivedAt).not.toBeNull();
+    expect(await prisma.incomingWork.count({ where: { sourceId: { in: [first.id, second.id] } } })).toBe(0);
+  });
+
+  it("keeps one line when two staff press on two screens at once", async () => {
+    if (!pharmacy?.partnerId || !doctor || !patientId) return console.warn("SKIP: fixtures missing");
+    for (let i = 0; i < 5; i++) {
+      const o = await makeOrder({ serviceType: "MEDICINE_DELIVERY", assignedLabId: null, assignedPharmacyId: pharmacy.partnerId });
+      const p = await makePrescription({ orderId: o.id });
+      const answers = await Promise.all([
+        press(pharmacy.token, "order", o.id, { action: "receive" }),
+        elsewhere(pharmacy.token, "prescriptions", p.id, { status: "preparing" }),
+      ]);
+      expect(answers.map((r) => r.status).sort()).toEqual([200, 409]);
+      expect(await prisma.incomingWork.count({ where: { sourceId: { in: [o.id, p.id] } } })).toBe(1);
+    }
+  });
+
   it("will not dispense an expired prescription", async () => {
     if (!pharmacy?.partnerId || !doctor || !patientId) return console.warn("SKIP: fixtures missing");
     const p = await makePrescription({ status: "ready", expiresAt: new Date(Date.now() - 86_400_000) });
@@ -473,6 +533,11 @@ describe("a referral addressed to a lab", () => {
     expect((await press(token, "referral", r.id, { action: "send" })).status).toBe(422);
     expect((await press(token, "referral", r.id, { action: "send", cashReceived: true })).status).toBe(200);
     expect((await prisma.complexReferral.findUniqueOrThrow({ where: { id: r.id } })).status).toBe("completed");
+
+    // Taken up on «الإحالات», the table still says when.
+    const r3 = await makeReferral(pair);
+    expect((await elsewhere(token, "referrals", r3.id, { status: "received" })).status).toBe(200);
+    expect(find(await list(token), r3.id)!.receivedAt).not.toBeNull();
 
     const r2 = await makeReferral(pair);
     const res = await press(token, "referral", r2.id, { action: "reject", reason: "out_of_area" });

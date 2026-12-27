@@ -381,7 +381,7 @@ export default function DoctorsDirectoryPage() {
       <Drawer open={detailDrawerOpen} onOpenChange={setDetailDrawerOpen}>
         <DrawerContent className="max-h-[92vh] h-[92vh]">
           <div className="mx-auto w-full max-w-md flex flex-col h-full bg-white rounded-t-3xl overflow-hidden">
-            <DrawerHeader className="text-right px-5 pb-3 pt-6 shrink-0 border-b border-gray-100 flex items-center justify-between">
+            <DrawerHeader className="text-right px-5 pb-3 pt-6 shrink-0 border-b border-gray-100 flex-row items-center justify-between">
               <DrawerTitle className="text-xl font-extrabold">بطاقة الطبيب المهنية</DrawerTitle>
               <DrawerClose className="text-gray-400 hover:text-gray-600">
                 <X className="w-6 h-6" />
@@ -569,7 +569,7 @@ export default function DoctorsDirectoryPage() {
       <Drawer open={showFilterDrawer} onOpenChange={setShowFilterDrawer}>
         <DrawerContent className="max-h-[80vh]">
           <div className="mx-auto w-full max-w-md p-5 pb-8 bg-white rounded-t-3xl overflow-y-auto">
-            <DrawerHeader className="text-right p-0 pb-4 border-b border-gray-100 flex items-center justify-between mb-5">
+            <DrawerHeader className="text-right p-0 pb-4 border-b border-gray-100 flex-row items-center justify-between mb-5">
               <DrawerTitle className="text-lg font-black text-gray-900">تصفية متقدمة للأطباء</DrawerTitle>
               <button onClick={() => setShowFilterDrawer(false)} className="text-gray-400 hover:text-gray-600">
                 <X className="w-6 h-6" />

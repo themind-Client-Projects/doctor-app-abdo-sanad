@@ -67,3 +67,5 @@ export const POST = withAuth<Ctx>({ roles: FIELD_ROLES }, async (req, { params }
     throw error;
   }
 });
+
+export { schema };

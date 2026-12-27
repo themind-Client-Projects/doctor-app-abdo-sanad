@@ -211,32 +211,39 @@ export const GET = withPublic(async (req) => {
   const { items, page } = toPage(rows, limit);
 
   const done = await completedOrdersOf(items.flatMap((d) => (d.user.partner ? [d.user.partner.id] : [])));
-  const data = items.map((d) => ({
-    id: d.id,
-    /** `Partner.id` — what POST /api/v1/me/bookings needs as `providerId`. */
-    partnerId: d.user.partner?.id ?? null,
-    name: d.user.partner?.name || d.user.name || "",
-    specialty: d.specialty?.name ?? "",
-    specialtyId: d.specialty?.slug ?? "",
-    rating: d.user.partner?.rating ?? 0,
-    /** Orders really completed. */
-    completedTasks: done.get(d.user.partner?.id ?? "") ?? 0,
-    location: d.user.partner?.governorate?.name ?? d.user.governorate?.name ?? "",
-    clinic: d.user.partner?.address ?? "",
-    phone: publicPhone(d.user.partner?.phone || d.user.phone),
+  const data = items.map((d) => {
     // The channel's price, or the doctor's own (#44), less the admin's standing
     // discount — which this list never showed, though the booking applied it.
-    price: listedPrice(priceRow, channel, ownPriceOf(d, service))?.toString() ?? "",
-    // "Available" means the REQUESTED consultation service is switched on —
-    // the same flag the admin toggles on إدارة الخدمات. REACTIVATED counts:
-    // "إعادة التفعيل" never writes ACTIVE back, so testing for ACTIVE alone
-    // marked every reactivated doctor «غير متاح» for good — while this route's
-    // own [id] sibling said the opposite about the same doctor.
-    isAvailable: isServiceLive(d.user.partner?.serviceConfigs?.[0]?.status),
-    experience: d.experience === null ? "" : String(d.experience),
-    gender: toGender(d.gender),
-    image: d.user.image ?? undefined,
-  }));
+    const fee = listedPrice(priceRow, channel, ownPriceOf(d, service));
+    return {
+      id: d.id,
+      /** `Partner.id` — what POST /api/v1/me/bookings needs as `providerId`. */
+      partnerId: d.user.partner?.id ?? null,
+      name: d.user.partner?.name || d.user.name || "",
+      specialty: d.specialty?.name ?? "",
+      specialtyId: d.specialty?.slug ?? "",
+      rating: d.user.partner?.rating ?? 0,
+      /** Orders really completed. */
+      completedTasks: done.get(d.user.partner?.id ?? "") ?? 0,
+      location: d.user.partner?.governorate?.name ?? d.user.governorate?.name ?? "",
+      clinic: d.user.partner?.address ?? "",
+      phone: publicPhone(d.user.partner?.phone || d.user.phone),
+      price: fee?.toString() ?? "",
+      /** The same fee as money is sent everywhere else: a number, or null. */
+      fee: fee?.toNumber() ?? null,
+      // "Available" means the REQUESTED consultation service is switched on —
+      // the same flag the admin toggles on إدارة الخدمات. REACTIVATED counts:
+      // "إعادة التفعيل" never writes ACTIVE back, so testing for ACTIVE alone
+      // marked every reactivated doctor «غير متاح» for good — while this route's
+      // own [id] sibling said the opposite about the same doctor.
+      isAvailable: isServiceLive(d.user.partner?.serviceConfigs?.[0]?.status),
+      experience: d.experience === null ? "" : String(d.experience),
+      gender: toGender(d.gender),
+      image: d.user.image ?? undefined,
+    };
+  });
 
   return okList(data, page, { requestId });
 });
+
+export { listQuerySchema as publicDoctorsQuerySchema };

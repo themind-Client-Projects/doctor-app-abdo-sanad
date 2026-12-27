@@ -107,6 +107,7 @@ export default function SettingsPage() {
     {
       key: "isActive",
       header: "الحالة",
+      phone: "badge",
       render: (r) => (
         <Pill tone={r.isActive ? "positive" : "neutral"}>{r.isActive ? "مفعّلة" : "معطّلة"}</Pill>
       ),
@@ -130,7 +131,6 @@ export default function SettingsPage() {
     {
       key: "partners",
       header: "الشركاء",
-      secondary: true,
       align: "end",
       render: (r) => formatNumber(r._count?.partners ?? 0),
       sortValue: (r) => r._count?.partners ?? 0,
@@ -138,7 +138,6 @@ export default function SettingsPage() {
     {
       key: "orders",
       header: "الطلبات",
-      secondary: true,
       align: "end",
       render: (r) => formatNumber(r._count?.orders ?? 0),
       sortValue: (r) => r._count?.orders ?? 0,

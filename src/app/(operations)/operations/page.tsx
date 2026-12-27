@@ -35,7 +35,8 @@ export default function OperationsPage() {
         <KPICards kpis={kpis} isLoading={isLoading} columns={5} />
       )}
 
-      <div className="flex flex-wrap gap-2">
+      {/* On a phone these are the bar's. */}
+      <div className="flex flex-wrap gap-2 max-md:hidden">
         {SHORTCUTS.map((s) => (
           <Link
             key={s.href}

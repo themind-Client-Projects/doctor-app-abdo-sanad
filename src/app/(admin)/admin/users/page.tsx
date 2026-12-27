@@ -312,7 +312,7 @@ export default function UsersPage() {
           ) : u.hasPassword ? (
             <p className="text-xs text-muted-foreground">بكلمة مرور</p>
           ) : (
-            <p className="whitespace-nowrap text-xs font-medium text-amber-600 dark:text-amber-400">بلا كلمة مرور</p>
+            <p className="whitespace-nowrap text-xs font-semibold text-foreground">بلا كلمة مرور</p>
           )}
         </div>
       ),
@@ -321,7 +321,6 @@ export default function UsersPage() {
     {
       key: "createdAt",
       header: "المحافظة والتسجيل",
-      secondary: true,
       render: (u) => (
         <div className="text-xs">
           <p className="text-foreground">{[u.governorate?.name, u.area].filter(Boolean).join(" - ") || "—"}</p>
@@ -791,7 +790,7 @@ function PasswordField({ value, onChange }: { value: string; onChange: (v: strin
           type="button"
           onClick={() => setShown((v) => !v)}
           aria-pressed={shown}
-          className="absolute inset-y-0 right-2 my-auto h-7 rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
+          className="absolute inset-y-0 right-2 my-auto h-7 rounded-md px-2 max-md:h-11 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
         >
           {shown ? "إخفاء" : "إظهار"}
         </button>

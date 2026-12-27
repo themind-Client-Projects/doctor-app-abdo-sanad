@@ -1,4 +1,4 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import { Noto_Kufi_Arabic } from 'next/font/google';
 import { ThemeProvider } from '@/components/theme-provider';
 import { Toaster } from '@/components/ui/sonner';
@@ -16,6 +16,14 @@ export const metadata: Metadata = {
   title: { default: SITE_NAME, template: `%s | ${SITE_NAME}` },
   description: 'احجز مواعيدك الطبية بسهولة وسرعة',
   applicationName: SITE_NAME,
+};
+
+/**
+ * `cover` is what gives `env(safe-area-inset-bottom)` a value: without it the
+ * bottom bars stood under the home indicator.
+ */
+export const viewport: Viewport = {
+  viewportFit: 'cover',
 };
 
 export default function RootLayout({

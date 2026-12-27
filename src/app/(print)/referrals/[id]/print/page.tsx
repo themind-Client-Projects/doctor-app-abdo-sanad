@@ -2,8 +2,7 @@ import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import type { UserRole } from "@prisma/client";
 import { renderSVG } from "uqr";
-import { auth } from "@/lib/auth";
-import { ROLES } from "@/lib/api-auth";
+import { ROLES, pageIdentity } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
 import { formatDate, formatDateTime } from "@/lib/format";
 import { PARTNER_TYPE_LABELS, REFERRAL_PRIORITY_LABELS } from "@/lib/labels";
@@ -55,22 +54,14 @@ type Props = { params: Promise<{ id: string }> };
 export default async function PrintReferralPage({ params }: Props) {
   const { id } = await params;
 
-  const session = await auth();
-  const user = session?.user;
-  if (!user?.id || !user.role) notFound();
+  const identity = await pageIdentity();
+  if (!identity) notFound();
 
   // The ROLES.STAFF half, which `referralScopeFor` does not make. Partner scope
   // and role are independent dimensions here, and the API this page mirrors
   // checks both — `withAuth({ roles: ROLES.STAFF })` on every referral read.
   // Defence in depth: `complexContextFor` now also refuses a PATIENT.
-  if (!(ROLES.STAFF as readonly UserRole[]).includes(user.role)) notFound();
-
-  const identity = {
-    userId: user.id,
-    role: user.role,
-    partnerId: user.partnerId ?? null,
-    doctorProfileId: user.doctorProfileId ?? null,
-  };
+  if (!(ROLES.STAFF as readonly UserRole[]).includes(identity.role)) notFound();
 
   const ctx = await complexContextFor(identity);
 

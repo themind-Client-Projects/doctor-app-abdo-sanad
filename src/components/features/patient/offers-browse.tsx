@@ -1,7 +1,6 @@
 'use client';
 
 import { useDeferredValue, useMemo, useState } from 'react';
-import { useRouter } from 'next/navigation';
 import {
   ChevronLeft,
   ChevronDown,
@@ -10,12 +9,13 @@ import {
   Star,
   MapPin,
   Clock,
-  ArrowRight,
+  BadgePercent,
   Filter
 } from 'lucide-react';
 import { useLocationStore } from '@/stores/patient/location.store';
 import { CitySelectorDrawer } from '@/components/features/patient/city-selector-drawer';
 import Image from 'next/image';
+import { BackButton } from '@/components/shared/back-button';
 import Link from 'next/link';
 import { offerPath } from '@/lib/channel-routes';
 import { matchesArabic } from '@/lib/arabic-search';
@@ -101,16 +101,7 @@ function discountLabel(offer: Offer): string {
     : `خصم ${formatNumber(offer.discountAmount ?? 0)} د.ع`;
 }
 
-/** Placeholder artwork for a campaign with no image, cycled so a grid of them
- *  does not look like one repeated card. */
-const FALLBACK_IMAGES = [
-  '/complexes/real_complex_1.png',
-  '/complexes/real_complex_2.png',
-  '/complexes/real_complex_3.png',
-];
-
 export function OffersBrowse({ channel }: { channel: Channel }) {
-  const router = useRouter();
   const { selectedCity, openCitySelector } = useLocationStore();
   const [activeKind, setActiveKind] = useState<string>('all');
   const [query, setQuery] = useState('');
@@ -165,19 +156,13 @@ export function OffersBrowse({ channel }: { channel: Channel }) {
       <header className="bg-white px-5 pt-6 pb-4 sticky top-0 z-30 shadow-sm">
         <div className="flex items-center justify-between mb-4">
           <div className="flex items-center gap-3">
-            <button 
-              onClick={() => router.back()}
-              aria-label="رجوع"
-              className="w-10 h-10 rounded-full flex items-center justify-center bg-gray-50 text-gray-700 hover:bg-gray-100 transition-colors active:scale-95"
-            >
-              <ArrowRight className="w-5 h-5" />
-            </button>
+            <BackButton />
             <h1 className="text-xl font-extrabold text-gray-900">{channel === 'SANAD' ? 'عروض سند' : 'العروض الطبية'}</h1>
           </div>
           
           <button
             onClick={openCitySelector}
-            className="flex items-center gap-1.5 text-xs font-bold text-gray-600 bg-gray-50 px-3 py-2 rounded-full hover:bg-gray-100 transition-colors"
+            className="flex items-center gap-1.5 text-xs font-bold text-gray-600 bg-gray-50 min-h-10 px-3 py-2 rounded-full hover:bg-gray-100 transition-colors"
           >
             <MapPin className="w-3.5 h-3.5 text-primary" />
             <span className="truncate max-w-[80px]">{selectedCity || 'كل المدن'}</span>
@@ -308,7 +293,7 @@ export function OffersBrowse({ channel }: { channel: Channel }) {
             </div>
           ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {visibleOffers.map((offer, i) => (
+            {visibleOffers.map((offer) => (
               // Was a `<div>` carrying `cursor-pointer` and no destination: it
               // invited a tap and did nothing. It now leads to the provider the
               // offer belongs to, or to the browse page for the service.
@@ -320,13 +305,22 @@ export function OffersBrowse({ channel }: { channel: Channel }) {
                 
                 {/* Card Image Area */}
                 <div className="relative w-full h-44 rounded-2xl overflow-hidden mb-3 bg-gray-100">
-                  <Image
-                    src={offer.image ?? FALLBACK_IMAGES[i % FALLBACK_IMAGES.length]}
-                    alt={offer.title}
-                    fill
-                    unoptimized
-                    className="object-cover group-hover:scale-105 transition-transform duration-700"
-                  />
+                  {offer.image ? (
+                    <Image
+                      src={offer.image}
+                      alt={offer.title}
+                      fill
+                      unoptimized
+                      className="object-cover group-hover:scale-105 transition-transform duration-700"
+                    />
+                  ) : (
+                    // No picture of its own, so none is shown: three photos of
+                    // buildings with other clinics' names on them stood here,
+                    // over real pharmacies' and labs' offers.
+                    <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-emerald-600 via-emerald-500 to-teal-500">
+                      <BadgePercent className="h-16 w-16 text-white/25" aria-hidden />
+                    </div>
+                  )}
                   
                   {/* Badges */}
                   <div className="absolute top-3 right-3 flex flex-col gap-2">

@@ -99,7 +99,7 @@ function TimelineImpl({ steps, next, optional, onAdvance, assignHref, isPending,
               ) : passed ? (
                 <p className="text-xs text-muted-foreground">لم تُسجَّل</p>
               ) : s.code === "RESULTS_UPLOADED" && resultMissing && reached >= 7 ? (
-                <p className="text-xs text-amber-600 dark:text-amber-400">بانتظار رفع النتيجة من القسم</p>
+                <p className="text-xs text-muted-foreground">بانتظار رفع النتيجة من القسم</p>
               ) : null}
 
               {s.description ? <p className="mt-0.5 text-xs text-muted-foreground">{s.description}</p> : null}
@@ -120,7 +120,7 @@ function TimelineImpl({ steps, next, optional, onAdvance, assignHref, isPending,
                   onClick={() => canAdvance(s.code)}
                   disabled={isPending}
                   aria-label={`تسجيل: ${s.title}`}
-                  className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-primary/10 px-3 py-1.5 text-xs font-medium text-primary transition-colors hover:bg-primary/20 disabled:cursor-not-allowed disabled:opacity-40"
+                  className="tap mt-2 inline-flex items-center gap-1.5 rounded-lg bg-primary/10 px-3 py-1.5 text-xs font-medium text-primary transition-colors hover:bg-primary/20 disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   {isPending ? <Loader2 size={12} className="animate-spin" /> : <ArrowLeft size={12} />}
                   {isNext ? "تسجيل هذه الخطوة" : "تسجيل (اختياري)"}

@@ -60,3 +60,5 @@ export const GET = withAuth({ roles: ROLES.OPERATIONS }, async (req) => {
 
   return ok(data, { requestId });
 });
+
+export { listQuerySchema };

@@ -98,3 +98,5 @@ export const DELETE = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params
   }, TX_OPTIONS);
   return ok({ message: "تم الحذف", members }, { requestId });
 });
+
+export { updateComplexSchema };

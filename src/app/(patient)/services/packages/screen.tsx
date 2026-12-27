@@ -34,15 +34,15 @@ export default function SanadPackagesPage() {
       <header className="px-5 pt-6 pb-4 flex items-center justify-between bg-white border-b border-gray-100">
         {/* «مساعدة» stood here and did nothing; مركز المساعدة is in the profile.
             The spacer keeps the title centred. */}
-        <span className="w-8" aria-hidden />
+        <span className="w-10" aria-hidden />
 
         {/* Logo Text */}
         <h1 className="font-extrabold text-2xl tracking-wide text-primary">سند</h1>
 
         <button 
-          onClick={() => router.back()}
+          onClick={() => (window.history.length > 1 ? router.back() : router.push('/'))}
           aria-label="إغلاق"
-          className="w-8 h-8 flex items-center justify-center text-gray-500 hover:bg-gray-100 rounded-full active:scale-95 transition-colors"
+          className="w-10 h-10 flex items-center justify-center text-gray-500 hover:bg-gray-100 rounded-full active:scale-95 transition-colors"
         >
           <X className="w-6 h-6" />
         </button>
@@ -111,10 +111,10 @@ export default function SanadPackagesPage() {
                           ? 'سنة'
                           : 'شهر'
                   }`}
-                  userCount={plan.description ?? ''}
+                  description={plan.description}
                   // No invented saving. The real figure the plan carries is its
                   // discount rate, which is what the patient actually gets.
-                  userSavings={`خصم ${plan.discountPercent}% لدى المشتركين في البرنامج`}
+                  savings={`خصم ${plan.discountPercent}% لدى المشتركين في البرنامج`}
                   features={plan.benefits
                     .filter((b) => b.state === 'AVAILABLE')
                     .slice(0, 3)

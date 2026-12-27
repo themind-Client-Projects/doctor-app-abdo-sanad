@@ -6,6 +6,8 @@
 export interface TaskColumn {
   key: string;
   label: string;
+  /** What names the row on a phone's card. The first column unless one says so. */
+  title?: boolean;
 }
 
 const doctorColumns: TaskColumn[] = [
@@ -18,14 +20,14 @@ const doctorColumns: TaskColumn[] = [
 
 const labColumns: TaskColumn[] = [
   { key: "sampleId", label: "رقم العينة" },
-  { key: "sampleType", label: "نوع التحليل" },
+  { key: "sampleType", label: "نوع التحليل", title: true },
   { key: "status", label: "الحالة" },
   { key: "createdAt", label: "التاريخ" },
 ];
 
 const pharmacyColumns: TaskColumn[] = [
   { key: "prescriptionId", label: "رقم الوصفة" },
-  { key: "patientName", label: "المريض" },
+  { key: "patientName", label: "المريض", title: true },
   { key: "medications", label: "الأدوية" },
   { key: "status", label: "الحالة" },
 ];

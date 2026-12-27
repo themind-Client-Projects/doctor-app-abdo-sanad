@@ -143,3 +143,5 @@ export const POST = withAuth({ roles: ROLES.ADMIN }, async (req, _ctx, identity)
 });
 
 export { benefitSchema, duplicateServiceType };
+
+export { createSchema };

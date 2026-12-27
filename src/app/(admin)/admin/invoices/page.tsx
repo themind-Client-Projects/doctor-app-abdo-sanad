@@ -149,6 +149,7 @@ export default function InvoicesPage() {
       {
         key: "state",
         header: "الحالة",
+        phone: "badge",
         render: (r) => <Pill tone={INVOICE_STATE_LABELS[r.state].tone}>{INVOICE_STATE_LABELS[r.state].label}</Pill>,
       },
       {
@@ -162,7 +163,6 @@ export default function InvoicesPage() {
       {
         key: "paidAt",
         header: "تاريخ الدفع",
-        secondary: true,
         render: (r) => (
           <span className="whitespace-nowrap text-xs text-muted-foreground">
             {r.paidAt ? formatDate(r.paidAt) : "—"}
@@ -211,7 +211,7 @@ export default function InvoicesPage() {
         }}
       />
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+      <div className="grid grid-cols-2 gap-3 max-sm:[&>:first-child]:col-span-2 sm:grid-cols-3">
         <StatTile label="غير مدفوع" value={tile(summary?.open)} hint={count(summary?.open)} icon={Receipt} />
         <StatTile
           label="منه متأخر"
@@ -261,6 +261,7 @@ export default function InvoicesPage() {
             {r.state !== "cancelled" ? (
               <button
                 type="button"
+                data-more
                 onClick={() => setDialog({ kind: "cancel", invoice: r })}
                 className="rounded-lg px-2 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent"
               >
@@ -271,10 +272,12 @@ export default function InvoicesPage() {
               href={`/invoices/${r.id}/print`}
               target="_blank"
               rel="noreferrer"
+              data-more
               aria-label={`طباعة ${r.number}`}
               className="rounded-lg p-2 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
             >
               <Printer size={15} aria-hidden="true" />
+              <span className="md:hidden">طباعة</span>
             </a>
             <RowActions
               label={r.number}

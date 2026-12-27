@@ -142,8 +142,13 @@ export const GET = withAuth(
 );
 
 // POST /api/appointments — Create an appointment.
+//
+// Not for a doctor. An appointment is what makes a patient theirs, so a doctor
+// who could write one opened the medical file of anyone whose id they named —
+// and could fill another doctor's book. No screen of theirs books: patients do,
+// and the call centre does for them.
 export const POST = withAuth(
-  { roles: APPOINTMENT_ROLES },
+  { roles: APPOINTMENT_ROLES.filter((role) => role !== "DOCTOR") },
   async (req, _ctx, identity) => {
     const requestId = req.headers.get("x-request-id") ?? undefined;
     const input = await parseBody(req, createAppointmentSchema);
@@ -220,7 +225,7 @@ export const POST = withAuth(
         data: {
           doctorId: input.doctorId,
           patientId: resolvedPatientId,
-          complexId: input.complexId ?? null,
+          complexId: patientBooking ? null : (input.complexId ?? null),
           type: input.type,
           // The visit's own instant. It was whatever o'clock the patient
           // happened to tap at, which no list could sort or compare by.
@@ -255,8 +260,11 @@ export const POST = withAuth(
       }
     }
     await appointmentChanged(appointment.id, "BOOKED");
-    if (identity.role !== "DOCTOR") await tellDoctor(appointment.id, "BOOKED");
+    await tellDoctor(appointment.id, "BOOKED");
 
     return ok(appointment, { status: 201, requestId });
   }
 );
+
+export { createAppointmentSchema };
+export { listQuerySchema };

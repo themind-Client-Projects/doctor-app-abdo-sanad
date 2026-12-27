@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Bell } from "lucide-react";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
+import { HeaderCount, headerButton } from "@/components/shared/staff-header";
 import { formatNumber } from "@/lib/format";
 
 type Inbox = { items: { key: string; label: string; count: number; href: string }[]; total: number };
@@ -48,18 +49,14 @@ export function AdminInboxBell() {
         }}
         aria-expanded={open}
         aria-label={total > 0 ? `بانتظارك: ${total}` : "لا شيء بانتظارك"}
-        className="relative rounded-lg p-2 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        className={headerButton}
       >
-        <Bell size={18} />
-        {total > 0 ? (
-          <span className="absolute -top-0.5 end-0 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-bold tabular-nums text-destructive-foreground">
-            {total > 99 ? "99+" : total}
-          </span>
-        ) : null}
+        <Bell size={20} />
+        <HeaderCount count={total} />
       </button>
 
       {open ? (
-        <div className="absolute end-0 top-full z-50 mt-1 w-[min(20rem,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-border bg-card shadow-lg">
+        <div className="fixed inset-x-3 top-[3.75rem] z-50 overflow-hidden rounded-2xl md:absolute md:inset-x-auto md:end-0 md:top-full md:mt-1.5 md:w-80 border border-border bg-card shadow-lg">
           <p className="border-b border-border px-4 py-2.5 text-sm font-semibold text-foreground">بانتظارك</p>
           {error && !data ? (
             <p className="px-4 py-6 text-center text-sm text-destructive">تعذّر التحميل</p>

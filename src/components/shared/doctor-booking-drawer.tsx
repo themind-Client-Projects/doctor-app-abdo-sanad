@@ -12,7 +12,7 @@ import { apiFetch, useMutation } from "@/hooks/use-mutation";
 import { invalidate } from "@/lib/request-cache";
 import type { Channel } from "@/hooks/use-storefront";
 import { LoadError } from "@/components/shared/load-error";
-import { freeSlots, hoursOn } from "@/lib/doctor-slots";
+import { BOOKING_DAYS, freeSlots, hoursOn } from "@/lib/doctor-slots";
 import { normalizePhone } from "@/lib/phone";
 import { toast } from "sonner";
 
@@ -184,7 +184,7 @@ export function DoctorBookingDrawer({
    * weeks, offered as one tap.
    */
   const nearest = useMemo(() => {
-    for (let i = 0; i < 14; i++) {
+    for (let i = 0; i < BOOKING_DAYS; i++) {
       const d = new Date();
       d.setHours(0, 0, 0, 0);
       d.setDate(d.getDate() + i);
@@ -382,13 +382,13 @@ export function DoctorBookingDrawer({
     <Drawer open={open} onOpenChange={onOpenChange}>
       <DrawerContent className="h-[85vh] max-h-[85vh]">
         <div className="mx-auto w-full max-w-md flex flex-col h-full bg-white rounded-t-3xl overflow-hidden">
-          <DrawerHeader className="text-right px-5 pb-2 pt-6 shrink-0 bg-white z-10 border-b border-gray-50/50 flex items-center justify-between">
+          <DrawerHeader className="text-right px-5 pb-2 pt-6 shrink-0 bg-white z-10 border-b border-gray-50/50 flex-row items-center justify-between">
             {step === 'payment' && (
-              <button onClick={() => setStep('select_time')} className="w-8 h-8 flex items-center justify-center rounded-full bg-gray-50 text-gray-600 hover:bg-gray-100 transition-colors">
-                <ArrowRight className="w-4 h-4" />
+              <button type="button" aria-label="رجوع إلى اختيار الموعد" onClick={() => setStep('select_time')} className="w-10 h-10 flex items-center justify-center rounded-full bg-gray-50 text-gray-600 hover:bg-gray-100 transition-colors">
+                <ArrowRight className="w-5 h-5" />
               </button>
             )}
-            <div className={`flex-1 ${step === 'payment' ? 'text-center' : 'text-right'}`}>
+            <div className={`flex-1 ${step === 'payment' ? 'text-center' : 'text-start'}`}>
               <DrawerTitle className="text-xl font-extrabold mb-1">
                 {step === 'success' ? 'تأكيد الحجز' : step === 'payment' ? 'الدفع والتأكيد' : 'حجز موعد جديد'}
               </DrawerTitle>
@@ -396,7 +396,7 @@ export function DoctorBookingDrawer({
                 <p className="text-sm text-gray-500 font-medium">مع {doctor.name}</p>
               )}
             </div>
-            {step === 'payment' && <div className="w-8" />} {/* Spacer for centering */}
+            {step === 'payment' && <div className="w-10" />} {/* Spacer for centering */}
           </DrawerHeader>
 
           <div className="px-5 py-4 overflow-y-auto overscroll-contain hide-scrollbar flex-1 space-y-6 relative" style={{ WebkitOverflowScrolling: 'touch' }}>
@@ -626,22 +626,22 @@ export function DoctorBookingDrawer({
                               : 'border-gray-100 bg-white hover:border-gray-300'
                           }`}
                         >
-                          <div className={`w-full text-center py-1.5 rounded text-sm font-bold ${isSelected ? 'bg-primary text-white' : 'bg-primary text-white'}`}>
+                          <div className="w-full rounded-lg bg-primary/10 px-1 py-1.5 text-center text-sm font-bold text-primary">
                             {dayLabel}
                           </div>
                           
                           {isAvailable ? (
                             <>
                               {/* The doctor's real hours for THAT weekday. */}
-                              <span className="text-[10px] text-gray-600 font-bold text-center leading-tight mt-1">
+                              <span className="text-xs text-gray-600 font-bold text-center leading-snug">
                                 من {scheduleFor(date)?.startTime}<br/>إلى {scheduleFor(date)?.endTime}
                               </span>
-                              <button className={`mt-2 w-full py-1.5 rounded text-xs font-bold transition-colors ${isSelected ? 'bg-primary text-white shadow-sm shadow-primary/20' : 'bg-primary text-white hover:bg-primary/90'}`}>احجز</button>
+                              <button type="button" aria-pressed={isSelected} className="mt-auto min-h-10 w-full rounded-lg bg-primary text-sm font-bold text-white transition-colors hover:bg-primary/90">{isSelected ? 'محدد' : 'احجز'}</button>
                             </>
                           ) : (
                             <>
-                              <span className="text-[10px] text-gray-400 font-medium text-center leading-tight mt-1">لا يوجد<br/>موعد متاح</span>
-                              <button disabled className="mt-2 w-full py-1.5 rounded text-xs font-bold bg-gray-400 text-white">احجز</button>
+                              <span className="text-xs text-gray-500 font-medium text-center leading-snug">لا يوجد<br/>موعد متاح</span>
+                              <button type="button" disabled className="mt-auto min-h-10 w-full rounded-lg bg-gray-400 text-sm font-bold text-white">احجز</button>
                             </>
                           )}
                         </div>
@@ -678,7 +678,7 @@ export function DoctorBookingDrawer({
                     type="button"
                     disabled={transferring}
                     onClick={() => void transfer()}
-                    className="mt-2 w-full text-center text-xs font-bold text-gray-600 underline disabled:opacity-50"
+                    className="mt-1 min-h-11 w-full text-center text-xs font-bold text-gray-600 underline disabled:opacity-50"
                   >
                     لا يناسبني — حوّل طلبي لمركز الاتصال
                   </button>

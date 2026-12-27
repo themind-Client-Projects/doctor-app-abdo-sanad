@@ -13,7 +13,7 @@ export function RecentActivity({ activities }: RecentActivityProps) {
       <h3 className="text-sm font-semibold text-foreground mb-3">النشاط الأخير</h3>
       <div className="space-y-0">
         {activities.length === 0 ? (
-          <p className="py-6 text-center text-sm text-muted-foreground">لا يوجد نشاط حديث</p>
+          <p className="py-3 text-center text-sm text-muted-foreground md:py-6">لا يوجد نشاط حديث</p>
         ) : (
           activities.map((item, idx) => (
             <div key={item.id} className="flex items-start gap-3 py-2.5 relative">

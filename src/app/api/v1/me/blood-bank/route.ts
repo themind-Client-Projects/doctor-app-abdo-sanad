@@ -151,3 +151,5 @@ export const POST = withAuth({}, async (req, _ctx, identity) => {
   });
   return ok(row, { status: 201, requestId });
 });
+
+export { schema as bloodBankFormSchema };

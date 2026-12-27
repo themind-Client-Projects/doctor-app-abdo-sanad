@@ -194,7 +194,7 @@ function TransferDialog({ order, actions, onClose }: Props) {
             onClick={async () => {
               if (await actions.takeOver(order.id, userId)) onClose();
             }}
-            className="h-11 rounded-xl border border-primary/40 px-4 text-sm font-semibold text-primary transition-colors hover:bg-primary/10 disabled:opacity-60"
+            className="h-11 rounded-xl border border-primary/40 px-4 max-sm:flex-1 text-sm font-semibold text-primary transition-colors hover:bg-primary/10 disabled:opacity-60"
           >
             أستلمه أنا
           </button>

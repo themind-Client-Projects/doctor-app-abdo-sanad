@@ -23,6 +23,7 @@ import {
   type PrescriptionRoute,
 } from "@/server/services/prescription-docs";
 import { combinedStage, stageFromSource, type IncomingStage } from "@/server/services/incoming-rules";
+import { lockWork, stampDispensing } from "@/server/services/incoming-stamps";
 import { logAction } from "@/server/services/audit";
 import { orderChanged } from "@/server/services/patient-notices";
 import {
@@ -813,6 +814,8 @@ export async function moveDispensing(
   if (input.status === "delivered" && !pharmacistName) fail(422, "اكتب اسم الصيدلي الذي صرف الوصفة");
 
   const data = await prisma.$transaction(async (tx) => {
+    // An order's line belongs to all its prescriptions: held before any moves.
+    if (row.orderId && row.pharmacyId) await lockWork(tx, row.pharmacyId, "order", row.orderId);
     const n = await tx.prescription.updateMany({
       where: { id, status: row.status },
       data: {
@@ -826,6 +829,10 @@ export async function moveDispensing(
       },
     });
     if (n.count === 0) fail(409, "تغيّرت الوصفة للتو — حدّث الصفحة");
+    // The pharmacy's own press. An employee's is theirs, and is in the log.
+    if (identity.role === "PHARMACY" && row.pharmacyId) {
+      await stampDispensing(tx, { ...row, status: input.status }, { partnerId: row.pharmacyId, userId: identity.userId, now });
+    }
     await logAction(
       {
         userId: identity.userId,

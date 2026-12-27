@@ -104,7 +104,7 @@ export default function MedicalPage() {
           placeholder="بحث بالاسم أو رقم الهاتف..."
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          className="h-10 w-full rounded-lg border border-input bg-background pe-4 ps-9 text-sm text-foreground outline-none transition-colors focus:border-[hsl(var(--primary))]"
+          className="h-11 w-full rounded-xl border border-input bg-background pe-4 ps-9 text-sm text-foreground outline-none transition-colors focus:border-[hsl(var(--primary))]"
         />
         {asking && search.trim() !== "" ? (
           <div className="absolute z-20 mt-1 w-full overflow-hidden rounded-lg border border-border bg-card shadow-lg">

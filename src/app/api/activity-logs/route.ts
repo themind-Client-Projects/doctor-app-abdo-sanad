@@ -77,3 +77,5 @@ export const GET = withAuth({ roles: ROLES.ADMIN }, async (req) => {
     ...(f.cursor ? {} : { summary: { entities: entityOptions(kinds.map((k) => k.entityType)) } }),
   });
 });
+
+export { listQuerySchema };

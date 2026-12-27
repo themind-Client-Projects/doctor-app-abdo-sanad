@@ -216,6 +216,34 @@ describe("a doctor's lab request opens one order on «استلمت»", () => {
   });
 });
 
+describe("the time of each step is kept whichever screen took it (#10)", () => {
+  const work = (id: string) => prisma.incomingWork.findMany({ where: { sourceId: id } });
+
+  it("a lab working from «العينات»", async () => {
+    const id = await labRequest();
+    const s = (await call(lab, "POST", "/api/lab-samples", null, { sampleType: "دم", prescriptionId: id })).data.id;
+    const row = (await call(lab, "GET", "/api/incoming", null, undefined, "?tab=current")).data.find((r: any) => r.sourceId === id);
+    expect([row.stage, Boolean(row.receivedAt)]).toEqual(["received", true]);
+    for (const body of [{ status: "in_lab" }, { status: "testing" }, { status: "ready", results: { Hb: "13.5" } }, { status: "sent_to_doctor" }]) {
+      const r = await call(lab, "PATCH", "/api/lab-samples/[id]", s, body);
+      expect(r.status, r.error).toBe(200);
+    }
+    const rows = await work(id);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ partnerId: lab.partnerId, receivedById: lab.userId, preparedById: lab.userId, sentById: lab.userId });
+  });
+
+  it("a radiology centre working from «طلبات الأشعة»; an employee's help is not its press", async () => {
+    const request = () => send("RADIOLOGY", { details: { exams: [{ exam: "CT:chest" }] }, route: { via: "DIRECT", recipientId: centre.partnerId } });
+    const id = await request();
+    expect((await call(centre, "POST", "/api/radiology-requests", null, { requestType: "أشعة", prescriptionId: id })).status).toBe(201);
+    expect(await work(id)).toMatchObject([{ partnerId: centre.partnerId, receivedById: centre.userId, preparedAt: null }]);
+    const helped = await request();
+    await call(ops, "POST", "/api/radiology-requests", null, { requestType: "أشعة", prescriptionId: helped, centerId: centre.partnerId });
+    expect(await work(helped)).toHaveLength(0);
+  });
+});
+
 describe("who may register and write a result", () => {
   let sampleId: string;
   it("only the lab holding the request, at the first rung, empty", async () => {

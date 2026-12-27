@@ -1,14 +1,13 @@
 "use client";
 
-import { Suspense, useCallback, useMemo, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { useCallback, useMemo, useState } from "react";
 import { FlaskConical } from "lucide-react";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
 import { useStageMutation } from "@/hooks/use-stage-mutation";
 import { apiFetch, useMutation } from "@/hooks/use-mutation";
 import { DataTable, type Column } from "@/components/data/data-table";
 import { Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
-import { PageHeader } from "@/components/data/crud-kit";
+import { PageHeader, Notice } from "@/components/data/crud-kit";
 import { SearchableSelect } from "@/components/data/searchable-select";
 import {
   ResultRows,
@@ -74,19 +73,7 @@ type OpenOrder = {
 /** Assigned but not finished — what the lab is actually holding right now. */
 const OPEN_ORDER_STATUSES = "ASSIGNED,IN_TRANSIT,ARRIVED,IN_PROGRESS";
 
-// `?new=1` opens the intake form on arrival — the home page's "استلام عينة"
-// shortcut lands here. `useSearchParams` suspends, hence the boundary.
 export default function LabSamplesPage() {
-  return (
-    <Suspense fallback={null}>
-      <SamplesScreen />
-    </Suspense>
-  );
-}
-
-function SamplesScreen() {
-  const openNew = useSearchParams().get("new") === "1";
-
   const filters = useServerFilters(EMPTY);
   const { data, isLoading, error, refetch, counts, summary, isPartial } = useWorklist<Sample>({
     url: "/api/lab-samples",
@@ -94,7 +81,7 @@ function SamplesScreen() {
     refreshInterval: 30_000,
   });
 
-  const [receiving, setReceiving] = useState(openNew);
+  const [receiving, setReceiving] = useState(false);
   const [recording, setRecording] = useState<Sample | null>(null);
 
   const refresh = useCallback(() => void refetch(), [refetch]);
@@ -138,12 +125,12 @@ function SamplesScreen() {
       {
         key: "status",
         header: "المرحلة",
+        phone: "badge",
         render: (r) => <StagePill stages={LAB_STAGES} value={r.status} />,
       },
       {
         key: "createdAt",
         header: "الاستلام",
-        secondary: true,
         render: (r) => (
           <span className="whitespace-nowrap text-xs text-muted-foreground">
             {formatDateTime(r.createdAt)}
@@ -408,9 +395,7 @@ function ResultDialog({
       submitLabel={correcting ? "حفظ التصحيح" : "حفظ النتيجة"}
     >
       {correcting ? (
-        <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-300">
-          أُرسلت هذه النتيجة. يُسجَّل ما كان وما صار، ويصل المريضَ والطبيبَ إشعار بالتصحيح.
-        </p>
+        <Notice>أُرسلت هذه النتيجة. يُسجَّل ما كان وما صار، ويصل المريضَ والطبيبَ إشعار بالتصحيح.</Notice>
       ) : null}
       <ResultRows value={rows} onChange={setRows} disabled={isPending} />
 

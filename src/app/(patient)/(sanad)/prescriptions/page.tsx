@@ -6,6 +6,7 @@ import { FileText, Truck, Store, Printer, Paperclip } from 'lucide-react';
 import { FlexibleHeader } from '@/components/shared/flexible-header';
 import { useDashboardData } from '@/hooks/use-dashboard-data';
 import { apiFetch, useMutation } from '@/hooks/use-mutation';
+import { PATIENT_PAPER_STATE_LABELS } from '@/lib/choices';
 import { formatDate } from '@/lib/format';
 import { MEDICATION_FORM_LABELS, RADIOLOGY_EXAM_LABELS } from '@/server/services/referral-forms';
 import type { DocumentBody } from '@/server/services/prescription-docs';
@@ -44,19 +45,6 @@ type Doc = {
 
 type Pharmacy = { id: string; name: string; location: string };
 
-const STATE_LABEL: Record<string, string> = {
-  cancelled: 'ألغاها الطبيب',
-  awaiting: 'بانتظار التوجيه',
-  handled: 'رتّبه مركز الاتصال',
-  ordered: 'أصبح طلب خدمة — تابعه في حجوزاتي',
-  returned: 'مُرتجعة',
-  new: 'وصلت الجهة',
-  received: 'قيد التجهيز',
-  prepared: 'جاهزة',
-  sent: 'مكتملة',
-  rejected: 'اعتذرت الجهة — تابع مع طبيبك',
-};
-
 export default function MyPrescriptionsPage() {
   const { data, isLoading, error, refetch } = useDashboardData<Doc[]>({ url: '/api/v1/me/prescriptions' });
   const refresh = useCallback(() => void refetch(), [refetch]);
@@ -64,7 +52,7 @@ export default function MyPrescriptionsPage() {
 
   return (
     <div className="flex min-h-screen flex-col bg-gray-50/50 pb-24 font-sans">
-      <FlexibleHeader title="وصفاتي" subtitle="ما أرسله أطباؤك إليك" icon={<FileText className="h-6 w-6" />} />
+      <FlexibleHeader title="وصفاتي" subtitle="ما أرسله أطباؤك إليك" showBackButton icon={<FileText className="h-6 w-6" />} />
 
       <main className="mx-auto w-full max-w-2xl space-y-3 px-4 py-4">
         {isLoading ? (
@@ -91,7 +79,7 @@ export default function MyPrescriptionsPage() {
                   </p>
                 </div>
                 <span className="shrink-0 rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-bold text-gray-600">
-                  {d.expired ? 'منتهية الصلاحية' : (STATE_LABEL[d.state ?? ''] ?? '—')}
+                  {d.expired ? 'منتهية الصلاحية' : (PATIENT_PAPER_STATE_LABELS[d.state ?? ''] ?? '—')}
                 </span>
               </div>
 
@@ -101,13 +89,13 @@ export default function MyPrescriptionsPage() {
               <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-gray-500">
                 {d.recipient ? <span>الجهة: {d.recipient}</span> : d.route ? <span>{d.route}</span> : null}
                 {d.wantsDelivery ? <span>طلبتَ التوصيل</span> : null}
-                {d.orderNumber ? <span>طلب #{d.orderNumber} في حجوزاتي</span> : null}
+                {d.orderNumber ? <span>طلب <bdi dir="ltr">#{d.orderNumber}</bdi> في حجوزاتي</span> : null}
                 {/* Labelled: beside «الجهة: صيدلية …» a bare number read as the
                     pharmacy's, and it is the doctor's. */}
                 {d.doctor.phone ? (
                   <span>
                     هاتف الطبيب:{' '}
-                    <a href={`tel:${publicPhone(d.doctor.phone)}`} className="font-bold text-emerald-700" dir="ltr">
+                    <a href={`tel:${publicPhone(d.doctor.phone)}`} className="inline-block py-2 font-bold text-emerald-700" dir="ltr">
                       {d.doctor.phone}
                     </a>
                   </span>
@@ -116,7 +104,7 @@ export default function MyPrescriptionsPage() {
                   href={`/prescriptions/${d.id}/print`}
                   target="_blank"
                   rel="noopener"
-                  className="mr-auto flex items-center gap-1 font-bold text-gray-700"
+                  className="mr-auto flex min-h-10 items-center gap-1.5 rounded-xl border border-gray-200 px-3 font-bold text-gray-700"
                 >
                   <Printer className="h-3.5 w-3.5" /> عرض / طباعة
                 </a>
@@ -224,7 +212,7 @@ function AwaitingActions({ id, onChoose, onDone }: { id: string; onChoose: () =>
         <button
           type="button"
           onClick={onChoose}
-          className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-white py-2 text-xs font-bold text-gray-800 shadow-sm"
+          className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-white px-2 py-2.5 text-xs font-bold text-gray-800 shadow-sm"
         >
           <Store className="h-4 w-4" /> اختر صيدلية
         </button>
@@ -232,9 +220,9 @@ function AwaitingActions({ id, onChoose, onDone }: { id: string; onChoose: () =>
           type="button"
           disabled={isPending}
           onClick={() => void deliver()}
-          className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 py-2 text-xs font-bold text-white disabled:opacity-60"
+          className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-2 py-2.5 text-xs font-bold text-white disabled:opacity-60"
         >
-          <Truck className="h-4 w-4" /> اطلب التوصيل عبر التطبيق
+          <Truck className="h-4 w-4" /> اطلب التوصيل
         </button>
       </div>
     </div>

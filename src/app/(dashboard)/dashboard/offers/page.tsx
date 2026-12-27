@@ -149,31 +149,17 @@ export default function MyOffersPage() {
     {
       key: "window",
       header: "المدة",
-      secondary: true,
       render: (o) => `${formatDate(o.startDate)} — ${formatDate(o.endDate)}`,
     },
     {
       key: "status",
       header: "الحالة",
+      phone: (o) => (o.status === "REJECTED" && o.reviewNote ? "line" : "badge"),
       render: (o) => (
         <div className="space-y-1">
           <Pill tone={standing(o).tone}>{standing(o).label}</Pill>
           {o.status === "REJECTED" && o.reviewNote ? <p className="text-xs text-muted-foreground">{o.reviewNote}</p> : null}
         </div>
-      ),
-    },
-    {
-      key: "actions",
-      header: "",
-      align: "end",
-      render: (o) => (
-        <button
-          type="button"
-          onClick={() => setWithdrawing(o)}
-          className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-destructive hover:bg-destructive/10"
-        >
-          سحب العرض
-        </button>
       ),
     },
   ];
@@ -190,6 +176,15 @@ export default function MyOffersPage() {
       <DataTable
         rows={data?.offers ?? []}
         columns={columns}
+        actions={(o) => (
+          <button
+            type="button"
+            onClick={() => setWithdrawing(o)}
+            className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-destructive hover:bg-destructive/10 max-md:border max-md:border-destructive/30"
+          >
+            سحب العرض
+          </button>
+        )}
         isLoading={isLoading}
         error={error}
         onRetry={refetch}

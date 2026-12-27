@@ -7,12 +7,12 @@ import { Stethoscope, Truck } from "lucide-react";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
 import { apiFetch, useMutation } from "@/hooks/use-mutation";
 import { DataTable, type Column } from "@/components/data/data-table";
-import { Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
-import { PageHeader, Pill } from "@/components/data/crud-kit";
+import { Choices, Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
+import { PageHeader, Pill, Tabs } from "@/components/data/crud-kit";
+import { PhoneLink } from "@/components/features/clinical/patient-cell";
 import { OrderRequestDetails, hasRequestDetails } from "@/components/features/orders/order-request-details";
 import { formatCurrency, formatDateTime, formatTime } from "@/lib/format";
 import { ORDER_STATUS_LABELS, labelOf } from "@/lib/labels";
-import { publicPhone } from "@/lib/phone";
 import { invalidate } from "@/lib/request-cache";
 import { matchesArabic } from "@/lib/arabic-search";
 
@@ -160,9 +160,7 @@ function Screen({ kind, q, asked }: { kind: "visits" | "trips"; q: string; asked
           <p className="truncate font-medium text-foreground">{r.patientName}</p>
           <p className="text-[11px] text-muted-foreground"><bdi>#{r.orderNumber}</bdi></p>
           {r.patientPhone ? (
-            <a href={`tel:${publicPhone(r.patientPhone)}`} className="text-xs text-primary hover:underline" dir="ltr">
-              {publicPhone(r.patientPhone)}
-            </a>
+            <PhoneLink phone={r.patientPhone} />
           ) : null}
         </div>
       ),
@@ -183,21 +181,20 @@ function Screen({ kind, q, asked }: { kind: "visits" | "trips"; q: string; asked
       ),
       sortValue: (r) => r.amount ?? -1,
     };
-    const time = (label: string, pick: (r: Row) => string | null, secondary = true): Column<Row> => ({
+    const time = (label: string, pick: (r: Row) => string | null): Column<Row> => ({
       key: label,
       header: label,
-      secondary,
       render: (r) => <span className="whitespace-nowrap text-xs text-muted-foreground">{pick(r) ? formatDateTime(pick(r)) : "—"}</span>,
       sortValue: (r) => (pick(r) ? new Date(pick(r)!).getTime() : 0),
     });
 
-    if (tab === "incoming") return [patient, service, where, amount, time("وقت الطلب", (r) => r.requestedAt, false)];
+    if (tab === "incoming") return [patient, service, where, amount, time("وقت الطلب", (r) => r.requestedAt)];
     if (tab === "done") {
       return [
         patient,
         service,
         amount,
-        time("اكتمل", (r) => r.completedAt, false),
+        time("اكتمل", (r) => r.completedAt),
         {
           key: "cash",
           header: "التحصيل",
@@ -229,11 +226,10 @@ function Screen({ kind, q, asked }: { kind: "visits" | "trips"; q: string; asked
       {
         key: "sender",
         header: "المرسل",
-        secondary: true,
         render: (r) => <span className="text-xs text-foreground">{r.sender?.name ?? r.sender?.label ?? "—"}</span>,
       },
       // #34 — stamped by the server the moment «وصلت» is pressed.
-      time("وقت الوصول", (r) => r.arrivedAt, false),
+      time("وقت الوصول", (r) => r.arrivedAt),
     ];
   }, [tab]);
 
@@ -248,28 +244,16 @@ function Screen({ kind, q, asked }: { kind: "visits" | "trips"; q: string; asked
         icon={Icon}
       />
 
-      <div role="tablist" aria-label="عرض المهام" className="flex gap-1 rounded-xl border border-border bg-card p-1">
-        {(
-          [
-            ["incoming", `بانتظار موافقتك${count ? ` (${count})` : ""}`],
-            ["current", "الجارية"],
-            ["done", "المكتملة"],
-          ] as const
-        ).map(([key, label]) => (
-          <button
-            key={key}
-            type="button"
-            role="tab"
-            aria-selected={tab === key}
-            onClick={() => setChosen(key)}
-            className={`flex-1 rounded-lg px-3 py-2 text-sm font-semibold transition-colors ${
-              tab === key ? "bg-[hsl(var(--primary))] text-primary-foreground" : "text-muted-foreground hover:bg-muted"
-            }`}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
+      <Tabs
+        label="عرض المهام"
+        value={tab}
+        onChange={setChosen}
+        tabs={[
+          { key: "incoming", label: `بانتظار موافقتك${count ? ` (${count})` : ""}` },
+          { key: "current", label: "الجارية" },
+          { key: "done", label: "المكتملة" },
+        ]}
+      />
 
       <DataTable
         key={tab}
@@ -319,7 +303,7 @@ function Screen({ kind, q, asked }: { kind: "visits" | "trips"; q: string; asked
                     className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold disabled:opacity-50 ${
                       r.next.code === "COMPLETE"
                         ? "bg-emerald-600 text-white hover:bg-emerald-700"
-                        : "bg-primary/10 text-primary hover:bg-primary/20"
+                        : "bg-primary/10 text-primary hover:bg-primary/20 max-md:bg-primary max-md:text-primary-foreground"
                     }`}
                   >
                     {r.next.label}
@@ -358,7 +342,7 @@ function Screen({ kind, q, asked }: { kind: "visits" | "trips"; q: string; asked
 
 /** «غير موافق» — #35's quick reasons; the order goes back to the call centre. */
 function DeclineDialog({ row, onClose, onDone }: { row: Row; onClose: () => void; onDone: () => void }) {
-  const [reason, setReason] = useState("");
+  const [reason, setReason] = useState<(typeof DECLINE_REASONS)[number]["key"] | "">("");
   const { mutate, isPending } = useMutation(
     async () => apiFetch(`/api/field-work/${row.id}`, { method: "POST", body: JSON.stringify({ action: "decline", reason }) }),
     { successMessage: "أُعيد الطلب إلى مركز الاتصال", onSuccess: onDone }
@@ -375,21 +359,7 @@ function DeclineDialog({ row, onClose, onDone }: { row: Row; onClose: () => void
       submitLabel="تأكيد الرفض"
       submitTone="danger"
     >
-      <fieldset className="space-y-2">
-        <legend className="mb-1 text-sm font-medium text-foreground">السبب</legend>
-        {DECLINE_REASONS.map((r) => (
-          <label key={r.key} className="flex items-center gap-2 text-sm text-foreground">
-            <input
-              type="radio"
-              name="decline-reason"
-              className="h-4 w-4 accent-primary"
-              checked={reason === r.key}
-              onChange={() => setReason(r.key)}
-            />
-            {r.label}
-          </label>
-        ))}
-      </fieldset>
+      <Choices name="decline-reason" legend="السبب" options={DECLINE_REASONS} value={reason} onChange={setReason} />
     </FormDialog>
   );
 }
@@ -454,7 +424,7 @@ function CompleteDialog({ row, onClose, onDone }: { row: Row; onClose: () => voi
         <label className="flex items-start gap-2 rounded-xl border border-border p-3 text-sm text-foreground">
           <input
             type="checkbox"
-            className="mt-0.5 h-4 w-4 accent-primary"
+            className="mt-0.5 h-5 w-5 shrink-0 accent-primary"
             checked={cashReceived}
             onChange={(e) => setCashReceived(e.target.checked)}
           />

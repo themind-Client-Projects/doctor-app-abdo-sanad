@@ -7,10 +7,10 @@ import type { useOrderActions } from "@/hooks/use-order-actions";
 import { Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
 import { SearchableSelect } from "@/components/data/searchable-select";
 import { DoctorSlotField, slotBody, type SlotValue } from "@/components/features/orders/doctor-slot-field";
-import { TRIP_LABELS } from "@/components/features/orders/trip-destination-dialog";
 import { AT_HOME_SERVICES, CONSULT_SERVICES } from "@/lib/order-ladder";
 import { ORDER_PRIORITY_LABELS, SERVICE_TYPE_LABELS, optionsOf } from "@/lib/labels";
 import { publicPhone } from "@/lib/phone";
+import { TRIP_TYPE_LABELS } from "@/lib/choices";
 import { TRIP_TYPES } from "@/lib/trip-fields";
 
 type Governorate = { id: string; name: string };
@@ -329,7 +329,7 @@ export function PhoneOrderDialog({ actions, onClose }: { actions: ReturnType<typ
                 <option value="">— غير محدد —</option>
                 {TRIP_TYPES.map((t) => (
                   <option key={t} value={t}>
-                    {TRIP_LABELS[t]}
+                    {TRIP_TYPE_LABELS[t]}
                   </option>
                 ))}
               </select>
@@ -357,7 +357,7 @@ export function PhoneOrderDialog({ actions, onClose }: { actions: ReturnType<typ
       </Field>
 
       <p className="text-xs text-muted-foreground">لا يُحتسب الطلب الهاتفي من زيارات عضوية المريض.</p>
-      {missing && patient ? <p className="text-xs font-medium text-amber-600 dark:text-amber-400">{missing}</p> : null}
+      {missing && patient ? <p className="text-xs font-medium text-muted-foreground">{missing}</p> : null}
     </FormDialog>
   );
 }

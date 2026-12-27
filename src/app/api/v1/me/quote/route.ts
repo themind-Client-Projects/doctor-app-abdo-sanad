@@ -20,3 +20,5 @@ export const GET = withAuth({ roles: ["PATIENT"] }, async (req, _ctx, identity) 
   if (!fee) return fail(ErrorCode.NOT_FOUND, 404, "الطبيب غير موجود", { requestId });
   return ok({ price: fee.price === null ? null : Number(fee.price) }, { requestId });
 });
+
+export { querySchema as quoteQuerySchema };

@@ -25,3 +25,5 @@ export const PATCH = withAuth<Ctx>({ roles: ["SUPER_ADMIN", "OPERATIONS", "LAB"]
   const input = await parseBody(req, updateLabSampleSchema);
   return clinicalResponse(requestId, async () => ok(await updateSample(identity, id, input), { requestId }));
 });
+
+export { updateLabSampleSchema };

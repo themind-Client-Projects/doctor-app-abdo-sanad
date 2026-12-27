@@ -99,7 +99,7 @@ export function PatientFilesPanel({ patientId, canUpload }: { patientId: string;
               disabled={busy || !ready}
               onClick={() => input.current?.click()}
               title={ready ? "PDF أو صورة JPG/PNG — حتى 10 ميغابايت" : "التخزين غير مفعّل بعد"}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+              className="tap inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
             >
               <Upload size={13} aria-hidden /> {busy ? "جارٍ الرفع…" : "رفع ملف"}
             </button>
@@ -108,7 +108,7 @@ export function PatientFilesPanel({ patientId, canUpload }: { patientId: string;
       </div>
 
       {canUpload && !ready && !isLoading ? (
-        <p className="text-xs text-amber-700">رفع الملفات غير مفعّل بعد — يُفعَّل عند إضافة مفتاح التخزين.</p>
+        <p className="text-xs text-muted-foreground">رفع الملفات غير مفعّل بعد — يُفعَّل عند إضافة مفتاح التخزين.</p>
       ) : null}
       {problem ? <p className="text-xs text-destructive">{problem}</p> : null}
 

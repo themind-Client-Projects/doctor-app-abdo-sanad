@@ -1,9 +1,9 @@
 'use client';
 
 import { ReactNode } from 'react';
-import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { ChevronRight, Wallet, MapPin, ChevronDown } from 'lucide-react';
+import { Wallet, MapPin, ChevronDown } from 'lucide-react';
+import { BackButton } from '@/components/shared/back-button';
 import { useLocationStore } from '@/stores/patient/location.store';
 import { useMe } from '@/hooks/use-me';
 import { formatNumber } from '@/lib/format';
@@ -34,7 +34,6 @@ export function FlexibleHeader({
   isCompact = false,
   onBack,
 }: FlexibleHeaderProps) {
-  const router = useRouter();
   const { selectedCity, hasChosenCity, openCitySelector } = useLocationStore();
   const cityLabel = selectedCity ?? (hasChosenCity ? 'كل المدن' : 'اختر مدينتك');
   const { user, balance, isSignedIn, isLoading, error } = useMe();
@@ -58,15 +57,7 @@ export function FlexibleHeader({
         {/* Top Row: Back/Icon & Wallet & potentially title */}
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
-            {showBackButton && (
-              <button
-                onClick={onBack ? onBack : () => router.back()}
-                className="w-10 h-10 bg-gray-50 rounded-full flex items-center justify-center text-gray-700 hover:bg-gray-100 transition-colors active:scale-95"
-                aria-label="رجوع"
-              >
-                <ChevronRight className="w-6 h-6" />
-              </button>
-            )}
+            {showBackButton && <BackButton onBack={onBack} />}
             
             {icon && (
               <div className="w-10 h-10 bg-primary/10 rounded-full flex items-center justify-center text-primary shadow-inner shrink-0">
@@ -87,7 +78,7 @@ export function FlexibleHeader({
             {isCompact && showCitySelector && (
               <button
                 onClick={openCitySelector}
-                className="flex items-center gap-1 text-xs font-bold text-[#10b981] hover:text-[#10b981]/80 transition-colors bg-[#eaf6ef] px-3 py-2 rounded-full shrink-0 border border-[#10b981]/10"
+                className="flex items-center gap-1 text-xs font-bold text-[#10b981] hover:text-[#10b981]/80 transition-colors bg-[#eaf6ef] min-h-10 px-3 py-2 rounded-full shrink-0 border border-[#10b981]/10"
               >
                 <MapPin className="w-3.5 h-3.5" />
                 {cityLabel}
@@ -125,7 +116,7 @@ export function FlexibleHeader({
             {!isCompact && showCitySelector && (
               <button
                 onClick={openCitySelector}
-                className="flex items-center gap-1 text-xs font-bold text-[#10b981] hover:text-[#10b981]/80 transition-colors bg-[#eaf6ef] px-3 py-2 rounded-full shrink-0 border border-[#10b981]/10"
+                className="flex items-center gap-1 text-xs font-bold text-[#10b981] hover:text-[#10b981]/80 transition-colors bg-[#eaf6ef] min-h-10 px-3 py-2 rounded-full shrink-0 border border-[#10b981]/10"
               >
                 <MapPin className="w-3.5 h-3.5" />
                 {cityLabel}

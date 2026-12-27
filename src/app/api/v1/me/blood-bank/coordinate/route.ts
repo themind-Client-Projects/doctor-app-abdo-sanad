@@ -69,3 +69,5 @@ export const POST = withAuth({}, async (req, _ctx, identity) => {
   }, TX_OPTIONS);
   return ok({ ...row, already }, { status: already ? 200 : 201, requestId });
 });
+
+export { schema as coordinateDonationSchema };

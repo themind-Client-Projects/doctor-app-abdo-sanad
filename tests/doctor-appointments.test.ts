@@ -112,6 +112,24 @@ describe("a doctor records only what has happened", () => {
   });
 });
 
+describe("who may write a visit", () => {
+  it("not a doctor: a visit would open the medical file of anyone they named", async () => {
+    if (!slot) return;
+    const stranger = await prisma.user.create({ data: { name: "غريب", role: "PATIENT" }, select: { id: true } });
+    const { POST } = await import("@/app/api/appointments/route");
+    const res = await POST(
+      req("/api/appointments", "POST", doctorToken, {
+        doctorId: slot.doctorId, patientId: stranger.id, type: "IN_PERSON", date: slot.date, time: slot.times[0],
+      }),
+      {} as never
+    );
+    const written = await prisma.appointment.count({ where: { patientId: stranger.id } });
+    await prisma.user.delete({ where: { id: stranger.id } });
+    expect(res.status).toBe(403);
+    expect(written).toBe(0);
+  });
+});
+
 describe("the doctor hears about their own book", () => {
   it("when a patient books and moves a visit, and not of their own changes", async () => {
     if (!slot) return;

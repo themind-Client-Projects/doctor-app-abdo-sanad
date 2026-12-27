@@ -43,3 +43,5 @@ export const GET = withAuth({}, async (req, _ctx, identity) => {
 
   return ok({ items, unread }, { requestId });
 });
+
+export { querySchema as myNotificationsQuerySchema };

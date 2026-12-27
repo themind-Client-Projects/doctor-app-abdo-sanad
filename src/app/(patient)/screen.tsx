@@ -255,7 +255,7 @@ export default function RootLandingPage() {
             </div>
             {/* Was a `cursor-pointer` span with no handler — it looked like a
                 link and did nothing. */}
-            <Link href="/memberships" className="text-xs text-primary font-medium flex-shrink-0">عرض الكل</Link>
+            <Link href="/memberships" className="-my-3 flex-shrink-0 py-3 ps-3 text-xs font-medium text-primary">عرض الكل</Link>
           </div>
           <div className="flex gap-4 overflow-x-auto hide-scrollbar snap-x pb-4">
             {storefront.plans.map((pkg) => (
@@ -344,7 +344,7 @@ export default function RootLandingPage() {
             {/* Carries the chosen specialty along. */}
             <Link
               href={activeSpecialty === 'all' ? '/doctors' : `/doctors?category=${encodeURIComponent(activeSpecialty)}`}
-              className="text-xs text-primary font-medium cursor-pointer">عرض الكل</Link>
+              className="-my-3 py-3 ps-3 text-xs font-medium text-primary">عرض الكل</Link>
           </div>
 
           <div className="flex flex-col gap-4">

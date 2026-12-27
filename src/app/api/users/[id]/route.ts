@@ -251,3 +251,5 @@ export const DELETE = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params
 
   return ok({ message: "تم حذف الحساب" }, { requestId });
 });
+
+export { updateUserSchema };

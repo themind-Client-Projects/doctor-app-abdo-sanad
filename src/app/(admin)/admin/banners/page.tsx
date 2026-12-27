@@ -192,6 +192,7 @@ export default function BannersPage() {
     {
       key: "status",
       header: "الحالة",
+      phone: (r) => (r.isActive && isLive(r, Date.now()) && !showsNow(r) ? "line" : "badge"),
       render: (r) => {
         if (showsNow(r)) return <Pill tone="positive">يعرض الآن</Pill>;
         if (!r.isActive) return <Pill>معطّل</Pill>;
@@ -202,7 +203,6 @@ export default function BannersPage() {
     {
       key: "window",
       header: "فترة العرض",
-      secondary: true,
       render: (r) => (
         <span className="whitespace-nowrap text-xs text-muted-foreground">
           {r.startsAt || r.endsAt
@@ -214,7 +214,6 @@ export default function BannersPage() {
     {
       key: "sortOrder",
       header: "الترتيب",
-      secondary: true,
       align: "end",
       render: (r) => formatNumber(r.sortOrder),
       sortValue: (r) => r.sortOrder,

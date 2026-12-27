@@ -95,3 +95,5 @@ export const POST = withAuth({ roles: ["PATIENT"] }, async (req, _ctx, identity)
   });
   return ok({ partnerId, saved: true }, { status: 201, requestId });
 });
+
+export { schema as addFavoriteSchema };

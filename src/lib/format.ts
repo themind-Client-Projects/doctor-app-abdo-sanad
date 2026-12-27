@@ -147,6 +147,15 @@ export function formatTime(value: DateInput, fallback = "—"): string {
     : d.toLocaleTimeString(LOCALE, { timeZone: BAGHDAD_TZ, hour: "2-digit", minute: "2-digit" });
 }
 
+/**
+ * Order numbers inside an Arabic sentence. «#WR-9001» read «WR-9001#» there:
+ * the `#` belongs to no direction and followed the Arabic. The mark before it
+ * (U+200E, invisible) ties it to its number.
+ */
+export function withRefs(text: string): string {
+  return text.replace(/#(?=[A-Za-z0-9])/g, "\u200e#");
+}
+
 /** Relative age, e.g. "قبل 5 دقائق". Arabic plurals are not a simple s/plural. */
 export function formatRelative(value: DateInput, fallback = "—"): string {
   const d = toDate(value);

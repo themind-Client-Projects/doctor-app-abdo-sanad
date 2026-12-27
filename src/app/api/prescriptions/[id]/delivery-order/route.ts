@@ -31,3 +31,5 @@ export const POST = withAuth<Ctx>({ roles: ROLES.OPERATIONS }, async (req, { par
   const input = await parseBody(req, schema);
   return flowResponse(requestId, async () => ok(await createDeliveryOrder(identity, id, input), { status: 201, requestId }));
 });
+
+export { schema };

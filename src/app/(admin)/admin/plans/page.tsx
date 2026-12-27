@@ -260,7 +260,6 @@ export default function PlansPage() {
     {
       key: "benefits",
       header: "المزايا",
-      secondary: true,
       render: (r) => {
         const live = r.benefits.filter((b) => b.state === "AVAILABLE").length;
         return (
@@ -274,7 +273,6 @@ export default function PlansPage() {
     {
       key: "accent",
       header: "المظهر",
-      secondary: true,
       render: (r) => (
         <span className="text-xs text-muted-foreground">
           {ACCENT_LABELS[r.accent] ?? r.accent} · {ICON_LABELS[r.icon] ?? r.icon}
@@ -284,6 +282,7 @@ export default function PlansPage() {
     {
       key: "isActive",
       header: "الحالة",
+      phone: "badge",
       render: (r) => (
         <Pill tone={r.isActive ? "positive" : "neutral"}>{r.isActive ? "ظاهرة" : "مخفية"}</Pill>
       ),
@@ -519,7 +518,7 @@ export default function PlansPage() {
                   type="button"
                   aria-label={`حذف الميزة ${index + 1}`}
                   onClick={() => removeBenefit(index)}
-                  className="flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
+                  className="flex h-8 w-8 max-md:h-11 max-md:w-11 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
                 >
                   <X size={14} />
                 </button>
@@ -529,7 +528,7 @@ export default function PlansPage() {
             <button
               type="button"
               onClick={addBenefit}
-              className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-border py-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-border py-2 text-xs max-md:min-h-11 font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
             >
               <Plus size={14} />
               إضافة ميزة

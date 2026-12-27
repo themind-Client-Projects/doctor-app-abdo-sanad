@@ -3,7 +3,7 @@
 import { useRef, useState } from "react";
 import { ImagePlus, Trash2 } from "lucide-react";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
-import { Pill, type PillTone } from "@/components/data/crud-kit";
+import { Pill, type PillTone, Notice } from "@/components/data/crud-kit";
 
 /**
  * صوري وقائمة الأسعار — owner's answers #41 and #54: «يرفعها المزوّد من لوحته
@@ -90,7 +90,7 @@ export function ProviderMediaCard() {
         <p className="text-sm text-muted-foreground">تظهر في تطبيق المرضى بعد اعتمادها من الإدارة</p>
       </div>
       {!isLoading && !ready ? (
-        <p className="rounded-lg bg-amber-50 p-2.5 text-xs text-amber-800">رفع الصور غير مفعّل بعد — يُفعَّل عند إضافة مفتاح التخزين.</p>
+        <Notice>رفع الصور غير مفعّل بعد — يُفعَّل عند إضافة مفتاح التخزين.</Notice>
       ) : null}
       {problem ? <p className="text-sm text-destructive">{problem}</p> : null}
       {error ? <p className="text-sm text-destructive">تعذّر التحميل</p> : null}
@@ -122,7 +122,7 @@ export function ProviderMediaCard() {
                 type="button"
                 disabled={!ready || busy !== null || full}
                 onClick={() => inputs.current[slot.purpose]?.click()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                className="tap inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
               >
                 <ImagePlus size={13} aria-hidden /> {busy === slot.purpose ? "جارٍ الرفع…" : full ? "اكتمل العدد" : "رفع"}
               </button>

@@ -1,6 +1,8 @@
+import type { ServiceType } from "@prisma/client";
 import { z } from "zod";
 import { withMaybeAuth } from "@/lib/api-auth";
 import { ok } from "@/lib/api-response";
+import { prisma } from "@/lib/prisma";
 import { TRIP_TYPES } from "@/lib/trip-fields";
 import { parseQuery, serviceTypeSchema } from "@/lib/validation";
 import { PricingError, quoteService } from "@/server/services/pricing";
@@ -14,7 +16,8 @@ import { PricingError, quoteService } from "@/server/services/pricing";
  * a fare, and a standing discount was charged but never advertised.
  *
  * `partnerId` adds what is particular to one provider (their own offer, their
- * contract's floor). A signed-in patient's membership is counted too, so the
+ * contract's floor), and a provider who does not offer the service has no price
+ * for it: the booking would be refused. A signed-in patient's membership is counted too, so the
  * figure shown before «تأكيد» is the one the booking records.
  */
 
@@ -26,9 +29,19 @@ const querySchema = z.object({
   tripType: z.enum(TRIP_TYPES).optional(),
 });
 
+/** The same question `POST /api/v1/me/bookings` asks before it takes a booking. */
+const offers = async (partnerId: string, serviceType: ServiceType) =>
+  (await prisma.serviceConfig.count({
+    where: { partnerId, serviceType, status: { in: ["ACTIVE", "REACTIVATED"] }, partner: { status: "ACTIVE", deletedAt: null } },
+  })) > 0;
+
 export const GET = withMaybeAuth(async (req, _ctx, identity) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
   const { service, channel, partnerId, tripType } = parseQuery(req.nextUrl.searchParams, querySchema);
+
+  const unavailable = () =>
+    ok({ serviceType: service, channel, available: false, price: null, listPrice: null }, { requestId });
+  if (partnerId && !(await offers(partnerId, service))) return unavailable();
 
   try {
     const quote = await quoteService({
@@ -53,8 +66,10 @@ export const GET = withMaybeAuth(async (req, _ctx, identity) => {
     // No price row, or one the admin switched off. `null`, not 0 — an unpriced
     // service is not a free one.
     if (error instanceof PricingError && error.code === "NO_PRICE") {
-      return ok({ serviceType: service, channel, available: false, price: null, listPrice: null }, { requestId });
+      return unavailable();
     }
     throw error;
   }
 });
+
+export { querySchema as pricesQuerySchema };

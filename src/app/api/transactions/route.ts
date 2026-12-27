@@ -115,3 +115,5 @@ export const GET = withAuth({ roles: LEDGER_READERS }, async (req, _ctx, identit
     }
   );
 });
+
+export { listQuerySchema };

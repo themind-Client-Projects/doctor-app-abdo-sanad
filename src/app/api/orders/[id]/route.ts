@@ -7,7 +7,7 @@ import { orderScopeFor } from "@/lib/order-slots";
 import { normalizePhone } from "@/lib/phone";
 import { tripColumns, tripFieldsSchema } from "@/lib/trip-fields";
 import { changesOf, logAction } from "@/server/services/audit";
-import { hideUntilAccepted, isKnownGovernorate } from "@/server/services/field-work";
+import { asProviderSees, isKnownGovernorate } from "@/server/services/field-work";
 import { orderDetail } from "@/server/services/order-board";
 import { tellProvidersEdited } from "@/server/services/order-dispatch";
 import { updateTrip } from "@/server/services/orders";
@@ -67,7 +67,7 @@ export const GET = withAuth<Ctx>(
       },
     });
     if (!order) return notFound();
-    const [shown] = await hideUntilAccepted(identity, [order]);
+    const [shown] = await asProviderSees(identity, [order]);
     return ok(shown, { requestId });
   }
 );
@@ -132,3 +132,5 @@ export const PATCH = withAuth<Ctx>(
     }
   }
 );
+
+export { updateOrderSchema };

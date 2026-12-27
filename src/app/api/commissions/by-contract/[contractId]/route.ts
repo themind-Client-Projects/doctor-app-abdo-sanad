@@ -20,3 +20,5 @@ export const GET = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params })
   });
   return ok(data, { requestId });
 });
+
+export { querySchema };

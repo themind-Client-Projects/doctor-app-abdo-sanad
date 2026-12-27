@@ -37,3 +37,5 @@ export const POST = withAuth<Ctx>({ roles: ROLES.OPERATIONS }, async (req, { par
     return orderFailure(error, requestId);
   }
 });
+
+export { schema };

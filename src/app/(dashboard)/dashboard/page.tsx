@@ -114,10 +114,10 @@ function DashboardContent({
   );
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 md:space-y-6">
       {/* Page title */}
       <div>
-        <h1 className="text-xl font-bold text-foreground">
+        <h1 className="text-lg font-bold text-foreground md:text-xl">
           {pageTitles[role] || "لوحة التحكم"}
         </h1>
         <p className="text-sm text-muted-foreground mt-0.5">ملخص اليوم</p>
@@ -144,9 +144,10 @@ function DashboardContent({
       )}
 
       {/* Bottom grid: Alerts + Activity + Calendar + Earnings + Quick Actions */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Column 1: Alerts + Activity */}
-        <div className="space-y-6">
+      <div className="grid grid-cols-1 gap-4 md:gap-6 lg:grid-cols-3">
+        {/* Column 1: Alerts + Activity. On a phone the columns dissolve and
+            the day's appointments and money come before the history. */}
+        <div className="max-lg:contents lg:space-y-6">
           {/* Section 4: Alerts (req L60-68) */}
           {loadFailed(alertsError, alertsData?.length ?? 0) ? (
             <LoadError message="تعذّر تحميل التنبيهات" onRetry={() => void refetchAlerts()} />
@@ -158,12 +159,14 @@ function DashboardContent({
           {loadFailed(activitiesError, activitiesData?.length ?? 0) ? (
             <LoadError message="تعذّر تحميل النشاط الأخير" onRetry={() => void refetchActivities()} />
           ) : (
-            <RecentActivity activities={activitiesData || []} />
+            <div className="max-lg:order-last">
+              <RecentActivity activities={activitiesData || []} />
+            </div>
           )}
         </div>
 
         {/* Column 2: Calendar + Earnings */}
-        <div className="space-y-6">
+        <div className="max-lg:contents lg:space-y-6">
           {/* Section 6: Calendar (req L79-82) */}
           {loadFailed(calendarError, calendarData?.length ?? 0) ? (
             <LoadError message="تعذّر تحميل مواعيد اليوم" onRetry={() => void refetchCalendar()} />
@@ -179,8 +182,8 @@ function DashboardContent({
           ) : null}
         </div>
 
-        {/* Column 3: Quick Actions */}
-        <div>
+        {/* Column 3: Quick Actions — on a phone, the button in the bottom bar. */}
+        <div className="max-md:hidden">
           {/* Section 8: Quick Actions (req L92-113) */}
           <QuickActions role={role} />
         </div>

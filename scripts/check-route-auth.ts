@@ -25,6 +25,7 @@ const PUBLIC_ROUTES = [
   path.join("api", "auth", "otp", "send"), // request an OTP (rate limited)
   path.join("api", "auth", "token"), // credentials -> bearer pair
   path.join("api", "auth", "token", "refresh"), // rotate an expired pair
+  path.join("api", "[...unknown]"), // 404 for an address no route answers; reads nothing
 ];
 
 const HTTP_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"] as const;

@@ -15,6 +15,7 @@ import { LoadError, loadFailed } from '@/components/shared/load-error';
 import { useFilters } from '@/hooks/use-filters';
 import { matchesArabic } from '@/lib/arabic-search';
 import { channelPath } from '@/lib/channel-routes';
+import { BackButton } from '@/components/shared/back-button';
 import { formatCurrency } from '@/lib/format';
 
 // ─────────────────────────────────────────────────────────────
@@ -169,6 +170,7 @@ export default function ComplexPage({ id, soldIn }: { id: string; soldIn: 'DIREC
           // eslint-disable-next-line @next/next/no-img-element -- an admin-supplied URL, not a known host
           <img src={owner.complex.imageUrl} alt="" className="absolute inset-0 h-full w-full object-cover" />
         ) : null}
+        <BackButton className="absolute start-5 top-4 bg-white/90" />
       </div>
 
       <main className="relative z-10 -mt-8 space-y-8 px-5">
@@ -247,7 +249,7 @@ export default function ComplexPage({ id, soldIn }: { id: string; soldIn: 'DIREC
                   <button
                     type="button"
                     onClick={() => openBooking(doctor)}
-                    className="w-full rounded-xl bg-primary/10 py-2 text-xs font-bold text-primary transition-transform hover:bg-primary/20 active:scale-95"
+                    className="min-h-11 w-full rounded-xl bg-primary/10 py-2 text-xs font-bold text-primary transition-transform hover:bg-primary/20 active:scale-95"
                   >
                     حجز موعد
                   </button>
@@ -346,7 +348,7 @@ function MemberSection({
                 {href ? (
                   <Link
                     href={href}
-                    className="mt-3 flex items-center justify-center gap-1 rounded-xl bg-primary/10 py-2 text-xs font-bold text-primary"
+                    className="mt-3 flex min-h-11 items-center justify-center gap-1 rounded-xl bg-primary/10 py-2 text-xs font-bold text-primary"
                   >
                     عرض المنتجات
                     <ChevronLeft className="h-3.5 w-3.5" />
@@ -354,7 +356,7 @@ function MemberSection({
                 ) : m.phone ? (
                   <a
                     href={`tel:${m.phone.replace(/\s+/g, '')}`}
-                    className="mt-3 flex items-center justify-center gap-1.5 rounded-xl bg-primary/10 py-2 text-xs font-bold text-primary"
+                    className="mt-3 flex min-h-11 items-center justify-center gap-1.5 rounded-xl bg-primary/10 py-2 text-xs font-bold text-primary"
                   >
                     <Phone className="h-3.5 w-3.5" />
                     <span dir="ltr">{m.phone}</span>

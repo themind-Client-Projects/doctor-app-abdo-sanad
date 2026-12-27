@@ -98,7 +98,7 @@ export const ResultRows = memo(function ResultRows({
           type="button"
           disabled={disabled}
           onClick={() => onChange([...value, { name: "", value: "" }])}
-          className="rounded-lg border border-border px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-50"
+          className="tap rounded-lg border border-border px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-50"
         >
           إضافة قياس
         </button>
@@ -125,7 +125,7 @@ export const ResultRows = memo(function ResultRows({
                 type="button"
                 disabled={disabled}
                 onClick={() => onChange(value.filter((_, index) => index !== i))}
-                className="text-xs text-muted-foreground transition-colors hover:text-destructive disabled:opacity-50"
+                className="tap text-xs text-muted-foreground transition-colors hover:text-destructive disabled:opacity-50"
                 aria-label={`إزالة القياس ${i + 1}`}
               >
                 إزالة

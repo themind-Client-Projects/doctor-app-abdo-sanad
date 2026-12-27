@@ -73,6 +73,8 @@ export const GET = withAuth({ roles: ROLES.CLINICAL }, async (req, _ctx, identit
       : Promise.resolve([]),
     prisma.order.findMany({
       where: { deletedAt: null, ...orderScopeFor(identity) },
+      // Newest first: the name, phone and address shown are the first ones met.
+      orderBy: { createdAt: "desc" },
       select: {
         id: true,
         patientId: true,

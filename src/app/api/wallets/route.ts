@@ -120,3 +120,5 @@ export const GET = withAuth({ roles: ROLES.ADMIN }, async (req) => {
     }
   );
 });
+
+export { listQuerySchema };
