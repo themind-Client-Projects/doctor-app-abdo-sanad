@@ -1,10 +1,10 @@
 import type { MetadataRoute } from "next";
-import { SITE_NAME } from "@/lib/site";
+import { APP_NAME } from "@/lib/site";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "وريد — خدماتك الصحية في مكان واحد",
-    short_name: SITE_NAME,
+    name: `${APP_NAME} — خدماتك الصحية في مكان واحد`,
+    short_name: APP_NAME,
     description: "احجز مواعيدك الطبية بسهولة وسرعة",
     lang: "ar",
     dir: "rtl",
@@ -13,9 +13,9 @@ export default function manifest(): MetadataRoute.Manifest {
     background_color: "#ffffff",
     theme_color: "#10b77f",
     icons: [
-      { src: "/icon-192.png", sizes: "192x192", type: "image/png" },
-      { src: "/icon-512.png", sizes: "512x512", type: "image/png" },
-      { src: "/icon-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
+      { src: "/app-icon-192.png", sizes: "192x192", type: "image/png" },
+      { src: "/app-icon-512.png", sizes: "512x512", type: "image/png" },
+      { src: "/app-icon-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
     ],
   };
 }

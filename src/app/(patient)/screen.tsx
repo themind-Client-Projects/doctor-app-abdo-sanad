@@ -4,6 +4,7 @@ import { useMemo } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { FlexibleHeader } from '@/components/shared/flexible-header';
+import { InstallSection } from '@/components/pwa/install-app';
 import { PromoBanner } from '@/components/shared/promo-banner';
 import { HomeSearchBox } from '@/components/features/patient/home-search-box';
 import {
@@ -422,6 +423,8 @@ export default function RootLandingPage() {
             </div>
           </section>
         ) : null}
+
+        <InstallSection />
       </main>
 
       {/* ── Doctor Booking Drawer ── */}

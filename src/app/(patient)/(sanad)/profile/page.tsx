@@ -10,6 +10,7 @@ import {
   Wallet, ReceiptText, Info, User, Loader2, FileText, TestTubes,
 } from 'lucide-react';
 import { FlexibleHeader } from '@/components/shared/flexible-header';
+import { InstallSection } from '@/components/pwa/install-app';
 import { useMe } from '@/hooks/use-me';
 import { ProfileEditDrawer } from '@/components/features/patient/profile-edit-drawer';
 import { formatNumber } from '@/lib/format';
@@ -201,6 +202,8 @@ export default function ProfilePage() {
             })}
           </div>
         </section>
+
+        <InstallSection />
 
         {/* Logout — was a button with no handler at all. */}
         {isSignedIn ? (

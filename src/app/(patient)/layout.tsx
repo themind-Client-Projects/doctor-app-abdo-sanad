@@ -1,4 +1,5 @@
 import { BottomNavbar } from "@/components/shared/bottom-navbar";
+import { InstallCard } from "@/components/pwa/install-app";
 import { ForceLight } from "@/components/force-light";
 
 export default function PatientLayout({
@@ -16,6 +17,7 @@ export default function PatientLayout({
       </main>
       {/* Patient-only navigation — must not appear on /login or staff portals. */}
       <BottomNavbar />
+      <InstallCard />
     </div>
   );
 }
