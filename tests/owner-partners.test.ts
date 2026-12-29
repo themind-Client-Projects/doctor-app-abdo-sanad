@@ -130,6 +130,12 @@ describe("onboarding and activation", () => {
     await patchPartner(req(`/x`, "PATCH", { status: "SUSPENDED" }), at({ id: data.id }));
     await patchPartner(req(`/x`, "PATCH", { status: "ACTIVE" }), at({ id: data.id }));
     expect((await prisma.serviceConfig.findUniqueOrThrow({ where: { id: p.serviceConfigs[0].id } })).status).toBe("PAUSED");
+
+    // With every one paused, «تفعيل» left them active and bookable for nothing.
+    await prisma.serviceConfig.updateMany({ where: { partnerId: data.id }, data: { status: "PAUSED" } });
+    await patchPartner(req(`/x`, "PATCH", { status: "SUSPENDED" }), at({ id: data.id }));
+    await patchPartner(req(`/x`, "PATCH", { status: "ACTIVE" }), at({ id: data.id }));
+    expect(await prisma.serviceConfig.count({ where: { partnerId: data.id, status: "ACTIVE" } })).toBe(2);
   });
 
   it("with storage on, asks for a photo — and the owner can upload it", async () => {
@@ -361,5 +367,24 @@ describe("a partner's own page", () => {
     await patchPartner(req("/x", "PATCH", { name: "اسم آخر" }), at({ id: data.id }));
     const line = await prisma.activityLog.findFirstOrThrow({ where: { entityId: data.id }, orderBy: { createdAt: "desc" } });
     expect(line.details).toMatchObject({ subject: "اسم آخر", changes: { name: { to: "اسم آخر" } } });
+  });
+});
+
+describe("the number a patient dials", () => {
+  it("comes with its country code, however it was stored", async () => {
+    const lab = await prisma.partner.findFirstOrThrow({
+      where: { type: "LAB", status: "ACTIVE", deletedAt: null, channels: { some: { channel: "DIRECT", status: "ACTIVE" } } },
+      select: { id: true, phone: true },
+    });
+    try {
+      // As an account keeps it: shown bare, «964770…» does not dial.
+      await prisma.partner.update({ where: { id: lab.id }, data: { phone: "9647701112233" } });
+      const shown = await read(
+        await publicPartners(new NextRequest("http://localhost/api/public/partners?type=LAB&channel=DIRECT&limit=100"), undefined as never)
+      );
+      expect(shown.data.find((p: { id: string }) => p.id === lab.id)?.phone).toBe("+9647701112233");
+    } finally {
+      await prisma.partner.update({ where: { id: lab.id }, data: { phone: lab.phone } });
+    }
   });
 });

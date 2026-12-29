@@ -239,7 +239,7 @@ export const GET = withPublic(async (req) => {
       isAvailable: isServiceLive(d.user.partner?.serviceConfigs?.[0]?.status),
       experience: d.experience === null ? "" : String(d.experience),
       gender: toGender(d.gender),
-      image: d.user.image ?? undefined,
+      image: d.user.image,
     };
   });
 

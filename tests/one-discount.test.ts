@@ -137,6 +137,38 @@ describe("1 — one discount, the largest", () => {
   });
 });
 
+describe("the contract's minimum price", () => {
+  it("leaves a coupon unspent when it takes nothing off, and says what was really taken", async () => {
+    const live = { status: "ACTIVE", deletedAt: null, contract: { is: { isActive: true, endDate: { gt: new Date() } } } } as const;
+    const contract = await prisma.contract.findFirstOrThrow({
+      where: { partner: { ...live, type: "DRIVER" } },
+      select: { id: true, partnerId: true, minPrices: true },
+    });
+    const c = await coupon("F", 90);
+    const free = await quoteService({ serviceType: "TAXI", partnerId: contract.partnerId });
+    const floor = async (amount: Prisma.Decimal) =>
+      prisma.contract.update({ where: { id: contract.id }, data: { minPrices: { TAXI: Number(amount) } } });
+    try {
+      await floor(free.subtotal);
+      const whole = await makeOrder({ assignedDriverId: contract.partnerId });
+      const none = await priceOrder({ orderId: whole.id, couponCode: c.code });
+      expect(none.quote.totalAmount.toString()).toBe(free.subtotal.toString());
+      expect(none.quote.appliedCoupon).toBeNull();
+      expect(none.quote.minimumApplied).toBe(true);
+      expect((await prisma.coupon.findUniqueOrThrow({ where: { id: c.id } })).usedCount).toBe(0);
+
+      await floor(free.subtotal.minus(1000));
+      const part = await makeOrder({ assignedDriverId: contract.partnerId });
+      const some = await priceOrder({ orderId: part.id, couponCode: c.code });
+      expect(some.quote.couponDiscount.toString()).toBe("1000");
+      expect(some.quote.discountTotal.toString()).toBe("1000");
+      expect((await prisma.coupon.findUniqueOrThrow({ where: { id: c.id } })).usedCount).toBe(1);
+    } finally {
+      await prisma.contract.update({ where: { id: contract.id }, data: { minPrices: contract.minPrices as Prisma.InputJsonValue } });
+    }
+  });
+});
+
 describe("2 — «غير مشمول» takes no membership discount", () => {
   it("zero on a locked service and the kinds under its line; «معلق» and the rest keep the rate", async () => {
     const rate = async (s: ServiceType) => (await membershipDiscountFor(patientId, s)).toString();

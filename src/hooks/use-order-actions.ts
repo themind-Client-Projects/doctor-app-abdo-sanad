@@ -127,7 +127,7 @@ export function useOrderActions(onDone?: () => void) {
   );
 
   /** Resolve and store the order's amount — what completion settles. */
-  const price = useMutation<{ couponBeaten?: boolean }, [string, string?]>(
+  const price = useMutation<{ couponBeaten?: boolean; minimumApplied?: boolean }, [string, string?]>(
     async (id, couponCode) => post(`/api/orders/${id}/price`, couponCode ? { couponCode } : {}),
     {
       successMessage: null,
@@ -137,6 +137,10 @@ export function useOrderActions(onDone?: () => void) {
         if (r?.couponBeaten) {
           toast.info("تم تسعير الطلب بخصم أكبر من الكوبون", {
             description: "يُطبَّق أكبر خصم واحد فقط — لم يُستهلك الكوبون ويمكن للمريض استخدامه لاحقاً",
+          });
+        } else if (r?.minimumApplied) {
+          toast.info("تم تسعير الطلب بالحد الأدنى في عقد المزوّد", {
+            description: "لا ينزل السعر عنه، فلم يُطبَّق الخصم كاملاً",
           });
         } else {
           toast.success("تم تسعير الطلب");
@@ -195,7 +199,7 @@ export function useOrderActions(onDone?: () => void) {
  * Which actions an order in this status can take. The server decides; this only
  * keeps a button that would be refused off the screen.
  */
-export function allowedActions(status: string) {
+export function allowedActions({ status, refusal }: { status: string; refusal?: unknown }) {
   const live = !["COMPLETED", "CANCELLED"].includes(status);
   const early = status === "NEW" || status === "ACCEPTED";
   return {
@@ -204,7 +208,8 @@ export function allowedActions(status: string) {
     canReject: early,
     canHold: live && status !== "DELAYED",
     canResume: status === "DELAYED",
-    canAssign: ["ACCEPTED", "ASSIGNED", "DELAYED"].includes(status),
+    // On the move, only the place of a section that refused is open.
+    canAssign: ["ACCEPTED", "ASSIGNED", "DELAYED"].includes(status) || (live && Boolean(refusal)),
     // `reject` covers the two statuses before a provider is involved.
     canCancel: live && !early,
   };

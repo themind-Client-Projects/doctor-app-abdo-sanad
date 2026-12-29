@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { pageIdentity } from "@/lib/api-auth";
 import { isPlatformRole } from "@/lib/roles";
+import { PageActions } from "@/components/features/referrals/page-actions";
 import { PrintButton } from "@/components/features/referrals/print-button";
 import { PdfButton, ShareWhatsAppButton } from "@/components/features/prescriptions/share-buttons";
 import { PrescriptionSheet, loadPrescriptionSheet } from "@/components/features/prescriptions/prescription-sheet";
@@ -69,11 +70,11 @@ export default async function PrintPrescriptionPage({ params }: Props) {
             {sent ? "راجع الوثيقة قبل الطباعة — تُطبع بحجم A4" : "مسودة — لم تُرسل بعد"}
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <PageActions>
           {mayShare ? <ShareWhatsAppButton prescriptionId={row.id} /> : null}
           <PdfButton fileName={`${PRESCRIPTION_KIND_TITLES[kind]}-${row.id.slice(-8).toUpperCase()}`} />
           <PrintButton />
-        </div>
+        </PageActions>
       </div>
 
       <PrescriptionSheet data={data} />

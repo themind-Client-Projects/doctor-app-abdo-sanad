@@ -6,7 +6,9 @@ import { isPlatformRole } from "@/lib/roles";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { INVOICE_STATE_LABELS, invoiceNumber, invoiceState } from "@/lib/ledger";
 import { PARTNER_TYPE_LABELS, labelOf } from "@/lib/labels";
+import { PageActions } from "@/components/features/referrals/page-actions";
 import { PrintButton } from "@/components/features/referrals/print-button";
+import { publicPhone } from "@/lib/phone";
 
 /**
  * فاتورة — the paper the owner hands a partner, and the partner's own copy.
@@ -37,7 +39,9 @@ export default async function PrintInvoicePage({ params }: { params: Promise<{ i
     <div className="mx-auto max-w-[820px] px-4 py-6 print:px-0 print:py-0">
       <div className="mb-4 flex items-center justify-between print:hidden">
         <h1 className="text-lg font-bold text-foreground">فاتورة {invoiceNumber(invoice.seq)}</h1>
-        <PrintButton />
+        <PageActions>
+          <PrintButton />
+        </PageActions>
       </div>
 
       <article className="rounded-2xl border border-border bg-card p-8 text-foreground shadow-sm print:rounded-none print:border-0 print:p-0 print:shadow-none">
@@ -62,7 +66,7 @@ export default async function PrintInvoicePage({ params }: { params: Promise<{ i
             {[labelOf(PARTNER_TYPE_LABELS, invoice.partner.type), invoice.partner.address].filter(Boolean).join(" — ")}
           </p>
           <p className="text-sm text-muted-foreground">
-            <bdi>{invoice.partner.phone}</bdi>
+            <bdi>{publicPhone(invoice.partner.phone)}</bdi>
           </p>
         </section>
 

@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { bookAgainPath } from "@/lib/rebook-path";
 import {
   channelPath,
   channelPrefix,
@@ -153,5 +154,29 @@ describe("the Sanad route tree does not link into the public storefront", () => 
     }
 
     expect(offenders).toEqual([]);
+  });
+});
+
+describe("imaging has no page of its own", () => {
+  const centre = { id: "p1", name: "أشعة النور", type: "RADIOLOGY", services: ["RADIOLOGY"] };
+
+  it("opens the labs page on its imaging tab, narrowed to the centre", () => {
+    expect(partnerPath("DIRECT", centre)).toBe(`/labs?service=RADIOLOGY&q=${encodeURIComponent(centre.name)}`);
+    expect(offerPath("SANAD", { serviceType: "RADIOLOGY", clinic: centre.name })).toBe(
+      `/sanad/labs?service=RADIOLOGY&q=${encodeURIComponent(centre.name)}`
+    );
+  });
+});
+
+describe("«حجز مرة أخرى»", () => {
+  it("keeps the patient in the storefront the order came from", () => {
+    expect(bookAgainPath("SANAD", "LAB_TEST")).toBe("/sanad/labs");
+    expect(bookAgainPath("SANAD", "SURGERY")).toBe("/services/surgeries?channel=SANAD");
+    expect(bookAgainPath("DIRECT", "RADIOLOGY")).toBe("/labs?service=RADIOLOGY");
+  });
+
+  it("sends a home visit and a call to the pages that sell them", () => {
+    expect(bookAgainPath("DIRECT", "HOME_VISIT")).toBe("/homecare");
+    expect(bookAgainPath("DIRECT", "ONLINE_CONSULT")).toBe("/teleconsultation");
   });
 });

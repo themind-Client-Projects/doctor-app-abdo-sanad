@@ -5,13 +5,14 @@
  *
  *   SAMPLE_PASSWORD=… npx tsx scripts/capture-mobile-samples.ts http://localhost:3006
  *
- * `generate-openapi.ts` publishes the shape and one example of each, so the
- * document shows what the server answers, not what somebody remembers.
+ * `generate-openapi.ts` publishes one example of each. Every reply is also held
+ * against the type the documents give it, and a difference fails the run.
  *
  * It BOOKS, PAYS, CANCELS and RATES as the seeded accounts, so it runs against
  * a local server on a seeded database and refuses any other address.
  */
 import { writeFileSync } from "node:fs";
+import { replySchemas } from "./openapi/build";
 import { OPERATIONS } from "./openapi/operations";
 import { patientJourney } from "./openapi/patient-journey";
 import { providerJourney } from "./openapi/provider-journey";
@@ -30,6 +31,8 @@ async function main() {
   const only = process.argv[3];
   if (only !== "provider") await patientJourney(recorder);
   if (only !== "patient") await providerJourney(recorder);
+
+  recorder.compare(await replySchemas());
 
   const missing = Object.entries(OPERATIONS).filter(([key, op]) => op.apps.length > 0 && !recorder.has(key) && !op.noSample).map(([key]) => key);
   const wrong = recorder.problems.length;

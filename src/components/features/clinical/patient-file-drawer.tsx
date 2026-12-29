@@ -10,6 +10,7 @@ import { Pill, type PillTone } from "@/components/data/crud-kit";
 import { ResultList, readResults } from "@/components/features/clinical/result-rows";
 import { ImageLinks } from "@/components/features/clinical/result-views";
 import {
+  INCOMING_STAGE_LABELS,
   LAB_SAMPLE_STATUS_LABELS,
   PARTNER_TYPE_LABELS,
   PRESCRIPTION_STATUS_LABELS,
@@ -25,6 +26,7 @@ import {
   summaryOf,
   type PrescriptionKind,
 } from "@/server/services/prescription-docs";
+import { stageFromSource } from "@/server/services/incoming-rules";
 
 // ─────────────────────────────────────────────────────────────
 // ملف المريض — the records attached to a person, each section seeing its own.
@@ -87,6 +89,14 @@ type PatientFile = {
     | null;
   can: Record<string, boolean>;
 };
+
+/** «صُرفت» is a pharmacy's word: a lab or imaging request is told in theirs. */
+function documentStatus(kind: string, status: string): string {
+  if (status === "cancelled") return "ملغاة";
+  if (status === "draft") return "مسودة";
+  const stage = kind === "PHARMACY" ? null : stageFromSource("prescription", status);
+  return stage ? INCOMING_STAGE_LABELS[stage] : labelOf(PRESCRIPTION_STATUS_LABELS, status);
+}
 
 const TONE: Record<string, PillTone> = {
   new: "info",
@@ -160,7 +170,7 @@ export function PatientFileDrawer({
                 ? `${PRESCRIPTION_KIND_TITLES[p.kind as PrescriptionKind] ?? "طلب"} — ${summaryOf(readBody(p.kind, p.medications, p.details))}`
                 : medicationNames(p.medications)
             }
-            status={p.status === "cancelled" ? "ملغاة" : p.status === "draft" ? "مسودة" : labelOf(PRESCRIPTION_STATUS_LABELS, p.status)}
+            status={documentStatus(p.kind, p.status)}
             tone={TONE[p.status]}
             date={p.createdAt}
             note={

@@ -59,6 +59,8 @@ const GENDERS = [
 
 type Request = {
   id: string;
+  /** Null for one the staff registered over the phone. */
+  userId: string | null;
   requestType: string;
   fullName: string;
   phone: string;
@@ -323,35 +325,32 @@ export function BloodBankScreen() {
         sortValue: (r) => r.fullName,
       },
       {
-        key: "requestType",
-        header: "النوع",
+        key: "bloodType",
+        header: "الفصيلة والنوع",
         // `requestType` is a plain String column, so a value outside the
         // vocabulary can exist — and did. This read
         // `=== "REQUESTER" ? "طالب دم" : "متبرع"`, so every unrecognised value
         // was labelled متبرع: twelve rows written by an older seed showed blood
         // REQUESTS as donors. An unknown value now shows itself, which is
         // ugly on screen and therefore gets noticed and fixed.
-        render: (r) =>
-          r.requestType === "REQUESTER" ? (
-            <Pill tone="danger">طالب دم</Pill>
-          ) : r.requestType === "DONOR" ? (
-            <div className="flex flex-wrap gap-1">
-              <Pill tone="positive">متبرع</Pill>
-              <Pill tone={r.approvedAt ? "positive" : "warning"}>
-                {r.approvedAt ? (r.available ? "معتمد · متاح" : "معتمد · غير متاح") : "بانتظار الاعتماد"}
-              </Pill>
-            </div>
-          ) : (
-            <Pill tone="warning">{r.requestType}</Pill>
-          ),
-      },
-      {
-        key: "bloodType",
-        header: "الفصيلة",
         render: (r) => (
-          <span className="font-bold tabular-nums text-foreground" dir="ltr">
-            {BLOOD_LABELS[r.bloodType] ?? r.bloodType}
-          </span>
+          <div className="flex flex-wrap items-center gap-1 md:flex-col md:items-start">
+            <span className="font-bold tabular-nums text-foreground" dir="ltr">
+              {BLOOD_LABELS[r.bloodType] ?? r.bloodType}
+            </span>
+            {r.requestType === "REQUESTER" ? (
+              <Pill tone="danger">طالب دم</Pill>
+            ) : r.requestType === "DONOR" ? (
+              <>
+                <Pill tone="positive">متبرع</Pill>
+                <Pill tone={r.approvedAt ? "positive" : "warning"}>
+                  {r.approvedAt ? (r.available ? "معتمد · متاح" : "معتمد · غير متاح") : "بانتظار الاعتماد"}
+                </Pill>
+              </>
+            ) : (
+              <Pill tone="warning">{r.requestType}</Pill>
+            )}
+          </div>
         ),
         sortValue: (r) => r.bloodType,
       },
@@ -846,7 +845,7 @@ export function BloodBankScreen() {
       <FormDialog
         open={fulfilling !== null}
         title="تم التسليم"
-        description={`يُغلق طلب «${fulfilling?.fullName ?? ""}» ويصل المريض إشعار بتسليم الدم. لا يمكن التراجع.`}
+        description={`يُغلق طلب «${fulfilling?.fullName ?? ""}». ${toldOf(fulfilling, "يصل المريض إشعار بتسليم الدم")}. لا يمكن التراجع.`}
         submitLabel="تأكيد التسليم"
         onClose={closeCancel}
         onSubmit={() => void (fulfilling && setStatus(fulfilling.id, "fulfilled"))}
@@ -856,7 +855,7 @@ export function BloodBankScreen() {
       <FormDialog
         open={revoking !== null}
         title="إلغاء الاعتماد"
-        description={`يختفي «${revoking?.fullName ?? ""}» من قائمة المتبرعين حتى يُعتمد من جديد، ويصله إشعار.`}
+        description={`يختفي «${revoking?.fullName ?? ""}» من قائمة المتبرعين حتى يُعتمد من جديد. ${toldOf(revoking, "يصله إشعار")}.`}
         submitLabel="إلغاء الاعتماد"
         submitTone="danger"
         onClose={() => setRevoking(null)}
@@ -866,6 +865,10 @@ export function BloodBankScreen() {
     </div>
   );
 }
+
+/** Registered over the phone, they have no account for a notice to reach. */
+const toldOf = (row: Request | null, notice: string) =>
+  row && !row.userId ? "لا حساب له في التطبيق — اتصل به لإبلاغه" : notice;
 
 /* ------------------------------ donor matching ---------------------------- */
 

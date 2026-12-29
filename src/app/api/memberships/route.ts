@@ -8,11 +8,10 @@ import { nonEmpty, parseBody, parseQuery } from "@/lib/validation";
 import { normalizePhone } from "@/lib/phone";
 import {
   MEMBERSHIP_INCLUDE,
-  MEMBERSHIP_PAYMENT_TEXT,
-  MEMBERSHIP_REFUND_TEXT,
   MembershipError,
   purchaseMembership,
 } from "@/server/services/membership";
+import { packagesReceived } from "@/server/services/platform-figures";
 
 /**
  * العضويات المُباعة — the owner's view of what was sold.
@@ -89,26 +88,6 @@ export const GET = withAuth({ roles: ROLES.ADMIN }, async (req) => {
   const keyset = keysetArgs(cursor, limit);
   const monthStart = startOfBaghdadMonth(now);
 
-  // Revenue from the patients' ledger: a refund on «إنهاء» comes back out of
-  // it, and a renewal counts in the month it was paid. `pricePaid` showed
-  // neither. Limited to patients who hold or held a membership.
-  const holder = { wallet: { user: { memberships: { some: {} } } }, orderId: null };
-  const received = async (since?: Date) => {
-    const when = since ? { createdAt: { gte: since } } : {};
-    const [paid, refunded] = await Promise.all([
-      prisma.patientTransaction.aggregate({
-        where: { ...holder, ...when, type: "DEBIT", description: { startsWith: MEMBERSHIP_PAYMENT_TEXT } },
-        _sum: { amount: true },
-      }),
-      prisma.patientTransaction.aggregate({
-        where: { ...holder, ...when, type: "CREDIT", reason: "REFUND", description: { startsWith: MEMBERSHIP_REFUND_TEXT } },
-        _sum: { amount: true },
-      }),
-    ]);
-    const zero = new Prisma.Decimal(0);
-    return (paid._sum.amount ?? zero).minus(refunded._sum.amount ?? zero);
-  };
-
   const [rows, activeCount, sold, monthSold, revenue, monthRevenue, byPlan] = await Promise.all([
     prisma.membership.findMany({
       ...keyset,
@@ -121,8 +100,8 @@ export const GET = withAuth({ roles: ROLES.ADMIN }, async (req) => {
     prisma.membership.count({ where: statusWhere("active", now) }),
     prisma.membership.count(),
     prisma.membership.count({ where: { createdAt: { gte: monthStart } } }),
-    received(),
-    received(monthStart),
+    packagesReceived({}),
+    packagesReceived({ from: monthStart }),
     prisma.membership.groupBy({
       by: ["planId", "planName"],
       where: statusWhere("active", now),

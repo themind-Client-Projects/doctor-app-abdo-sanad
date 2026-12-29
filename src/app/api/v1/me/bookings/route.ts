@@ -16,7 +16,7 @@ import { intakeSchema } from "@/lib/intake";
 import { consumeEntitlement } from "@/server/services/membership";
 import { PATIENT_MAY_CANCEL, PROVIDER_SLOT } from "@/lib/order-slots";
 import { priceOrder } from "@/server/services/orders";
-import { InsufficientBalance, payOrderFromWallet } from "@/server/services/patient-wallet";
+import { InsufficientBalance, payOrderFromWallet, walletMayPay } from "@/server/services/patient-wallet";
 import { SLOT_TAKEN, SlotError, assertBookable, lockDoctor, slotNote, slotTaken } from "@/server/services/appointments";
 import type { AppointmentType } from "@/server/services/appointment-quote";
 import { appointmentChanged, orderChanged } from "@/server/services/patient-notices";
@@ -114,6 +114,10 @@ function visitState(
  */
 const CARD_LIMIT = 50;
 
+/** The complex's own page: outside it, its price and sometimes its doctor do not exist. */
+const insideComplex = (channel: OrderSource, complexId: string | null | undefined) =>
+  channel === "COMPLEX" && complexId ? `/complexes/${complexId}` : null;
+
 export const GET = withAuth({}, async (req, _ctx, identity) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
   const now = Date.now();
@@ -124,7 +128,7 @@ export const GET = withAuth({}, async (req, _ctx, identity) => {
       orderBy: { date: "desc" },
       take: CARD_LIMIT + 1,
       select: {
-        id: true, seq: true, createdAt: true, date: true, time: true, status: true, price: true, type: true, doctorId: true, source: true,
+        id: true, seq: true, createdAt: true, date: true, time: true, status: true, price: true, type: true, doctorId: true, source: true, complexId: true,
         callStage: true,
         doctor: {
           select: {
@@ -134,7 +138,7 @@ export const GET = withAuth({}, async (req, _ctx, identity) => {
                 name: true,
                 governorate: { select: { name: true } },
                 partner: {
-                  select: { name: true, address: true, phone: true, channels: { where: { status: { not: "SUSPENDED" } }, select: { channel: true } } },
+                  select: { name: true, address: true, phone: true, complexId: true, channels: { where: { status: { not: "SUSPENDED" } }, select: { channel: true } } },
                 },
               },
             },
@@ -161,11 +165,11 @@ export const GET = withAuth({}, async (req, _ctx, identity) => {
         // All six provider slots. The doctor and the driver were missing, so a
         // consultation the patient booked through this very handler came back
         // reading «قيد الإسناد» — assigned, and shown as unassigned.
-        assignedDoctor: { select: { name: true, user: { select: { doctorProfile: { select: { id: true } } } } } },
-        assignedLab: { select: { name: true } },
-        assignedPharmacy: { select: { id: true, name: true } },
-        assignedNurse: { select: { name: true } },
-        assignedRadiology: { select: { name: true } },
+        assignedDoctor: { select: { name: true, complexId: true, user: { select: { doctorProfile: { select: { id: true } } } } } },
+        assignedLab: { select: { name: true, complexId: true } },
+        assignedPharmacy: { select: { name: true, complexId: true } },
+        assignedNurse: { select: { name: true, complexId: true } },
+        assignedRadiology: { select: { name: true, complexId: true } },
         assignedDriver: { select: { name: true } },
         // The patient's own rating, if they gave one — so the card can show
         // their stars instead of asking again.
@@ -266,7 +270,7 @@ export const GET = withAuth({}, async (req, _ctx, identity) => {
       // Not once the call has begun.
       canCancel: live && !a.callStage && (!a.order || isCancellable(a.order.status)),
       canReschedule: live && !a.callStage,
-      rebookHref: doctorProfilePath(channel, a.doctorId),
+      rebookHref: insideComplex(channel, a.complexId ?? clinic?.complexId) ?? doctorProfilePath(channel, a.doctorId),
       canRate: a.order?.status === "COMPLETED",
       rating: a.order?.feedbacks[0]?.rating ?? null,
     };
@@ -274,6 +278,7 @@ export const GET = withAuth({}, async (req, _ctx, identity) => {
 
   const jobs = orders.slice(0, CARD_LIMIT).map((o): Card => {
     const doctorProfileId = o.assignedDoctor?.user.doctorProfile?.id;
+    const provider = o.assignedDoctor ?? o.assignedLab ?? o.assignedPharmacy ?? o.assignedNurse ?? o.assignedRadiology;
     return {
       id: o.id,
       kind: "order",
@@ -287,14 +292,7 @@ export const GET = withAuth({}, async (req, _ctx, identity) => {
       // The driver is the courier rather than the provider, so a nurse+driver
       // order still names the nurse; the driver only titles a card when it is
       // the one thing assigned, which is the TAXI case.
-      providerName:
-        o.assignedDoctor?.name ??
-        o.assignedLab?.name ??
-        o.assignedPharmacy?.name ??
-        o.assignedNurse?.name ??
-        o.assignedRadiology?.name ??
-        o.assignedDriver?.name ??
-        "قيد الإسناد",
+      providerName: provider?.name ?? o.assignedDriver?.name ?? "قيد الإسناد",
       subtitle: SERVICE_TYPE_LABELS[o.serviceType] ?? o.serviceType,
       appointmentType: null,
       date: o.createdAt.toISOString(),
@@ -312,9 +310,9 @@ export const GET = withAuth({}, async (req, _ctx, identity) => {
       sortAt: o.createdAt.toISOString(),
       canCancel: isCancellable(o.status),
       canReschedule: false,
-      rebookHref: doctorProfileId
-        ? doctorProfilePath(o.source, doctorProfileId)
-        : bookAgainPath(o.source, o.serviceType),
+      rebookHref:
+        insideComplex(o.source, provider?.complexId) ??
+        (doctorProfileId ? doctorProfilePath(o.source, doctorProfileId) : bookAgainPath(o.source, o.serviceType)),
       canRate: o.status === "COMPLETED",
       rating: o.feedbacks[0]?.rating ?? null,
     };
@@ -624,7 +622,9 @@ export const POST = withAuth({}, async (req, _ctx, identity) => {
   if (input.payFromWallet && priced) {
     try {
       paid = (await payOrderFromWallet(order.id)) !== null;
-      if (!paid) paymentError = "الخصم الإلكتروني غير مفعّل";
+      if (!paid) {
+        paymentError = walletMayPay(input.serviceType) ? "الخصم الإلكتروني غير مفعّل" : "زيارة العيادة تُدفع نقداً في العيادة";
+      }
     } catch (error) {
       paymentError = error instanceof InsufficientBalance ? "الرصيد غير كافٍ" : "تعذّر الدفع من المحفظة";
     }

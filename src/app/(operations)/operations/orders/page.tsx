@@ -47,7 +47,7 @@ import { formatCurrency, formatDateTime, formatRelative } from "@/lib/format";
 /** Critical first — the point of a priority column is that it sorts. */
 const PRIORITY_RANK: Record<string, number> = { CRITICAL: 0, URGENT: 1, NORMAL: 2 };
 
-const FILTERS = { q: "", status: "", priority: "", serviceType: "", source: "", owner: "" };
+const FILTERS = { q: "", status: "", closed: "", priority: "", serviceType: "", source: "", owner: "" };
 
 const SELECTS = [
   {
@@ -56,6 +56,7 @@ const SELECTS = [
     placeholder: "غير المنتهية",
     options: [{ value: "ALL", label: "كل الحالات" }, ...optionsOf(ORDER_STATUS_LABELS)],
   },
+  { key: "closed", label: "الإغلاق", placeholder: "أي وقت", options: [{ value: "today", label: "أُغلقت اليوم" }] },
   { key: "priority", label: "الأولوية", placeholder: "كل الأولويات", options: optionsOf(ORDER_PRIORITY_LABELS) },
   { key: "serviceType", label: "الخدمة", placeholder: "كل الخدمات", options: optionsOf(SERVICE_TYPE_LABELS) },
   { key: "source", label: "الواجهة", placeholder: "كل الواجهات", options: optionsOf(CHANNEL_LABELS) },
@@ -97,7 +98,7 @@ function OrdersScreen() {
       ...rest,
       q,
       status: status === "ALL" ? undefined : status,
-      open: status || q ? undefined : "1",
+      open: status || q || rest.closed ? undefined : "1",
     },
     // A live queue: a new order matters within a minute.
     refreshInterval: 30_000,
@@ -242,7 +243,7 @@ function OrdersScreen() {
         isPartial={list.isPartial}
         emptyMessage={filters.isActive ? "لا طلبات مطابقة" : "لا طلبات مفتوحة الآن"}
         phoneActions={(r) => {
-          const can = allowedActions(r.status);
+          const can = allowedActions(r);
           const busy = actions.isPending;
           const track = `/operations/tracking?order=${r.id}`;
           return (
@@ -276,7 +277,7 @@ function OrdersScreen() {
           );
         }}
         actions={(r) => {
-          const can = allowedActions(r.status);
+          const can = allowedActions(r);
           const open = (kind: NonNullable<OrderDialog>["kind"]) => () => setDialog({ kind, order: r });
           const busy = actions.isPending;
           const no = shortNo(r);

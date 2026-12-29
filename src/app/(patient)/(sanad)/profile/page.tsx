@@ -112,7 +112,7 @@ export default function ProfilePage() {
               {isLoading ? '—' : error ? '—' : (user?.name ?? 'زائر')}
             </h2>
             <p className="text-sm text-gray-500 mb-4 font-medium" dir="ltr">
-              {localPhone(user?.phone) || user?.email || (isLoading ? '' : 'لم تسجّل الدخول')}
+              {localPhone(user?.phone) || user?.email || (isLoading ? '' : error ? 'تعذّر تحميل حسابك' : 'لم تسجّل الدخول')}
             </p>
             {isSignedIn ? (
               <button
@@ -120,6 +120,13 @@ export default function ProfilePage() {
                 className="w-full bg-primary text-primary-foreground py-3 rounded-xl text-sm font-bold shadow-sm hover:bg-primary/90 transition-colors active:scale-[0.98]"
               >
                 تعديل الحساب
+              </button>
+            ) : error ? (
+              <button
+                onClick={() => void refetch()}
+                className="w-full bg-primary text-primary-foreground py-3 rounded-xl text-sm font-bold shadow-sm hover:bg-primary/90 transition-colors active:scale-[0.98]"
+              >
+                إعادة المحاولة
               </button>
             ) : (
               // A visitor got an "تعديل الحساب" button for an account they do

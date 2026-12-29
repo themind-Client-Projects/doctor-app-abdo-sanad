@@ -206,6 +206,12 @@ export function undoVerdict(params: {
     return { allowed: false, reason: "الإحالة المكتملة سجل طبي مغلق ولا يُعاد فتحه" };
   }
 
+  // The work closed after the press: the row would go back to «جهزت» on an order
+  // that is settled, and never leave the archive.
+  if (params.source === "order" && params.sourceStage === "sent") {
+    return { allowed: false, reason: "اكتمل الطلب وسُوّي مبلغه — لا يمكن التراجع عن خطواته" };
+  }
+
   if (params.isAdmin) return { allowed: true, stage: last.stage, until: null };
 
   if (last.stage === "sent") {

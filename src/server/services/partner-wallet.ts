@@ -292,7 +292,7 @@ export async function settleDebt(params: {
     // not-found rather than a settlement against the wrong account.
     const debt = await tx.debt.findFirst({
       where: { id: params.debtId, partnerId: params.partnerId },
-      include: { partner: { select: { name: true } } },
+      include: { partner: { select: { name: true, userId: true } } },
     });
     if (!debt) throw new PartnerWalletError("NOT_FOUND", "الدين غير موجود");
     if (debt.status === "paid" || debt.status === "cancelled") {
@@ -348,6 +348,16 @@ export async function settleDebt(params: {
           },
           tx
         );
+        await notifyPartner(tx, debt.partner.userId, {
+          title: "سُدِّد جزء من دينك من رصيد محفظتك",
+          body: [
+            `خُصم ${formatCurrency(paid.toString())} وبقي ${formatCurrency(debt.amount.minus(paid).toString())}`,
+            debt.reason,
+          ]
+            .filter(Boolean)
+            .join(" — "),
+          type: "debt",
+        });
         return tx.debt.findUniqueOrThrow({ where: { id: debt.id } });
       }
     }
@@ -371,6 +381,11 @@ export async function settleDebt(params: {
       },
       tx
     );
+    await notifyPartner(tx, debt.partner.userId, {
+      title: params.fromWallet ? "سُدِّد دينك من رصيد محفظتك" : "سُجِّل تسديد دينك",
+      body: [formatCurrency(debt.amount.toString()), debt.reason].filter(Boolean).join(" — "),
+      type: "debt",
+    });
 
     return tx.debt.findUniqueOrThrow({ where: { id: debt.id } });
   }, TX_OPTIONS);

@@ -606,7 +606,7 @@ export async function previewSplit(
   const rule = await resolveCommissionRule(partnerId, serviceType);
   const partner = await prisma.partner.findUnique({
     where: { id: partnerId },
-    select: { complexId: true },
+    select: { complexId: true, complex: { select: { referralRate: true } } },
   });
 
   // Synthetic party ids, because this is a SIMULATION of a settled order.
@@ -629,7 +629,8 @@ export async function previewSplit(
       partnerId,
       // Same reasoning for the complex: a rule with a complex cut is previewed
       // as though the provider belongs to one.
-      partner?.complexId ?? "preview-complex"
+      partner?.complexId ?? "preview-complex",
+      partner?.complex?.referralRate ?? null
     )
   );
 

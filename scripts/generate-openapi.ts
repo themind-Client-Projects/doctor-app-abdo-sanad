@@ -12,8 +12,9 @@
  * Nothing in them is remembered by hand except each operation's purpose:
  *
  *   - paths, methods, inputs and allowed roles are read from the route files;
- *   - replies are read from `mobile-samples.json`, which holds what a server
- *     really answered (`scripts/capture-mobile-samples.ts`).
+ *   - replies are read from the types of what each handler sends;
+ *   - the examples are what a server really answered, recorded by
+ *     `scripts/capture-mobile-samples.ts` and held against those types.
  *
  * It stops rather than publish an app operation with no purpose, no reply, or
  * an input it could not describe. Import the files into Postman or Swagger UI,

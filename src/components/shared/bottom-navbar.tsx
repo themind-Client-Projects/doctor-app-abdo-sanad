@@ -30,6 +30,8 @@ export function BottomNavbar() {
     url: '/api/v1/me/notifications',
     params: { limit: '1' },
     enabled: isSignedIn,
+    // The bar is mounted once for the whole visit: a new notice would never show.
+    refreshInterval: 60_000,
   });
   const unread = inbox?.unread ?? 0;
 

@@ -173,7 +173,10 @@ export default function MembershipsPage() {
 
   // null while unknown. A patient whose wallet was never topped up has 0.
   const balance = !isSignedIn || !wallet ? null : (wallet.balance ?? 0);
-  const renewalPlan = membership ? storefront.plans.find((p) => p.id === membership.planId) : undefined;
+  // Undefined for a package that has left the shop, or is only announced.
+  const renewalPlan = membership
+    ? storefront.plans.find((p) => p.id === membership.planId && !p.isComingSoon)
+    : undefined;
 
   return (
     <div className="min-h-screen bg-gray-50 pb-24 font-sans">
@@ -190,6 +193,7 @@ export default function MembershipsPage() {
           <ActiveMembershipCard
             membership={membership}
             price={renewalPlan?.price ?? null}
+            plansKnown={!isLoading && !plansFailed}
             balance={balance}
             isPending={pendingPlanId === membership.planId}
             onRenew={() => void handleSubscribe(membership.planId)}
@@ -276,13 +280,16 @@ export default function MembershipsPage() {
 function ActiveMembershipCard({
   membership,
   price,
+  plansKnown,
   balance,
   isPending,
   onRenew,
 }: {
   membership: Membership;
   /** Today's price of the same package; null when it is no longer sold here. */
+  /** null = not on sale, or not known yet. */
   price: number | null;
+  plansKnown: boolean;
   balance: number | null;
   isPending: boolean;
   onRenew: () => void;
@@ -341,26 +348,31 @@ function ActiveMembershipCard({
         </p>
       ) : null}
 
-      {/* Renewing the SAME plan is the one purchase the server allows while a
-          membership is live — it skips the ALREADY_MEMBER guard and extends
-          the period. The control belongs here as well as on the plan card,
-          because a plan that has left the storefront (deactivated, or on
-          another channel) has no card at all — and without this its holder
-          would have no way to renew from anywhere. */}
-      <button
-        type="button"
-        onClick={onRenew}
-        disabled={isPending || (price !== null && balance !== null && balance < price)}
-        className="mt-4 w-full rounded-2xl bg-white/15 py-3 text-sm font-bold text-white transition-colors hover:bg-white/25 disabled:cursor-not-allowed disabled:opacity-60"
-      >
-        {isPending ? 'جارٍ التنفيذ…' : `تجديد العضوية${price === null ? '' : ` — ${formatNumber(price)} د.ع`}`}
-      </button>
-      {/* What the server does: a longer period on the terms already held. */}
-      <p className="mt-2 text-center text-[10px] leading-relaxed text-emerald-100">
-        {price !== null && balance !== null && balance < price
-          ? `ينقصك ${formatNumber(price - balance)} د.ع للتجديد`
-          : 'التجديد يمدّد مدة عضويتك بنفس خصمها ومزاياها الحالية'}
-      </p>
+      {/* The server renews a package only while it is on sale. */}
+      {price === null ? (
+        plansKnown ? (
+          <p className="mt-4 rounded-2xl bg-white/10 px-3 py-2.5 text-center text-[11px] leading-relaxed text-emerald-50">
+            هذه الباقة لم تعد تُباع. تبقى مزاياك كما هي حتى نهاية المدة، ثم تختار باقة أخرى.
+          </p>
+        ) : null
+      ) : (
+        <>
+          <button
+            type="button"
+            onClick={onRenew}
+            disabled={isPending || balance === null || balance < price}
+            className="mt-4 w-full rounded-2xl bg-white/15 py-3 text-sm font-bold text-white transition-colors hover:bg-white/25 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {isPending ? 'جارٍ التنفيذ…' : `تجديد العضوية — ${formatNumber(price)} د.ع`}
+          </button>
+          {/* What the server does: a longer period on the terms already held. */}
+          <p className="mt-2 text-center text-[10px] leading-relaxed text-emerald-100">
+            {balance !== null && balance < price
+              ? `ينقصك ${formatNumber(price - balance)} د.ع للتجديد`
+              : 'التجديد يمدّد مدة عضويتك بنفس خصمها ومزاياها الحالية'}
+          </p>
+        </>
+      )}
     </section>
   );
 }

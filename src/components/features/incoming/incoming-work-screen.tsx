@@ -8,6 +8,7 @@ import { DataTable, type Column } from "@/components/data/data-table";
 import { Choices, Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
 import { PageHeader, Pill, Tabs, type PillTone } from "@/components/data/crud-kit";
 import { PhoneLink } from "@/components/features/clinical/patient-cell";
+import { OrderRequestDetails } from "@/components/features/orders/order-request-details";
 import {
   INCOMING_REJECT_REASON_LABELS,
   INCOMING_SOURCE_LABELS,
@@ -15,7 +16,7 @@ import {
   labelOf,
   type IncomingRejectReason,
 } from "@/lib/labels";
-import { formatCurrency, formatDate, formatDateTime, formatTime } from "@/lib/format";
+import { formatCurrency, formatShortDate, formatTime } from "@/lib/format";
 import { baghdadDayKey } from "@/lib/time";
 
 // ─────────────────────────────────────────────────────────────
@@ -62,6 +63,7 @@ type Row = {
   undo: { allowed: boolean; until: string | null; reason: string | null };
   linkedPrescriptions: number;
   note: string | null;
+  request: { notes: string | null; intake: unknown } | null;
   needsPharmacist: boolean;
   refusalGoesTo: keyof typeof REFUSAL;
 };
@@ -204,11 +206,14 @@ export function IncomingWorkScreen({ mode }: { mode: "section" | "admin" }) {
               {r.linkedPrescriptions > 0 ? ` · مع وصفة` : ""}
             </p>
             <PhoneLink phone={r.patient.phone} />
+            {/* What was typed at booking: «CBC وفيتامين د» was stored, and the
+                lab had to phone to learn which test it was for. */}
+            {r.request ? <OrderRequestDetails order={r.request} className="mt-1 md:max-w-44" /> : null}
             {/* The row shows one line; a lab cannot draw for tests it cannot
                 read. The doctor's sheet opens for the section holding it. */}
-            {r.sourceType === "prescription" ? (
+            {r.sourceType !== "order" ? (
               <a
-                href={`/prescriptions/${r.sourceId}/print`}
+                href={`/${r.sourceType === "prescription" ? "prescriptions" : "referrals"}/${r.sourceId}/print`}
                 target="_blank"
                 rel="noopener"
                 className="block w-fit text-xs text-primary hover:underline max-md:py-1.5 max-md:text-[13px]"
@@ -243,7 +248,7 @@ export function IncomingWorkScreen({ mode }: { mode: "section" | "admin" }) {
         render: (r) => (
           // Two lines in a table: nine columns share its width.
           <span className="whitespace-nowrap text-xs text-muted-foreground">
-            {formatDate(r.arrivedAt)} <span className="md:block">{formatTime(r.arrivedAt)}</span>
+            {formatShortDate(r.arrivedAt)} <span className="md:block">{formatTime(r.arrivedAt)}</span>
           </span>
         ),
         sortValue: (r) => new Date(r.arrivedAt).getTime(),
@@ -413,9 +418,19 @@ export function IncomingWorkScreen({ mode }: { mode: "section" | "admin" }) {
   );
 }
 
-/** A time alone is enough today; an older step needs its date. */
-const stepTime = (at: string) =>
-  baghdadDayKey(new Date(at)) === baghdadDayKey(new Date()) ? formatTime(at) : formatDateTime(at);
+/**
+ * A time alone is enough today; an older step needs its date. On two lines in
+ * the table: on one, yesterday's work pushed «أرسلت» off a laptop's screen.
+ */
+function StepTime({ at }: { at: string }) {
+  const today = baghdadDayKey(new Date(at)) === baghdadDayKey(new Date());
+  return (
+    <span className="whitespace-nowrap text-xs text-foreground">
+      {today ? null : `${formatShortDate(at)} `}
+      <span className="md:block">{formatTime(at)}</span>
+    </span>
+  );
+}
 
 /* --------------------------------- cells ---------------------------------- */
 
@@ -442,7 +457,7 @@ function StepCell({
     const undoHere = row.undo.allowed && row.stage === step.stage;
     return (
       <div className="space-y-0.5">
-        <span className="whitespace-nowrap text-xs text-foreground">{stepTime(at)}</span>
+        <StepTime at={at} />
         {undoHere ? (
           <button
             type="button"

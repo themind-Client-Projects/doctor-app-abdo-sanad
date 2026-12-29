@@ -30,7 +30,8 @@ const updateRecordSchema = z
     chronicDiseases: lines,
     allergies: lines,
     currentMedications: lines,
-    treatingDoctorId: z.string().trim().min(1).optional(),
+    /** null clears it. */
+    treatingDoctorId: z.string().trim().min(1).nullable().optional(),
   })
   .strict();
 
@@ -142,6 +143,12 @@ export const PUT = withAuth<Ctx>({ roles: RECORD_WRITE_ROLES }, async (req, { pa
       where: { patientId },
       update: input,
       create: { patientId, ...input },
+      // Not the results and prescriptions columns: nothing writes them, and the
+      // file's own are read from their tables by GET.
+      select: {
+        patientId: true, medicalHistory: true, chronicDiseases: true, allergies: true,
+        currentMedications: true, treatingDoctorId: true, updatedAt: true,
+      },
     });
     const changes = changesOf<Record<string, unknown>>(before ?? {}, input);
     if (Object.keys(changes).length > 0) {

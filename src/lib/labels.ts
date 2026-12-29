@@ -325,6 +325,9 @@ export const EQUIPMENT_TYPE_LABELS: Record<string, string> = {
   DEXA: "قياس كثافة العظم",
 };
 
+/** A nurse's or driver's job on their home page: an order's status, or waiting for their yes. */
+export const FIELD_TASK_LABELS: Record<string, string> = { ...ORDER_STATUS_LABELS, AWAITING_YES: "بانتظار موافقتك" };
+
 /** Look a label up without throwing on a value the DB has but the map doesn't. */
 export function labelOf(map: Record<string, string>, key: string | null | undefined): string {
   if (!key) return "—";

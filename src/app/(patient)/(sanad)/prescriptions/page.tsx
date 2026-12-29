@@ -1,6 +1,5 @@
 'use client';
 
-import { publicPhone } from '@/lib/phone';
 import { useCallback, useState } from 'react';
 import { FileText, Truck, Store, Printer, Paperclip } from 'lucide-react';
 import { FlexibleHeader } from '@/components/shared/flexible-header';
@@ -95,7 +94,7 @@ export default function MyPrescriptionsPage() {
                 {d.doctor.phone ? (
                   <span>
                     هاتف الطبيب:{' '}
-                    <a href={`tel:${publicPhone(d.doctor.phone)}`} className="inline-block py-2 font-bold text-emerald-700" dir="ltr">
+                    <a href={`tel:${d.doctor.phone}`} className="inline-block py-2 font-bold text-emerald-700" dir="ltr">
                       {d.doctor.phone}
                     </a>
                   </span>

@@ -1,4 +1,5 @@
 import { liveComplex } from "./complex-membership";
+import { isBilledRecipient } from "./referral-rules";
 import type { Prisma } from "@prisma/client";
 import {
   parseClinical,
@@ -175,6 +176,8 @@ export const REFERRAL_INCLUDE = {
     },
   },
   complex: { select: { id: true, name: true } },
+  // Read for `cashDue`; the order itself is not sent.
+  order: { select: { status: true, paymentStatus: true } },
   // The five-stage track the client's form draws, each step with its own time.
   events: {
     select: { id: true, status: true, at: true, byUserId: true, note: true },
@@ -251,18 +254,26 @@ export function decorateReferral<
     createdAt: Date;
     clinical: Prisma.JsonValue;
     expiresAt: Date | null;
-    // REQUIRED, not optional. Every caller reads with `REFERRAL_INCLUDE`, and
-    // making these optional meant a row without them decorated to
-    // `parent: null, children: []` — "this document begins and ends a chain",
-    // which is a claim, not an absence. A compile error is the right answer.
-    parent: ChainLink | null;
-    children: ChainLinkWithParties[];
+    status: string;
+    order: { status: string; paymentStatus: string } | null;
+    toPartner: { type: string };
   },
->(row: T, viewerPartnerId?: string | null) {
+  P extends ChainLink,
+  C extends ChainLinkWithParties,
+>(
+  // The chain is REQUIRED, not optional. Every caller reads with
+  // `REFERRAL_INCLUDE`, and making it optional meant a row without it decorated
+  // to `parent: null, children: []` — "this document begins and ends a chain",
+  // which is a claim, not an absence. A compile error is the right answer.
+  row: T & { parent: P | null; children: C[] },
+  viewerPartnerId?: string | null
+) {
   const referenceNumber = referralNumber(row.kind, row.seq, row.createdAt);
+  // Taken out before the rest is spread, so the type says what is sent.
+  const { clinical, parent, children, order, ...rest } = row;
 
   return {
-    ...row,
+    ...rest,
     referenceNumber,
     /**
      * The QR's payload — what a phone camera opens to check this document.
@@ -273,13 +284,21 @@ export function decorateReferral<
      * the whole worklist — a printing concern taking down clinical data.
      */
     verifyUrl: safeVerifyUrl(row, referenceNumber),
-    clinical: parseClinical(row.kind, row.clinical),
+    clinical: parseClinical(row.kind, clinical),
+    /**
+     * Finishing it collects the price in cash, and must say so
+     * (`cashReceived`). Not when its order was cancelled or already paid; one
+     * still «sent» has no order yet, and opens it by being finished.
+     */
+    cashDue:
+      isBilledRecipient(row.toPartner.type) &&
+      (order ? order.paymentStatus !== "PAID" && order.status !== "CANCELLED" : row.status === "sent"),
     /** True once a pharmacy or an imaging centre should refuse to act on it. */
     isExpired: row.expiresAt !== null && row.expiresAt.getTime() < Date.now(),
     // The chain, with its numbers already rendered. A client showing "أُعيدت
     // إلى RX-2026-00043" must not have to know how a reference is built.
-    parent: row.parent ? withReference(row.parent) : null,
-    children: row.children
+    parent: parent ? withReference(parent) : null,
+    children: children
       // A child is its own document with its own two parties. Platform roles
       // (no partner) see the whole chain, as they do everywhere else.
       .filter(

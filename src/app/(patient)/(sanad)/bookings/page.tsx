@@ -263,6 +263,8 @@ export default function BookingsPage() {
   }>({ url: '/api/v1/me/bookings' });
 
   const bookings = (activeTab === 'upcoming' ? data?.upcoming : data?.past) ?? [];
+  // A refresh that fails leaves the rows already on screen.
+  const failed = error !== null && data === null;
 
   // إعادة جدولة, for real. «تأكيد الموعد الجديد» used to call
   // `setDrawerOpen(false)` and nothing else: the drawer closed and the booking
@@ -314,13 +316,8 @@ export default function BookingsPage() {
         } else {
           toast.success('تم إلغاء الحجز');
         }
-        // `/api/v1/me`, not the bookings key. `invalidate` is a PREFIX match,
-        // and `refetch()` passes `/api/v1/me/bookings` — which never matches
-        // the shorter `/api/v1/me` the header's wallet chip reads. So the chip
-        // kept showing the pre-refund balance until a full reload: the money
-        // was back and the screen said otherwise.
+        // The money is back: the header's wallet chip and this list both read under it.
         invalidate('/api/v1/me');
-        void refetch();
       },
     }
   );
@@ -383,7 +380,7 @@ export default function BookingsPage() {
             </div>
           )}
 
-          {!isLoading && error && (
+          {!isLoading && failed && (
             <div className="flex flex-col items-center justify-center py-16 gap-3">
               <p className="text-gray-500 font-medium">تعذّر تحميل الحجوزات</p>
               <button onClick={() => void refetch()} className="text-sm text-primary font-bold">
@@ -392,7 +389,7 @@ export default function BookingsPage() {
             </div>
           )}
 
-          {!isLoading && !error && bookings.length === 0 && (
+          {!isLoading && !failed && bookings.length === 0 && (
             <div className="text-center py-16">
               <div className="mx-auto w-16 h-16 bg-gray-100 rounded-full flex items-center justify-center mb-2">
                 <CalendarClock className="w-8 h-8 text-gray-400" />
@@ -401,7 +398,7 @@ export default function BookingsPage() {
             </div>
           )}
 
-          {!isLoading && !error && bookings.map((booking) => {
+          {!isLoading && bookings.map((booking) => {
             const statusConfig = getStatusConfig(booking.status, booking.statusLabel);
             const isUpcoming = activeTab === 'upcoming';
 

@@ -159,6 +159,8 @@ export type IncomingRow = {
   orderId?: string | null;
   /** What happened to it outside this table: held, cancelled, expired, returned. */
   note: string | null;
+  /** What the patient or the call centre wrote on an order: which test, when. */
+  request: { notes: string | null; intake: Prisma.JsonValue } | null;
   /** Nothing may be pressed: held by the call centre, or a lapsed referral
    *  (which may still be refused). */
   blocked: "held" | "lapsed" | null;
@@ -204,6 +206,8 @@ const ORDER_SELECT = {
   address: true,
   totalAmount: true,
   currency: true,
+  notes: true,
+  intake: true,
   createdAt: true,
   updatedAt: true,
   assignedLabId: true,
@@ -213,7 +217,7 @@ const ORDER_SELECT = {
   governorate: { select: { name: true } },
   referringPartner: { select: { name: true, type: true } },
   timeline: { where: { step: 1 }, select: { completedBy: true } },
-  prescriptions: { where: { deletedAt: null }, select: { id: true, pharmacyId: true, kind: true, recipientId: true, status: true } },
+  prescriptions: { where: { deletedAt: null }, select: { id: true, pharmacyId: true, kind: true, recipientId: true, status: true, expiresAt: true } },
   referrals: { select: { toPartnerId: true } },
 } satisfies Prisma.OrderSelect;
 
@@ -390,6 +394,10 @@ async function orderCandidates(pairs: Pair<OrderRecord>[]): Promise<Candidate[]>
       touchedAt: o.updatedAt,
       linkedPrescriptions: o.prescriptions.filter((p) => p.pharmacyId === partnerId).length,
       note: orderNote(o.status),
+      // Not for a section that refused it: the work is no longer theirs.
+      request: [o.assignedLabId, o.assignedPharmacyId, o.assignedRadiologyId].includes(partnerId)
+        ? { notes: o.notes, intake: o.intake }
+        : null,
       blocked: o.status === "DELAYED" ? ("held" as const) : null,
       needsPharmacist: o.prescriptions.some((p) => p.pharmacyId === partnerId),
       refusalGoesTo: "call_centre" as const,
@@ -427,6 +435,7 @@ async function prescriptionCandidates(pairs: Pair<PrescriptionRecord>[]): Promis
         touchedAt: p.updatedAt,
         linkedPrescriptions: 0,
         orderId: p.orderId,
+        request: null,
         note: p.status === "returned" ? "أُرجعت الوصفة بعد تسليمها" : isSectionRequest(p.kind) ? orderNote(p.order?.status) : null,
         blocked: isSectionRequest(p.kind) && p.order?.status === "DELAYED" ? ("held" as const) : null,
         needsPharmacist: p.kind === "PHARMACY",
@@ -460,6 +469,7 @@ async function referralCandidates(pairs: Pair<ReferralRecord>[]): Promise<Candid
     status: r.status,
     touchedAt: r.updatedAt,
     linkedPrescriptions: 0,
+    request: null,
     note:
       orderNote(r.order?.status) ??
       (lapsed(r.expiresAt) && ["sent", "received", "in_progress"].includes(r.status) ? "انتهت صلاحية الإحالة" : null),
@@ -1006,11 +1016,17 @@ async function press(
     (s) => ACTION_FOR_STAGE[s] === action
   )!;
 
-  if (action === "send" && source.type === "prescription") {
-    // "صالحة لمدة 30 يوماً" — the PATCH route refuses to dispense an expired
-    // prescription, and «أرسلت» dispenses it.
-    const expiresAt = source.record.expiresAt;
-    if (expiresAt && expiresAt.getTime() < now.getTime()) {
+  // "صالحة لمدة 30 يوماً" — the PATCH route refuses to dispense an expired
+  // prescription, and «أرسلت» dispenses it: on its own row, or in the delivery
+  // order that carries it.
+  if (action === "send") {
+    const papers =
+      source.type === "prescription"
+        ? [source.record]
+        : source.type === "order"
+          ? source.record.prescriptions.filter((p) => p.pharmacyId === partnerId && !["delivered", "returned"].includes(p.status))
+          : [];
+    if (papers.some((p) => lapsed(p.expiresAt))) {
       throw new IncomingError(422, "انتهت صلاحية الوصفة — يلزم إصدار وصفة جديدة");
     }
   }

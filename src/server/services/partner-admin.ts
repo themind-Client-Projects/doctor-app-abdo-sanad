@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { normalizePhone } from "@/lib/phone";
 import { PROVIDER_SLOTS_IN_PRECEDENCE } from "@/lib/order-slots";
 import { formatCurrency } from "@/lib/format";
+import { LIVE_SERVICE_STATUSES } from "@/lib/labels";
 import { unsettledOrderWhere } from "@/server/services/commission";
 
 /** What the owner does to a partner's standing: activate, archive, restore. */
@@ -18,15 +19,20 @@ export const PHOTO_REQUIRED =
  * with their login off and their services paused, so an «activated» pharmacy
  * could not sign in and was listed nowhere.
  *
- * Services are switched on only from PENDING: a provider coming back from a
- * suspension may have services the owner paused on purpose.
+ * A provider coming back from a suspension may have services the owner paused on
+ * purpose, so theirs stay as they are — unless none is on at all: added as
+ * «متوقف», or archived before they ever started, they were activated and still
+ * listed nowhere.
  */
 export async function activatePartner(
   tx: Prisma.TransactionClient,
   partner: Pick<Partner, "id" | "userId" | "status">
 ) {
   await tx.user.update({ where: { id: partner.userId }, data: { isActive: true } });
-  if (partner.status === "PENDING") {
+  const live = await tx.serviceConfig.count({
+    where: { partnerId: partner.id, status: { in: [...LIVE_SERVICE_STATUSES] } },
+  });
+  if (partner.status === "PENDING" || live === 0) {
     await tx.serviceConfig.updateMany({
       where: { partnerId: partner.id, status: "PAUSED" },
       data: { status: "ACTIVE" },

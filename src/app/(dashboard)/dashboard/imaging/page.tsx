@@ -11,12 +11,14 @@ import { PageHeader, Notice } from "@/components/data/crud-kit";
 import { SearchableSelect } from "@/components/data/searchable-select";
 import { PipelineStrip, StagePill } from "@/components/data/status-pipeline";
 import { ServerFilterBar } from "@/components/data/server-filter-bar";
+import { OrderRequestDetails } from "@/components/features/orders/order-request-details";
 import { NextStageButton } from "@/components/features/clinical/next-stage-button";
 import { PatientCell } from "@/components/features/clinical/patient-cell";
 import { useServerFilters } from "@/hooks/use-server-filters";
 import { useWorklist } from "@/hooks/use-worklist";
 import { RADIOLOGY_SENT, RADIOLOGY_STAGES, imageLinks, radiologyStagesFor, sendReportText, type NextRung } from "@/lib/clinical-stages";
-import { formatDateTime } from "@/lib/format";
+import { formatDateTime, withRefs } from "@/lib/format";
+import { localPhone } from "@/lib/phone";
 
 // ─────────────────────────────────────────────────────────────
 // طلبات الأشعة — the centre's own worklist.
@@ -59,6 +61,8 @@ type OpenOrder = {
   orderNumber: string;
   patientName: string;
   patientPhone: string;
+  notes: string | null;
+  intake: unknown;
 };
 
 /** Assigned but not finished — what the centre is actually holding. */
@@ -267,11 +271,12 @@ function BookDialog({
       ...(orders ?? []).filter((o) => !(incoming ?? []).some((r) => r.orderId === o.id)).map((o) => ({
         value: `order:${o.id}`,
         label: o.patientName,
-        hint: `طلب #${o.orderNumber.slice(-8)} — ${o.patientPhone}`,
+        hint: withRefs(`طلب #${o.orderNumber.slice(-8)} — ${localPhone(o.patientPhone)}`),
       })),
     ],
     [incoming, orders]
   );
+  const chosen = orders?.find((o) => link === `order:${o.id}`);
 
   const { mutate: create, isPending } = useMutation(
     async () =>
@@ -349,6 +354,7 @@ function BookDialog({
           emptyMessage={listFailed ? "تعذّر تحميل الطلبات" : "لا طلبات لديك حالياً"}
           disabled={isLoading}
         />
+        {chosen ? <OrderRequestDetails order={chosen} className="mt-2" /> : null}
         {listFailed ? (
           <p className="mt-1.5 text-xs text-destructive">
             تعذّر تحميل قائمة الطلبات —{" "}

@@ -1,5 +1,6 @@
 import { Pill } from "@/components/data/crud-kit";
 import {
+  FIELD_TASK_LABELS,
   LAB_SAMPLE_STATUS_LABELS,
   ORDER_STATUS_LABELS,
   PRESCRIPTION_STATUS_LABELS,
@@ -16,15 +17,14 @@ import type { UserRole } from "@/types/dashboard";
  * booked visit to a doctor and «الموعد» to a radiology centre.
  */
 const APPOINTMENT = { scheduled: "مجدول", completed: "مكتمل", cancelled: "ملغى", no_show: "لم يحضر" };
-const FIELD = { ...ORDER_STATUS_LABELS, AWAITING_YES: "بانتظار موافقتك" };
 
 const LABELS: Partial<Record<UserRole, Record<string, string>>> = {
   DOCTOR: APPOINTMENT,
   LAB: LAB_SAMPLE_STATUS_LABELS,
   PHARMACY: PRESCRIPTION_STATUS_LABELS,
   RADIOLOGY: RADIOLOGY_STATUS_LABELS,
-  NURSE: FIELD,
-  DRIVER: FIELD,
+  NURSE: FIELD_TASK_LABELS,
+  DRIVER: FIELD_TASK_LABELS,
 };
 
 const TONES: Record<string, "positive" | "warning" | "danger" | "info" | "neutral"> = {

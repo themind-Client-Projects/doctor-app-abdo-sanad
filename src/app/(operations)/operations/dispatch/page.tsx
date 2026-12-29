@@ -276,8 +276,8 @@ const TAB_FOR: Record<string, AssignTarget> = {
 /** A consultation nobody has fixed a time for: the doctor's own hours decide it. */
 const wantsTime = (o: BoardOrder) => CONSULT_SERVICES.includes(o.serviceType) && !o.appointment;
 
-/** Statuses the server accepts an assignment for. */
-const DISPATCHABLE = "ACCEPTED,ASSIGNED,DELAYED";
+/** On the move: whoever is at work on it is not changed from here. */
+const MOVING = ["IN_TRANSIT", "ARRIVED", "IN_PROGRESS"];
 
 export default function DispatchPage() {
   return (
@@ -306,7 +306,7 @@ function DispatchScreen({ linkedOrder, linkedTab, query }: { linkedOrder: string
   const [tab, setTab] = useState<AssignTarget | null>(linkedTab);
   const [assigning, setAssigning] = useState<Provider | null>(null);
 
-  const orders = useAllRows<BoardOrder>({ url: "/api/orders", params: { status: DISPATCHABLE }, refreshInterval: 30_000 });
+  const orders = useAllRows<BoardOrder>({ url: "/api/orders", params: { dispatchable: "1" }, refreshInterval: 30_000 });
   const selected = useMemo(() => orders.data?.find((o) => o.id === orderId) ?? null, [orders.data, orderId]);
   const slot = SLOTS.find((s) => s.key === (tab ?? (selected ? TAB_FOR[selected.serviceType] : null))) ?? SLOTS[1];
 
@@ -392,7 +392,8 @@ function DispatchScreen({ linkedOrder, linkedTab, query }: { linkedOrder: string
         actions={(r) => {
           const here = r.id === holder?.id;
           // The patient chose them, or the order was held before they were sent it.
-          const unsent = here && selected?.status !== "ASSIGNED";
+          const moving = selected !== null && MOVING.includes(selected.status);
+          const unsent = here && !moving && selected?.status !== "ASSIGNED";
           const untimed = here && slot.key === "doctor" && selected !== null && wantsTime(selected);
           if (here && !unsent && !untimed) {
             return (
@@ -408,10 +409,10 @@ function DispatchScreen({ linkedOrder, linkedTab, query }: { linkedOrder: string
               type="button"
               // Disabled rather than hidden with no order: the employee needs to
               // see that dispatch is possible and what is missing.
-              disabled={!selected || isPending}
+              disabled={!selected || isPending || (moving && holder !== null)}
               onClick={() => press(r)}
               aria-label={`${label} — ${r.name}`}
-              title={selected ? undefined : "اختر طلباً أولاً"}
+              title={!selected ? "اختر طلباً أولاً" : moving && holder ? "بدأ العمل على هذا الطلب — علّقه أولاً لتغيير منفّذه" : undefined}
               className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg bg-primary/10 px-2.5 py-1.5 text-xs font-medium text-primary transition-colors hover:bg-primary/20 disabled:cursor-not-allowed disabled:opacity-40 max-md:enabled:bg-primary max-md:enabled:text-primary-foreground"
             >
               <Send size={12} aria-hidden />

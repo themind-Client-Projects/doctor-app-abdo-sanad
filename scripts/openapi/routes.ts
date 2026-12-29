@@ -3,13 +3,14 @@ import { dirname, join } from "node:path";
 import ts from "typescript";
 import type { z } from "zod";
 import type { Access } from "@/lib/api-auth";
+import { readReplies, type ReplyShape } from "./replies";
 
 /**
  * Every handler under `src/app/api`, read from the code that serves it.
  *
- * What it accepts comes from the schema it parses with, and who may call it
- * from the wrapper it is exported in — both off the loaded module itself, so
- * neither can drift from what the server does.
+ * What it accepts comes from the schema it parses with, who may call it from
+ * the wrapper it is exported in, and what it answers from the types of what it
+ * sends (`replies.ts`), so none of them can drift from what the server does.
  */
 
 const API_DIR = "src/app/api";
@@ -30,15 +31,16 @@ export type Route = {
   looseQuery: string[];
   /** The handler reads a file from a multipart form. */
   upload: boolean;
+  /** What it answers, read from the types of what it sends. */
+  reply: ReplyShape;
 };
 
 export async function loadRoutes(): Promise<Route[]> {
+  // Without the catch-alls: NextAuth's browser redirect flow, and the 404 an unknown address gets.
+  const files = routeFiles(API_DIR).filter((file) => !file.includes("[...")).sort();
+  const replies = readReplies(files);
   const routes: Route[] = [];
-  for (const file of routeFiles(API_DIR).sort()) {
-    // The catch-alls: NextAuth's browser redirect flow, and the 404 an unknown address gets.
-    if (file.includes("[...")) continue;
-    routes.push(...(await readRoute(file)));
-  }
+  for (const file of files) routes.push(...(await readRoute(file, replies)));
   return routes;
 }
 
@@ -50,7 +52,7 @@ function routeFiles(dir: string): string[] {
   });
 }
 
-async function readRoute(file: string): Promise<Route[]> {
+async function readRoute(file: string, replies: Map<string, ReplyShape>): Promise<Route[]> {
   const text = readFileSync(file, "utf8");
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
   const handlers = (await import(join(process.cwd(), file))) as Record<string, unknown>;
@@ -79,13 +81,14 @@ async function readRoute(file: string): Promise<Route[]> {
       query: parsed.query ? findSchema(parsed.query) : null,
       looseQuery: parsed.looseQuery,
       upload: parsed.upload,
+      reply: replies.get(`${file} ${name}`)!,
     };
   });
 }
 
 type Handler = { name: string; node: ts.Node; statement: ts.Statement };
 
-function handlersOf(source: ts.SourceFile): Handler[] {
+export function handlersOf(source: ts.SourceFile): Handler[] {
   const found: Handler[] = [];
   for (const statement of source.statements) {
     if (ts.isFunctionDeclaration(statement) && statement.name && METHODS.has(statement.name.text)) {

@@ -116,3 +116,18 @@ export const SLOT_TAKEN = "هذا الموعد محجوز — اختر وقتا�
 export function slotNote(date: Date, time: string): string {
   return `موعد مطلوب: ${baghdadDayKey(date)} ${time}`;
 }
+
+/**
+ * The notes of an order whose visit has moved: the new time in place of the old
+ * one, and what the patient or the call centre wrote after it kept — «ضعيفة
+ * السمع، اتصل بابنها» was erased by moving the visit an hour.
+ */
+export function moveSlotNote(
+  notes: string | null,
+  from: { date: Date; time: string },
+  to: { date: Date; time: string }
+): string {
+  const before = slotNote(from.date, from.time);
+  const written = notes?.startsWith(before) ? notes.slice(before.length).replace(/^ — /, "") : notes;
+  return [slotNote(to.date, to.time), written].filter(Boolean).join(" — ");
+}

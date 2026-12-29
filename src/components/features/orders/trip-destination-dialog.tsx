@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useDashboardData } from "@/hooks/use-dashboard-data";
+import { useGovernorates } from "@/hooks/use-governorates";
 import { apiFetch, useMutation } from "@/hooks/use-mutation";
 import { Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
 import { TRIP_TYPE_LABELS } from "@/lib/choices";
@@ -40,10 +40,7 @@ export function TripDestinationDialog({
   const [tripType, setTripType] = useState(order.tripType ?? "");
   const [companion, setCompanion] = useState(order.companionServices ?? "");
 
-  const { data: governorates } = useDashboardData<{ id: string; name: string }[]>({
-    url: "/api/governorates",
-    staleTime: 10 * 60_000,
-  });
+  const governorates = useGovernorates(order.destinationGovernorateId);
 
   const { mutate, isPending } = useMutation(
     async () =>
@@ -95,7 +92,7 @@ export function TripDestinationDialog({
       </Field>
       <Field label="اتجاه الرحلة" htmlFor="trip-type">
         <select id="trip-type" className={fieldClass} value={tripType} onChange={(e) => setTripType(e.target.value)}>
-          <option value="">— غير محدد —</option>
+          {order.tripType ? null : <option value="">— غير محدد —</option>}
           {TRIP_TYPES.map((t) => (
             <option key={t} value={t}>
               {TRIP_TYPE_LABELS[t]}

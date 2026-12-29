@@ -6,7 +6,7 @@ import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { nonEmpty, parseBody } from "@/lib/validation";
 import { minutesOf, slotInstant } from "@/lib/doctor-slots";
 import { baghdadDayKey } from "@/lib/time";
-import { SLOT_TAKEN, SlotError, assertBookable, lockDoctor, slotNote, slotTaken } from "@/server/services/appointments";
+import { SLOT_TAKEN, SlotError, assertBookable, lockDoctor, moveSlotNote, slotTaken } from "@/server/services/appointments";
 import { appointmentChanged } from "@/server/services/patient-notices";
 import { logAction } from "@/server/services/audit";
 import { cancelLinkedOrder } from "@/server/services/linked-orders";
@@ -91,7 +91,7 @@ export const PATCH = withAuth<Ctx>({ roles: APPOINTMENT_ROLES }, async (req, { p
     where: { id, deletedAt: null },
     select: {
       id: true, patientId: true, doctorId: true, date: true, time: true, status: true, type: true, orderId: true,
-      order: { select: { status: true } },
+      order: { select: { status: true, notes: true } },
     },
   });
   if (!existing) {
@@ -182,7 +182,8 @@ export const PATCH = withAuth<Ctx>({ roles: APPOINTMENT_ROLES }, async (req, { p
         if (await slotTaken(tx, { doctorId: existing.doctorId, date, time, exceptId: id })) return null;
         // The order that paid for it tells dispatch when the patient is expected.
         if (existing.orderId) {
-          await tx.order.update({ where: { id: existing.orderId }, data: { notes: slotNote(date, time) } });
+          const notes = moveSlotNote(existing.order?.notes ?? null, existing, { date, time });
+          await tx.order.update({ where: { id: existing.orderId }, data: { notes } });
         }
       }
       // Only while the visit is still where the rules above read it: a doctor
@@ -198,6 +199,11 @@ export const PATCH = withAuth<Ctx>({ roles: APPOINTMENT_ROLES }, async (req, { p
           status: input.status,
           notes: input.notes,
           complexId: input.complexId,
+          // A new time is a new call. «جاري الاتصال بك» stayed on the patient's
+          // card until the next day, with no way to cancel.
+          ...(status === "scheduled" && (rescheduled || statusChanges)
+            ? { callStage: null, callStartedAt: null, callEndedAt: null }
+            : {}),
         },
       });
       if (count === 0) throw new AppointmentRaceError();

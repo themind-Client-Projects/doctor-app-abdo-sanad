@@ -162,6 +162,11 @@ export async function pageIdentity(): Promise<Identity | null> {
   return header ? identityFromBearer(header) : identityFromSession();
 }
 
+/** Opened by a phone app, which sends its token instead of a cookie. */
+export async function openedInApp(): Promise<boolean> {
+  return (await headers()).has("authorization");
+}
+
 /** Who a wrapped handler answers. */
 export type Access = "PUBLIC" | "OPTIONAL" | "WEBHOOK" | "SIGNED_IN" | readonly UserRole[];
 

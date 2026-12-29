@@ -173,12 +173,15 @@ export const GET = withPublic(async (req) => {
     const targets = Array.isArray(c.targetServices)
       ? (c.targetServices as ServiceType[])
       : [];
-    if (targets.length > 0) return { c, targets, quoted: targets[0] };
-    const sold = (c.partner?.serviceConfigs ?? [])
-      .map((s) => s.serviceType)
-      .filter((s) => priced.has(s));
-    return { c, targets, quoted: sold.length === 1 ? sold[0] : null };
-  });
+    const live = c.partner?.serviceConfigs.map((s) => s.serviceType);
+    if (targets.length > 0) {
+      // A service switched off after the offer was approved: booking refuses it.
+      const bookable = live ? targets.filter((t) => live.includes(t)) : targets;
+      return { c, targets: bookable, quoted: bookable[0] ?? null, gone: bookable.length === 0 };
+    }
+    const sold = (live ?? []).filter((s) => priced.has(s));
+    return { c, targets, quoted: sold.length === 1 ? sold[0] : null, gone: false };
+  }).filter((card) => !card.gone);
 
   // The checkout's own price for each card: no patient, so no membership or
   // coupon — the price anyone pays.

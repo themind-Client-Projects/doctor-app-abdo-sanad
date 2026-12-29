@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
+import { useGovernorates } from "@/hooks/use-governorates";
 import { useFeatureFlags } from "@/hooks/use-feature-flags";
 import type { useOrderActions } from "@/hooks/use-order-actions";
 import { Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
@@ -144,7 +145,7 @@ export function PhoneOrderDialog({ actions, onClose }: { actions: ReturnType<typ
   const atHome = AT_HOME_SERVICES.includes(form.serviceType);
   const taxi = form.serviceType === "TAXI";
 
-  const { data: governorates } = useDashboardData<Governorate[]>({ url: "/api/governorates", staleTime: 10 * 60_000 });
+  const governorates = useGovernorates();
   const { data: doctors, isLoading: doctorsLoading, error: doctorsError } = useDashboardData<Doctor[]>({
     url: "/api/operations/providers",
     params: { type: "DOCTOR", serviceType: form.serviceType },
@@ -161,7 +162,9 @@ export function PhoneOrderDialog({ actions, onClose }: { actions: ReturnType<typ
   const doctor = consult ? (doctors?.find((d) => d.id === form.providerId) ?? null) : null;
 
   // The wallet is charged at once, so it needs a price — a doctor and a time.
-  const walletAllowed = flags.isEnabled("booking.electronic_deduction") && doctor !== null && slot !== null;
+  // A clinic visit is paid at the clinic (#43).
+  const walletAllowed =
+    flags.isEnabled("booking.electronic_deduction") && form.serviceType === "ONLINE_CONSULT" && doctor !== null && slot !== null;
   const paymentMethod = walletAllowed ? form.paymentMethod : "CASH";
 
   const missing = !patient

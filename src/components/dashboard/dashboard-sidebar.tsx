@@ -11,6 +11,7 @@ import {
   Bell,
   Settings,
   Menu,
+  PanelRightClose,
   X,
   FlaskConical,
   Pill,
@@ -170,7 +171,7 @@ export function DashboardSidebar({
           onClick={open ? onClose : onToggle}
           aria-label={open ? "إغلاق القائمة" : isCollapsed ? "توسيع القائمة" : "طي القائمة"}
         >
-          {isCollapsed ? <Menu size={18} /> : <X size={18} />}
+          {open ? <X size={18} /> : isCollapsed ? <Menu size={18} /> : <PanelRightClose size={18} />}
         </button>
       </div>
 

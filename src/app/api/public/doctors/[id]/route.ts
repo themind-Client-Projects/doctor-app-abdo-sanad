@@ -165,7 +165,7 @@ export const GET = withPublic<Ctx>(async (req, { params }) => {
       isAvailable: services.some((s) => s.serviceType === service),
       experience: d.experience === null ? "" : String(d.experience),
       gender: toGender(d.gender),
-      image: d.user.image ?? undefined,
+      image: d.user.image,
       // Profile-only detail the list does not carry.
       services: services.map((s) => ({
         serviceType: s.serviceType,

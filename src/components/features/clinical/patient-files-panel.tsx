@@ -108,7 +108,7 @@ export function PatientFilesPanel({ patientId, canUpload }: { patientId: string;
       </div>
 
       {canUpload && !ready && !isLoading ? (
-        <p className="text-xs text-muted-foreground">رفع الملفات غير مفعّل بعد — يُفعَّل عند إضافة مفتاح التخزين.</p>
+        <p className="text-xs text-muted-foreground">رفع الملفات غير متاح حالياً — سنفعّله قريباً.</p>
       ) : null}
       {problem ? <p className="text-xs text-destructive">{problem}</p> : null}
 

@@ -85,7 +85,8 @@ export function parseQuery<S extends z.ZodType>(
   searchParams: URLSearchParams,
   schema: S
 ): z.infer<S> {
-  const result = schema.safeParse(Object.fromEntries(searchParams.entries()));
+  // `?q=` is a cleared search box, not a search for nothing.
+  const result = schema.safeParse(Object.fromEntries([...searchParams].filter(([, value]) => value !== "")));
   if (!result.success) throw new ValidationError(toIssues(result.error));
   return result.data;
 }

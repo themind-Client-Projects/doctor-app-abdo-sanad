@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
+import { formatCurrency } from "@/lib/format";
 import { nonEmpty, parseBody } from "@/lib/validation";
 import {
   InsufficientBalance,
@@ -74,11 +75,14 @@ export const POST = withAuth({}, async (req, _ctx, identity) => {
         "رصيد المحفظة لا يكفي لشراء هذه الباقة",
         {
           requestId,
-          // The numbers, so the screen can say how much is missing instead of
-          // making the patient work it out.
+          // How much is missing, so nobody works it out. A sentence: the screens
+          // show a detail as it is, and a bare «5000» was the whole message.
           details: [
-            { field: "balance", code: "insufficient", message: error.balance },
-            { field: "required", code: "insufficient", message: error.required },
+            {
+              field: "balance",
+              code: "insufficient",
+              message: `رصيدك ${formatCurrency(error.balance)} والمطلوب ${formatCurrency(error.required)}`,
+            },
           ],
         }
       );

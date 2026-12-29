@@ -65,8 +65,6 @@ const createSchema = z
      * and still report which field failed.
      */
     clinical: z.unknown().optional(),
-    /** The order this referral came out of — the consultation being acted on. */
-    orderId: nonEmpty.optional(),
     /**
      * إعادة الإحالة — the referral this one continues.
      *
@@ -210,17 +208,6 @@ export const POST = withAuth({ roles: ROLES.CLINICAL }, async (req, _ctx, identi
     );
   }
 
-  // An order may only be attached if it is one of the caller's own.
-  if (input.orderId) {
-    const own = await prisma.order.findFirst({
-      where: { id: input.orderId, patientId: patient.id, deletedAt: null },
-      select: { id: true },
-    });
-    if (!own) {
-      return fail(ErrorCode.NOT_FOUND, 404, "الطلب غير موجود", { requestId });
-    }
-  }
-
   // إعادة الإحالة — the parent must be one the caller is genuinely party to,
   // and about this same patient.
   //
@@ -271,7 +258,6 @@ export const POST = withAuth({ roles: ROLES.CLINICAL }, async (req, _ctx, identi
         serviceType: input.serviceType ?? (KIND_SERVICE[input.kind] as never) ?? null,
         title: input.title,
         description: input.description ?? null,
-        orderId: input.orderId ?? null,
         parentId: input.parentId ?? null,
         status: "sent",
         // The first stage of the printed track. Every later move appends here,

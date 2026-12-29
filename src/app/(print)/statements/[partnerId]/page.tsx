@@ -7,6 +7,7 @@ import { windowEndIso, windowStartIso } from "@/lib/date-window";
 import { formatCurrency, formatDate, formatDateTime } from "@/lib/format";
 import { TRANSACTION_KIND_LABELS, movementText, type TransactionKind } from "@/lib/ledger";
 import { PARTNER_TYPE_LABELS, TRANSACTION_TYPE_LABELS, labelOf } from "@/lib/labels";
+import { PageActions } from "@/components/features/referrals/page-actions";
 import { PrintButton } from "@/components/features/referrals/print-button";
 
 /**
@@ -78,7 +79,9 @@ export default async function StatementPage({ params, searchParams }: Props) {
     <div className="mx-auto max-w-[900px] px-4 py-6 print:px-0 print:py-0">
       <div className="mb-4 flex items-center justify-between print:hidden">
         <h1 className="text-lg font-bold text-foreground">كشف حساب — {partner.name}</h1>
-        <PrintButton />
+        <PageActions>
+          <PrintButton />
+        </PageActions>
       </div>
 
       <article className="rounded-2xl border border-border bg-card p-6 text-foreground shadow-sm print:rounded-none print:border-0 print:p-0 print:shadow-none">

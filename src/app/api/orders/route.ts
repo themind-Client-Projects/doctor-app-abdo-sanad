@@ -5,7 +5,16 @@ import type { OrderStatus, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { ROLES, isPlatformRole, withAuth } from "@/lib/api-auth";
 import { orderScopeFor } from "@/lib/order-slots";
-import { BOARD_INCLUDE, describeOrders, searchOrderIds, type BoardOrder } from "@/server/services/order-board";
+import {
+  BOARD_INCLUDE,
+  OUT_IN_THE_FIELD,
+  closedSince,
+  describeOrders,
+  searchOrderIds,
+  type BoardOrder,
+} from "@/server/services/order-board";
+import { dispatchable } from "@/server/services/order-dispatch";
+import { startOfBaghdadDay } from "@/lib/time";
 import { createPhoneOrder } from "@/server/services/phone-order";
 import { FIELD_ROLES, acceptedOrderIds, asProviderSees } from "@/server/services/field-work";
 import { orderFailure } from "./order-failure";
@@ -72,6 +81,14 @@ const listQuerySchema = paginationSchema.extend({
   owner: z.preprocess(emptyToUndefined, z.enum(["me", "none"]).optional()),
   /** Everything not finished. */
   open: z.enum(["1"]).optional(),
+  /** Completed or cancelled today, Baghdad time. */
+  closed: z.enum(["today"]).optional(),
+  /** A nurse or a driver was sent for it. */
+  field: z.enum(["1"]).optional(),
+  /** No sample received for it yet — what a lab may still link one to. */
+  unsampled: z.enum(["1"]).optional(),
+  /** What the dispatch board can assign. The call centre's only. */
+  dispatchable: z.enum(["1"]).optional(),
   cursor: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(100).optional(),
 });
@@ -111,10 +128,9 @@ export const GET = withAuth({ roles: ROLES.STAFF }, async (req, _ctx, identity) 
   // Clamped by `paginationSchema`: an unbounded pageSize dumped the whole table,
   // and a non-numeric ?page produced skip: NaN and a 500.
   const requestId = req.headers.get("x-request-id") ?? undefined;
-  const { page, pageSize, status, priority, serviceType, source, q, owner, open, cursor, limit } = parseQuery(
-    req.nextUrl.searchParams,
-    listQuerySchema
-  );
+  const { page, pageSize, status, priority, serviceType, source, q, owner, open, closed, field, unsampled, ...more } =
+    parseQuery(req.nextUrl.searchParams, listQuerySchema);
+  const { cursor, limit } = more;
   const callCentre = isPlatformRole(identity.role);
 
   // Scoped to the caller, ALWAYS.
@@ -141,7 +157,16 @@ export const GET = withAuth({ roles: ROLES.STAFF }, async (req, _ctx, identity) 
     found && (FIELD_ROLES as readonly string[]).includes(identity.role)
       ? [...(await acceptedOrderIds(identity, found))]
       : found;
-  const scoped: Prisma.OrderWhereInput = matching ? { AND: [where, { id: { in: matching } }] } : where;
+  const scoped: Prisma.OrderWhereInput = {
+    AND: [
+      where,
+      ...(matching ? [{ id: { in: matching } }] : []),
+      ...(closed ? [closedSince(startOfBaghdadDay())] : []),
+      ...(field ? [OUT_IN_THE_FIELD] : []),
+      ...(unsampled ? [{ labSamples: { none: { deletedAt: null } } }] : []),
+      ...(more.dispatchable && callCentre ? [await dispatchable()] : []),
+    ],
+  };
 
   // Whoever answers the phones sees who holds an order and who refused it; a
   // provider sees the job.

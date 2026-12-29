@@ -45,6 +45,22 @@ export async function searchOrderIds(q: string | undefined): Promise<string[] | 
   return rows.map((r) => r.id);
 }
 
+/** Closed since then: completed by its own last step, or cancelled. */
+export const closedSince = (since: Date): Prisma.OrderWhereInput => ({
+  OR: [
+    // By the completion itself: `updatedAt` counted an old order as «today»
+    // whenever anything on it was touched.
+    { status: "COMPLETED", timeline: { some: { step: 11, completedAt: { gte: since } } } },
+    { status: "CANCELLED", updatedAt: { gte: since } },
+  ],
+});
+
+/** A nurse or a driver was sent for it — not merely accepted. */
+export const OUT_IN_THE_FIELD = {
+  status: { in: ["ASSIGNED", "IN_TRANSIT", "ARRIVED", "IN_PROGRESS"] },
+  OR: [{ assignedNurseId: { not: null } }, { assignedDriverId: { not: null } }],
+} satisfies Prisma.OrderWhereInput;
+
 /** Accounts by name, phone or email — the phone however it is typed. */
 export async function searchUserIds(q: string | undefined): Promise<string[] | null> {
   const words = arabicWords(q).map(digitsOf);
@@ -78,12 +94,17 @@ export type BoardOrder = Prisma.OrderGetPayload<{ include: typeof BOARD_INCLUDE 
 
 /**
  * Is the consultation behind it? «closed» — the doctor marked it completed;
- * «passed» — only its time is gone, which does not prove anyone came.
+ * «missed» — marked that the patient did not come; «passed» — only its time is
+ * gone, which does not prove anyone came.
  */
-export function visitState(o: { status: string; appointment: BoardOrder["appointment"] }, now = Date.now()): "closed" | "passed" | null {
+export function visitState(
+  o: { status: string; appointment: BoardOrder["appointment"] },
+  now = Date.now()
+): "closed" | "missed" | "passed" | null {
   const a = o.appointment;
   if (!a || o.status === "COMPLETED" || o.status === "CANCELLED") return null;
   if (a.status === "completed") return "closed";
+  if (a.status === "no_show") return "missed";
   if (a.status !== "scheduled") return null;
   const at = slotInstant(a.date, a.time);
   return at && at.getTime() + SLOT_MINUTES * 60_000 < now ? "passed" : null;

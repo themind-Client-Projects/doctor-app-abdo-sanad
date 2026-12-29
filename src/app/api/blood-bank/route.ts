@@ -52,10 +52,9 @@ export const GET = withAuth({ roles: ROLES.OPERATIONS }, async (req) => {
     where.requestType = "DONOR";
     where.approvedAt = filters.approved === "yes" ? { not: null } : null;
   }
-  if (filters.available) {
-    where.available = true;
-    where.status = { not: "cancelled" };
-  }
+  if (filters.available) where.available = true;
+  // A donor who withdrew is on neither list, as the tiles above them count.
+  if ((filters.approved || filters.available) && !filters.status) where.status = { not: "cancelled" };
   // Folded for the hamza and the leading zero, and by the donor's code — the
   // name a «طلب تنسيق» carries.
   const ids = await searchBloodIds(filters.q);

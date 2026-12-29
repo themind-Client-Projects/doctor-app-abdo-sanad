@@ -41,6 +41,7 @@ import {
 import { formatCurrency, formatDateTime, formatNumber } from "@/lib/format";
 import { ContractTab, type Contract } from "./contract-tab";
 import { EquipmentPanel } from "./equipment-panel";
+import { PhoneLink } from "@/components/features/clinical/patient-cell";
 
 // ─────────────────────────────────────────────────────────────
 // One partner, whole (req L130-182): who they are, what they offer, the
@@ -308,7 +309,7 @@ export default function PartnerDetailPage() {
 
 function General({ partner }: { partner: Partner }) {
   const rows: [string, React.ReactNode][] = [
-    ["الهاتف", <span key="p" dir="ltr">{partner.phone}</span>],
+    ["الهاتف", <PhoneLink key="p" phone={partner.phone} />],
     ["البريد الإلكتروني", partner.email ? <span dir="ltr">{partner.email}</span> : "—"],
     ["بريد الدخول", partner.user?.email ? <span dir="ltr">{partner.user.email}</span> : "لا بريد — لا يستطيع الدخول إلى لوحته"],
     ["المحافظة", partner.governorate?.name ?? "—"],

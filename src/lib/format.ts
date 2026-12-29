@@ -124,6 +124,13 @@ export function formatDate(value: DateInput, fallback = "—"): string {
       });
 }
 
+/** «27 كانون الأول», with the year only when it is not this one: for a crowded table. */
+export function formatShortDate(value: DateInput, fallback = "—"): string {
+  const full = formatDate(value, fallback);
+  const thisYear = formatDate(new Date()).match(/\d{4}/)?.[0];
+  return thisYear ? full.replace(` ${thisYear}`, "") : full;
+}
+
 /** Date and time — "29 تموز 2026، 2:30 م". */
 export function formatDateTime(value: DateInput, fallback = "—"): string {
   const d = toDate(value);

@@ -11,12 +11,15 @@ import { ProviderMediaCard } from "@/components/features/settings/provider-media
 import { Field, fieldClass } from "@/components/data/form-dialog";
 import { PageHeader, Pill, toneForStatus } from "@/components/data/crud-kit";
 import { LoadError } from "@/components/shared/load-error";
+import { localPhone } from "@/lib/phone";
 import {
   CHANNEL_LABELS,
   PARTNER_STATUS_LABELS,
   PARTNER_TYPE_LABELS,
+  SERVICE_STATUS_LABELS,
   SERVICE_TYPE_LABELS,
   USER_ROLE_LABELS,
+  isServiceLive,
   labelOf,
 } from "@/lib/labels";
 
@@ -102,7 +105,7 @@ export default function PartnerSettingsPage() {
             />
             <Row
               label="رقم الهاتف"
-              value={user?.phone ? <span dir="ltr">{user.phone}</span> : "—"}
+              value={user?.phone ? <span dir="ltr">{localPhone(user.phone)}</span> : "—"}
             />
             <Row label="الصلاحية" value={labelOf(USER_ROLE_LABELS, user?.role)} />
           </div>
@@ -158,13 +161,17 @@ export default function PartnerSettingsPage() {
 
           {partner.serviceConfigs && partner.serviceConfigs.length > 0 ? (
             <section className="rounded-xl border border-border bg-card p-5">
-              <h2 className="mb-3 text-base font-semibold text-foreground">الخدمات المفعّلة</h2>
+              <h2 className="mb-3 text-base font-semibold text-foreground">خدماتي</h2>
               <div className="flex flex-wrap gap-1.5">
-                {partner.serviceConfigs.map((s) => (
-                  <Pill key={s.serviceType} tone={s.status === "ACTIVE" ? "positive" : "neutral"}>
-                    {labelOf(SERVICE_TYPE_LABELS, s.serviceType)}
-                  </Pill>
-                ))}
+                {partner.serviceConfigs.map((s) => {
+                  const live = isServiceLive(s.status);
+                  return (
+                    <Pill key={s.serviceType} tone={live ? "positive" : "neutral"}>
+                      {labelOf(SERVICE_TYPE_LABELS, s.serviceType)}
+                      {live ? "" : ` — ${labelOf(SERVICE_STATUS_LABELS, s.status)}`}
+                    </Pill>
+                  );
+                })}
               </div>
             </section>
           ) : null}

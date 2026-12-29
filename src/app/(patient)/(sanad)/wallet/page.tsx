@@ -97,11 +97,9 @@ export default function WalletPage() {
               <div>
                 <p className="text-xs text-gray-500 font-medium">الرصيد الحالي</p>
                 <h2 className="text-2xl font-extrabold text-gray-800">
-                  {/* «—» whenever the balance is not known: still loading, the
-                      request failed (`isLoading` goes false on error), or the
-                      patient has no wallet row at all. `?? 0` turned all three
-                      into a confident zero. */}
-                  {data?.balance == null || error ? '—' : formatNumber(data.balance)}{' '}
+                  {/* «—» only while the balance is not known. A patient who was
+                      never topped up has no wallet row, and holds exactly 0. */}
+                  {data ? formatNumber(data.balance ?? 0) : '—'}{' '}
                   <span className="text-base font-bold text-gray-500">د.ع</span>
                 </h2>
               </div>

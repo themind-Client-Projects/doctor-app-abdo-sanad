@@ -1,3 +1,4 @@
+import { OUT_IN_THE_FIELD, closedSince } from "@/server/services/order-board";
 import { prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ok } from "@/lib/api-response";
@@ -267,9 +268,10 @@ export const GET = withAuth({ roles: ROLES.STAFF }, async (req, _ctx, identity) 
     // it sees the whole platform, which is the job.
     case "SUPER_ADMIN":
     case "OPERATIONS": {
-      // "قيد المعالجة" — accepted through to in-progress.
-      const IN_FLIGHT = ["ACCEPTED", "ASSIGNED", "IN_TRANSIT", "ARRIVED", "IN_PROGRESS"] as const;
-      const OPEN = [...IN_FLIGHT, "NEW", "DELAYED"] as const;
+      // "قيد المعالجة" — accepted and not finished, the held ones with them:
+      // what «متابعة التنفيذ» lists.
+      const IN_FLIGHT = ["ACCEPTED", "ASSIGNED", "IN_TRANSIT", "ARRIVED", "IN_PROGRESS", "DELAYED"] as const;
+      const OPEN = [...IN_FLIGHT, "NEW"] as const;
 
       const [
         newOrders,
@@ -287,28 +289,12 @@ export const GET = withAuth({ roles: ROLES.STAFF }, async (req, _ctx, identity) 
         // in today's queue, and hiding it at midnight would lose it.
         prisma.order.count({ where: { status: "NEW", deletedAt: null } }),
         prisma.order.count({ where: { status: { in: [...IN_FLIGHT] }, deletedAt: null } }),
-        // By the completion itself: `updatedAt` counted an old order as «today»
-        // whenever anything on it was touched.
-        prisma.order.count({
-          where: {
-            status: "COMPLETED",
-            deletedAt: null,
-            timeline: { some: { step: 11, completedAt: { gte: today } } },
-          },
-        }),
-        prisma.order.count({ where: { status: "CANCELLED", updatedAt: { gte: today }, deletedAt: null } }),
+        prisma.order.count({ where: { AND: [{ status: "COMPLETED", deletedAt: null }, closedSince(today)] } }),
+        prisma.order.count({ where: { AND: [{ status: "CANCELLED", deletedAt: null }, closedSince(today)] } }),
         prisma.order.count({
           where: { priority: "CRITICAL", status: { in: [...OPEN] }, deletedAt: null },
         }),
-        // Someone is physically out on these — a nurse or a driver is assigned.
-        prisma.order.count({
-          where: {
-            deletedAt: null,
-            // Sent out, not merely accepted.
-            status: { in: ["ASSIGNED", "IN_TRANSIT", "ARRIVED", "IN_PROGRESS"] },
-            OR: [{ assignedNurseId: { not: null } }, { assignedDriverId: { not: null } }],
-          },
-        }),
+        prisma.order.count({ where: { deletedAt: null, ...OUT_IN_THE_FIELD } }),
         // Today's, and not over: what «سند» opens on.
         prisma.appointment.count({
           where: { ...ONLINE_CALL, ...dayWhere("today"), status: "scheduled" },
@@ -329,10 +315,10 @@ export const GET = withAuth({ roles: ROLES.STAFF }, async (req, _ctx, identity) 
       kpis = [
         { key: "newOrders", label: "الطلبات الجديدة", value: newOrders, change: null, color: "blue", icon: "clipboard", href: "/operations/orders?status=NEW" },
         { key: "processing", label: "قيد المعالجة", value: processing, change: null, color: "yellow", icon: "loader", href: "/operations/tracking" },
-        { key: "completed", label: "المنجزة اليوم", value: completedToday, change: null, color: "green", icon: "check-circle", href: "/operations/orders?status=COMPLETED" },
-        { key: "cancelled", label: "الملغاة اليوم", value: cancelledToday, change: null, color: "red", icon: "x-circle", href: "/operations/orders?status=CANCELLED" },
+        { key: "completed", label: "المنجزة اليوم", value: completedToday, change: null, color: "green", icon: "check-circle", href: "/operations/orders?status=COMPLETED&closed=today" },
+        { key: "cancelled", label: "الملغاة اليوم", value: cancelledToday, change: null, color: "red", icon: "x-circle", href: "/operations/orders?status=CANCELLED&closed=today" },
         { key: "critical", label: "الحرجة", value: critical, change: null, color: "red", icon: "alert-triangle", href: "/operations/orders?priority=CRITICAL" },
-        { key: "fieldTasks", label: "المهام الميدانية", value: fieldTasks, change: null, color: "purple", icon: "map-pin", href: "/operations/dispatch" },
+        { key: "fieldTasks", label: "المهام الميدانية", value: fieldTasks, change: null, color: "purple", icon: "map-pin", href: "/operations/tracking?field=1" },
         { key: "onlineConsults", label: "الاستشارات الأونلاين", value: onlineConsults, change: null, color: "purple", icon: "video", href: "/operations/sanad" },
         { key: "bloodDraws", label: "سحب الدم المنزلي", value: bloodDraws, change: null, color: "red", icon: "droplets", href: "/operations/orders?serviceType=HOME_BLOOD_DRAW" },
         { key: "labInProgress", label: "التحاليل قيد الإنجاز", value: labInProgress, change: null, color: "blue", icon: "flask", href: "/operations/lab" },

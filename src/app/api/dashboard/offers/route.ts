@@ -30,13 +30,12 @@ const schema = z
   .strict();
 
 /**
- * What this provider may put on offer: their kind's services, and for a section
- * only those it really sells. An offer on a service it does not have was
+ * What this provider may put on offer: of their kind's services, only those
+ * they really sell. An offer on a service it does not have was
  * approved, listed to patients with a price, and refused at booking.
  */
 async function offerable(role: string, partnerId: string): Promise<ServiceType[]> {
   const kinds = OFFER_SERVICES_BY_ROLE[role] ?? [];
-  if (role === "DOCTOR") return kinds;
   const live = await prisma.serviceConfig.findMany({
     where: { partnerId, serviceType: { in: kinds }, status: { in: [...LIVE_SERVICE_STATUSES] } },
     select: { serviceType: true },

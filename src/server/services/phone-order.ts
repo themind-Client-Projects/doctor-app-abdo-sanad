@@ -9,7 +9,7 @@ import { PROVIDER_SELECT, mismatchOf, unavailable, type VisitSlot } from "./orde
 import { OrderError, priceOrder } from "./orders";
 import { tellDoctor } from "./appointment-notices";
 import { appointmentChanged, orderChanged } from "./patient-notices";
-import { InsufficientBalance, payOrderFromWallet } from "./patient-wallet";
+import { InsufficientBalance, payOrderFromWallet, walletMayPay } from "./patient-wallet";
 
 const VISIT = { IN_PERSON_CONSULT: "IN_PERSON", ONLINE_CONSULT: "ONLINE" } as const;
 
@@ -73,6 +73,7 @@ export async function createPhoneOrder(
 
   // Charged now or not at all, so it is refused before anything is written.
   if (input.paymentMethod === "WALLET") {
+    if (!walletMayPay(input.serviceType)) throw new OrderError("RULE", "زيارة العيادة تُدفع نقداً في العيادة");
     if (!doctorId) throw new OrderError("RULE", "الدفع من المحفظة يحتاج سعراً — اختر الطبيب ووقت الموعد أولاً");
     const flag = await prisma.featureFlag.findUnique({
       where: { key: "booking.electronic_deduction" },

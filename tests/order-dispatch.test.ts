@@ -510,6 +510,22 @@ describe("a doctor's request and the order it opened", () => {
     expect((await act(labs[0], docId, { action: "prepare" })).status).toBeGreaterThanOrEqual(400);
   });
 
+  it("so does an «أخرى» request the employee made into a service order", async () => {
+    const doc = await prisma.prescription.create({
+      data: { patientId: patient, doctorId, kind: "OTHER", status: "new", routeVia: "CALL_CENTRE", details: {}, medications: [], sentAt: new Date() },
+    });
+    docIds.push(doc.id);
+    const o = await makeOrder({ intake: { fromPrescriptionId: doc.id } });
+    await prisma.prescription.update({ where: { id: doc.id }, data: { orderId: o.id, routedAt: new Date(), routedById: ops.id } });
+    await cancelOrder({ orderId: o.id, ...by(), ...why });
+    expect(await prisma.prescription.findUniqueOrThrow({ where: { id: doc.id } })).toMatchObject({
+      orderId: null,
+      routedAt: null,
+      status: "new",
+      routeVia: "CALL_CENTRE",
+    });
+  });
+
   it("come back together when the new lab refuses, and the employee is told", async () => {
     const { docId, orderId } = await received();
     await prisma.order.update({ where: { id: orderId }, data: { operationsEmployeeId: ops.id } });
@@ -561,6 +577,10 @@ describe("steps say only what is true (finding 7)", () => {
     expect((await POST(req("/x", ops.token, "POST", { cashReceived: true }), ctx(o.id))).status).toBe(422);
     expect((await POST(req("/x", ops.token, "POST", { cashReceived: true, cashHolderId: driver }), ctx(o.id))).status).toBe(200);
     expect(await prisma.debt.findMany({ where: { orderId: o.id }, select: { partnerId: true } })).toEqual([{ partnerId: driver }]);
+    // The employee recorded it for him, so he is told he owes it.
+    const told = { type: "debt", user: { partner: { id: driver } }, body: { contains: o.orderNumber.slice(-8) } };
+    expect(await prisma.notification.count({ where: told })).toBe(1);
+    await prisma.notification.deleteMany({ where: told });
   });
 });
 
@@ -607,6 +627,62 @@ describe("a provider's refusal (finding 9)", () => {
     expect(shown.refusal?.by).toBeTruthy();
     expect(row.timeline.map((t) => t.step)).toEqual([1, 2]);
     expect(await prisma.notification.count({ where: { userId: ops.id, title: { contains: "رفض المنفّذ" }, body: { contains: row.orderNumber.slice(-8) } } })).toBe(1);
+  });
+});
+
+describe("a lab refuses after the nurse set out", () => {
+  const listed = async (query: string) => {
+    const { GET } = await import("@/app/api/orders/route");
+    const res = await GET(req(`/api/orders?limit=100&${query}`, ops.token), {} as never);
+    expect(res.status).toBe(200);
+    return ((await res.json()).data as { id: string }[]).map((r) => r.id);
+  };
+
+  it("the order returns to the dispatch board, and another lab takes the empty place while she goes on", async () => {
+    const o = await makeOrder({ serviceType: "HOME_LAB_TEST", status: "IN_TRANSIT", assignedNurseId: nurse.id }, [1, 2, 3, 4]);
+    expect(await listed("dispatchable=1")).not.toContain(o.id);
+
+    await prisma.incomingWork.create({
+      data: { partnerId: labPartner, sourceType: "order", sourceId: o.id, rejectedAt: new Date(), rejectReason: "other" },
+    });
+    expect(await listed("dispatchable=1")).toContain(o.id);
+
+    await assignProvider({ orderId: o.id, role: "LAB", partnerId: labPartner, ...by(), confirmMismatch: true });
+    expect(await read(o.id)).toMatchObject({ status: "IN_TRANSIT", assignedLabId: labPartner, assignedNurseId: nurse.id });
+    expect(await listed("dispatchable=1")).not.toContain(o.id);
+  });
+
+  it("but the nurse at work is not changed without «تعليق»", async () => {
+    const o = await makeOrder({ status: "IN_PROGRESS", assignedNurseId: nurse.id }, [1, 2, 3, 4]);
+    const r = await refusal(assignProvider({ orderId: o.id, role: "NURSE", partnerId: nurse2.id, ...by(), confirmMismatch: true }));
+    expect(r?.message).toContain("علّقه أولاً");
+    expect((await read(o.id)).assignedNurseId).toBe(nurse.id);
+  });
+});
+
+describe("the home cards open the orders they count", () => {
+  it("«أُغلقت اليوم», «في الميدان» and the lab's orders with no sample", async () => {
+    const { GET } = await import("@/app/api/orders/route");
+    const ids = async (query: string) =>
+      ((await (await GET(req(`/api/orders?limit=100&${query}`, ops.token), {} as never)).json()).data as { id: string }[]).map((r) => r.id);
+    const done = await makeOrder({ status: "COMPLETED", assignedNurseId: nurse.id }, [1, 11]);
+    const old = await makeOrder({ status: "COMPLETED" }, [1]);
+    await prisma.orderTimeline.create({ data: { orderId: old.id, step: 11, title: "مكتمل", completedAt: new Date(Date.now() - 3 * 86_400_000) } });
+    const out = await makeOrder({ status: "IN_TRANSIT", assignedNurseId: nurse.id });
+    const accepted = await makeOrder({ status: "ACCEPTED", assignedNurseId: nurse.id });
+
+    const today = await ids("status=COMPLETED&closed=today");
+    expect(today).toContain(done.id);
+    expect(today).not.toContain(old.id);
+    const field = await ids("field=1");
+    expect(field).toContain(out.id);
+    expect(field).not.toContain(accepted.id);
+    expect(field).not.toContain(done.id);
+
+    expect(await ids("status=COMPLETED&unsampled=1")).toContain(done.id);
+    const sample = await prisma.labSample.create({ data: { labId: labPartner, orderId: done.id, sampleType: "دم" } });
+    expect(await ids("status=COMPLETED&unsampled=1")).not.toContain(done.id);
+    await prisma.labSample.delete({ where: { id: sample.id } });
   });
 });
 

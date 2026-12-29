@@ -45,7 +45,7 @@ export type BoardOrder = {
   owner: { id: string; name: string | null; presence: PresenceKey } | null;
   refusal: { by: string; reason: string | null; at: string } | null;
   hold: { reason: string | null; at: string } | null;
-  visit: "closed" | "passed" | null;
+  visit: "closed" | "missed" | "passed" | null;
 };
 
 export const PARTIES = [
@@ -101,6 +101,7 @@ export function OrderFlags({ order }: { order: BoardOrder }) {
       {order.visit === "closed" ? (
         <Pill tone="positive">{order.status === "DELAYED" ? "انتهت الزيارة" : "انتهت الزيارة — جاهز للإكمال"}</Pill>
       ) : null}
+      {order.visit === "missed" ? <Pill tone="danger">لم يحضر المريض</Pill> : null}
       {order.visit === "passed" ? <Pill tone="warning">مضى وقت الموعد</Pill> : null}
     </>
   );

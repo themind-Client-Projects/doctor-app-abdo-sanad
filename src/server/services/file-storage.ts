@@ -88,7 +88,7 @@ function supabaseDriver(): StorageDriver {
 
 export function driver(): StorageDriver {
   if (override) return override;
-  if (!storageReady()) throw new StorageError(503, "التخزين غير مفعّل بعد — أضف مفتاح التخزين أولاً");
+  if (!storageReady()) throw new StorageError(503, "رفع الملفات غير متاح حالياً");
   return supabaseDriver();
 }
 

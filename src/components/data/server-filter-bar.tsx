@@ -47,6 +47,9 @@ export function ServerFilterBar({
   const [showFilters, setShowFilters] = useState(false);
   const chosen = selects.filter((s) => values[s.key]).length;
   const place = showFilters ? "" : "max-md:hidden";
+  // More than four beside it squeezed the search box to nothing: it keeps the
+  // line above them.
+  const oneLine = selects.length <= 4;
   const toggle = (className: string) => (
     <button
       type="button"
@@ -67,9 +70,13 @@ export function ServerFilterBar({
   );
 
   return (
-    <div className="grid grid-cols-2 items-center gap-2 md:flex md:flex-wrap md:rounded-2xl md:border md:border-border md:bg-card md:p-3 xl:flex-nowrap">
+    <div
+      className={`grid grid-cols-2 items-center gap-2 md:flex md:flex-wrap md:rounded-2xl md:border md:border-border md:bg-card md:p-3 ${
+        oneLine ? "xl:flex-nowrap" : ""
+      }`}
+    >
       {search ? (
-        <div className="col-span-2 flex min-w-0 flex-1 gap-2 md:basis-full xl:basis-0">
+        <div className={`col-span-2 flex min-w-0 flex-1 gap-2 md:basis-full ${oneLine ? "xl:basis-0" : ""}`}>
           <label htmlFor={`${idPrefix}-q`} className="sr-only">
             {search.placeholder}
           </label>
@@ -96,7 +103,7 @@ export function ServerFilterBar({
             id={`${idPrefix}-${select.key}`}
             value={values[select.key] ?? ""}
             onChange={(e) => onChange(select.key, e.target.value)}
-            className={`${fieldClass} max-md:bg-card md:w-auto md:min-w-[9rem] ${values[select.key] ? "border-primary/50" : ""}`}
+            className={`${fieldClass} max-md:bg-card md:w-auto ${oneLine ? "md:min-w-[9rem]" : "md:min-w-[8.5rem]"} ${values[select.key] ? "border-primary/50" : ""}`}
           >
             <option value="">{select.placeholder}</option>
             {select.options.map((option) => (

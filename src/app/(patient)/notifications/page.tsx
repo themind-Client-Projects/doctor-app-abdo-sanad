@@ -121,7 +121,8 @@ export default function NotificationsPage() {
             تحديد الكل كمقروء
           </button>
         ) : null}
-        {error ? (
+        {/* A refresh that fails leaves the notices already on screen. */}
+        {error && !data ? (
           <div className="flex flex-col items-center justify-center py-20 text-gray-400">
             <Bell className="w-16 h-16 mb-4 text-gray-300 opacity-50" />
             <p className="font-medium">تعذّر تحميل الإشعارات</p>

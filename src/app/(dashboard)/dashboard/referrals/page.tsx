@@ -25,6 +25,7 @@ import {
   isClinicalComplete,
   type ClinicalDraft,
 } from "@/components/features/referrals/clinical-fields";
+import { ClinicalSection } from "@/components/features/referrals/clinical-section";
 import { ReReferDialog } from "@/components/features/referrals/re-refer-dialog";
 import {
   KIND_RECIPIENTS,
@@ -34,6 +35,7 @@ import {
 } from "@/server/services/referral-forms";
 import { REFERRAL_EVENT_LABELS, type ReferralEventStatus } from "@/server/services/referral-rules";
 import { formatDateTime } from "@/lib/format";
+import { PhoneLink } from "@/components/features/clinical/patient-cell";
 
 // ─────────────────────────────────────────────────────────────
 // الإحالات داخل المجمّع
@@ -140,9 +142,7 @@ export default function ReferralsPage() {
         render: (r) => (
           <div className="min-w-0">
             <p className="truncate font-medium text-foreground">{r.patientName}</p>
-            <p className="truncate text-xs text-muted-foreground" dir="ltr">
-              {r.patientPhone}
-            </p>
+            <PhoneLink phone={r.patientPhone} />
           </div>
         ),
         sortValue: (r) => r.patientName,
@@ -168,14 +168,14 @@ export default function ReferralsPage() {
                 re-referral is invisible in the list and the two documents look
                 unrelated. */}
             {r.parent ? (
-              <p className="truncate text-[11px] text-muted-foreground">
+              <p className="whitespace-normal text-[11px] text-muted-foreground">
                 متابعة لـ <span className="font-mono" dir="ltr">{r.parent.referenceNumber}</span>
               </p>
             ) : null}
             {r.children.length > 0 ? (
-              <p className="truncate text-[11px] text-muted-foreground">
+              <p className="whitespace-normal text-[11px] text-muted-foreground">
                 أُعيدت الإحالة —{" "}
-                <span className="font-mono" dir="ltr">
+                <span className="inline-block font-mono" dir="ltr">
                   {r.children.map((c) => c.referenceNumber).join("، ")}
                 </span>
               </p>
@@ -728,6 +728,7 @@ function ViewDialog({ referral, onClose }: { referral: Referral | null; onClose:
           <p className="whitespace-pre-wrap text-sm text-foreground">{referral.description}</p>
         </section>
       ) : null}
+      <ClinicalSection kind={referral.kind as ReferralKind} clinical={referral.clinical} />
       <section>
         <h3 className="mb-1 text-xs font-semibold text-muted-foreground">النتيجة</h3>
         <p className="whitespace-pre-wrap text-sm text-foreground">
@@ -813,14 +814,8 @@ function RespondDialog({
   // offer a move that 422s either.
   const nextStatuses =
     referral && !referral.isExpired ? (RECIPIENT_NEXT[referral.status] ?? []) : [];
+  const billed = status === "completed" && referral?.cashDue === true;
   // The server refuses to close a referral with nothing to show for it.
-  // Billed: a section's referral that has its order, or gets one by this step.
-  // One received before its section was billed has neither, and owes nothing.
-  const billed =
-    status === "completed" &&
-    referral !== null &&
-    ["LAB", "RADIOLOGY", "PHARMACY"].includes(referral.toPartner.type) &&
-    (referral.orderId !== null || referral.status === "sent");
   const needsResult = status === "completed" && resultSummary.trim() === "";
   const blocked = needsResult || (billed && !cashReceived);
   // Sent only when they changed: any attachments — an empty list too — stamp the
@@ -853,6 +848,7 @@ function RespondDialog({
           <p className="whitespace-pre-wrap text-sm text-foreground">{referral.description}</p>
         </div>
       ) : null}
+      {referral ? <ClinicalSection kind={referral.kind as ReferralKind} clinical={referral.clinical} /> : null}
 
       <Field label="الحالة" htmlFor="ref-status">
         <select
@@ -1001,7 +997,7 @@ function AttachmentsField({
         </button>
       </div>
       <p className="mt-1.5 text-xs text-muted-foreground">
-        رابط يبدأ بـ https:// — حتى 10 مرفقات
+        رابط يبدأ بـ <bdi>https://</bdi> — حتى 10 مرفقات
       </p>
     </div>
   );

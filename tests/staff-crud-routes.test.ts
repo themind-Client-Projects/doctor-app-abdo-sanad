@@ -92,10 +92,10 @@ describe("doctor: appointments carry the patient", () => {
 describe("doctor: writing a prescription", () => {
   it("POST /api/prescriptions accepts the doctor's own profile id", async (t) => {
     const doctor = await prisma.user.findFirst({
-      where: { role: "DOCTOR", deletedAt: null, doctorProfile: { isNot: null } },
+      where: { role: "DOCTOR", deletedAt: null, doctorProfile: { appointments: { some: { deletedAt: null } } } },
       select: { id: true, doctorProfile: { select: { id: true } } },
     });
-    if (!doctor?.doctorProfile) return t.skip("no DOCTOR with a profile");
+    if (!doctor?.doctorProfile) return t.skip("no DOCTOR with an appointment");
 
     // A patient this doctor actually holds — the endpoint refuses anyone else.
     const appt = await prisma.appointment.findFirst({
@@ -371,7 +371,7 @@ describe("self-service password change", () => {
         }),
         ctx(probe.id)
       );
-      expect(wrong.status).toBe(403);
+      expect(wrong.status).toBe(400);
 
       // Neither attempt touched the stored hash.
       const untouched = await prisma.user.findUniqueOrThrow({

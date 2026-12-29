@@ -30,6 +30,7 @@ import {
 import { formatNumber } from "@/lib/format";
 import { roundShare } from "@/lib/shares";
 import { CONTRACT_STATE_LABELS, CONTRACT_STATE_TONES, contractState, type ContractState } from "./contract-state";
+import { PhoneLink } from "@/components/features/clinical/patient-cell";
 
 // ─────────────────────────────────────────────────────────────
 // إدارة الشركاء (req L128-182) — الأطباء، المختبرات، الصيدليات،
@@ -345,9 +346,7 @@ export default function PartnersPage() {
             </span>
             <div className="min-w-0">
               <p className="truncate font-medium text-foreground">{r.name}</p>
-              <p className="truncate text-xs text-muted-foreground" dir="ltr">
-                {r.phone}
-              </p>
+              <PhoneLink phone={r.phone} />
             </div>
           </div>
         );

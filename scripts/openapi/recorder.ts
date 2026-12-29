@@ -3,12 +3,12 @@
  * token, no cookie. Every successful reply is kept, and every answer that was
  * not the expected one is a problem to be read before anything is published.
  */
-import { inferSchema, toExample, type JsonSchema } from "./infer";
+import { mismatches, toExample, type JsonSchema } from "./infer";
 
 export type Obj = Record<string, unknown>;
 type Json = Obj | unknown[] | string | number | boolean | null;
 export type Reply = { status: number; body: Json };
-export type Sample = { status: number; schema: JsonSchema; example: unknown };
+export type Sample = { status: number; example: unknown };
 export type Session = { accessToken: string; refreshToken: string; user: { id: string } };
 
 /** What a reply carries, inside its envelope. */
@@ -65,14 +65,23 @@ export class Recorder {
     );
   }
 
-  /** One schema and one example per operation; the fullest reply is the example. */
+  /** Hold every reply kept against what the documents say of it. */
+  compare(schemas: Map<string, JsonSchema>) {
+    for (const [key, replies] of this.kept) {
+      const schema = schemas.get(key);
+      if (!schema) continue;
+      const wrong = new Set(replies.flatMap((r) => mismatches(schema, r.body)));
+      for (const text of wrong) this.problem(`${key} differs from its type: ${text}`);
+    }
+  }
+
+  /** One example per operation: the fullest reply. */
   samples(): Record<string, Sample> {
     return Object.fromEntries(
       [...this.kept.keys()].sort().map((key) => {
         const replies = this.kept.get(key)!;
-        const bodies = replies.map((r) => r.body);
-        const fullest = bodies.reduce((a, b) => (JSON.stringify(b).length > JSON.stringify(a).length ? b : a));
-        return [key, { status: replies[0].status, schema: inferSchema(bodies), example: toExample(fullest) }];
+        const fullest = replies.reduce((a, b) => (JSON.stringify(b.body).length > JSON.stringify(a.body).length ? b : a));
+        return [key, { status: fullest.status, example: toExample(fullest.body) }];
       })
     );
   }

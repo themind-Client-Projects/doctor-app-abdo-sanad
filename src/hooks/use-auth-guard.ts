@@ -28,7 +28,7 @@ export function useAuthGuard() {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useUrlParams();
-  const { isSignedIn, isLoading } = useMe();
+  const { isSignedIn, isLoading, error, refetch } = useMe();
 
   /**
    * Run `action` when signed in; otherwise send them to sign in and come back.
@@ -41,6 +41,13 @@ export function useAuthGuard() {
       // Never bounce a signed-in user because their session had not resolved
       // yet — that turns a slow connection into a spurious sign-in prompt.
       if (isLoading) return false;
+
+      // Nor send them there because the account could not be read just now.
+      if (!isSignedIn && error) {
+        toast.error("تعذّر التحقق من حسابك — حاول مجدداً");
+        void refetch();
+        return false;
+      }
 
       if (!isSignedIn) {
         toast.error("سجّل الدخول أولاً لإتمام الحجز");
@@ -56,7 +63,7 @@ export function useAuthGuard() {
       action?.();
       return true;
     },
-    [isLoading, isSignedIn, router, pathname, searchParams]
+    [isLoading, isSignedIn, error, refetch, router, pathname, searchParams]
   );
 
   return { isSignedIn, isLoading, ensureSignedIn };

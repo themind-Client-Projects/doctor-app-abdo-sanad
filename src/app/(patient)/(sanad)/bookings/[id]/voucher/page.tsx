@@ -5,6 +5,7 @@ import { pageIdentity } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { APPOINTMENT_TYPE_LABELS, labelOf } from "@/lib/labels";
+import { PageActions } from "@/components/features/referrals/page-actions";
 import { PrintButton } from "@/components/features/referrals/print-button";
 import { voucherNumber } from "@/lib/voucher";
 
@@ -63,7 +64,9 @@ export default async function VoucherPage({ params }: { params: Promise<{ id: st
     <div className="mx-auto max-w-md px-4 py-6 print:px-0">
       <div className="mb-4 flex items-center justify-between print:hidden">
         <h1 className="text-lg font-bold text-gray-900">قسيمة الحجز</h1>
-        <PrintButton />
+        <PageActions>
+          <PrintButton />
+        </PageActions>
       </div>
 
       <article className="rounded-3xl border border-gray-200 bg-white p-6 text-center shadow-sm">

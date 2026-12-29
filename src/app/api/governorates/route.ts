@@ -1,3 +1,4 @@
+import type { Governorate } from "@prisma/client";
 import { z } from "zod";
 import { TX_OPTIONS, prisma } from "@/lib/prisma";
 import { ROLES, isPlatformRole, withAuth } from "@/lib/api-auth";
@@ -40,18 +41,13 @@ export const GET = withAuth({ roles: ROLES.STAFF }, async (req, _ctx, identity) 
   const requestId = req.headers.get("x-request-id") ?? undefined;
   const { activeOnly } = parseQuery(req.nextUrl.searchParams, listQuerySchema);
 
-  const data = await prisma.governorate.findMany({
-    where: activeOnly ? { isActive: true } : {},
-    orderBy: { name: "asc" },
-    include: {
-      // Counts, not rows: a governorate with 4,000 orders must not drag them
-      // into a dropdown payload. The platform's own volumes are for its staff;
-      // a provider's app needs the names.
-      _count: isPlatformRole(identity.role)
-        ? { select: { partners: true, orders: true, users: true } }
-        : false,
-    },
-  });
+  const list = { where: activeOnly ? { isActive: true } : {}, orderBy: { name: "asc" } } as const;
+  // Counts, not rows: a governorate with 4,000 orders must not drag them into a
+  // dropdown payload. The platform's own volumes are for its staff; a provider's
+  // app needs the names.
+  const data: (Governorate & { _count?: { partners: number; orders: number; users: number } })[] = isPlatformRole(identity.role)
+    ? await prisma.governorate.findMany({ ...list, include: { _count: { select: { partners: true, orders: true, users: true } } } })
+    : await prisma.governorate.findMany(list);
 
   return ok(data, { requestId });
 });

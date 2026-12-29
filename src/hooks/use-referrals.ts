@@ -36,6 +36,8 @@ export type Referral = {
   priority: string;
   expiresAt: string | null;
   isExpired: boolean;
+  /** Finishing it collects its price in cash, to be confirmed. */
+  cashDue: boolean;
   /** The document's own fields. Shape depends on `kind`. */
   clinical: Record<string, unknown>;
   /** The printed track: one entry per stage, with the time it happened. */

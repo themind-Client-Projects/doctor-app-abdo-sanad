@@ -26,7 +26,7 @@ Everything the web does for a patient, a doctor, a lab, a pharmacy, a radiology 
    ```
 
 2. At every start of the app, before the first screen, read two public addresses and keep them:
-   - `GET /api/public/feature-flags` — what the owner has switched on. Obey it.
+   - `GET /api/public/feature-flags` — what the owner has switched on. Obey it: see [the four switches](#the-owners-four-switches).
    - `GET /api/public/vocabulary` — every code in Arabic, and the fixed choices on the forms. Never copy these lists into the app; they change on the server.
 3. Then read `GET /api/v1/me`. Signed out it answers `{ "user": null }`, which is normal: patients browse before they sign in.
 
@@ -55,9 +55,20 @@ The reply is the same for both:
 - Sign out with `POST /api/auth/token/logout`: `{ "refreshToken": "…" }` for this phone, `{ "allDevices": true }` for all.
 - A wrong password, an unknown e-mail and a bad Google token all answer the same `401`, on purpose. Too many tries answer `429`.
 
-**After a patient's first sign-in, ask for their phone number.** Google does not give one. Save it with `PATCH /api/v1/me/profile` (name, phone, governorate, area). Without a name and a phone number every booking answers `422`.
+**After a patient's first sign-in, ask for their phone number.** Google does not give one. Save it with `PATCH /api/v1/me/profile` (name, phone, governorate, area). `GET /api/public/governorates` gives each governorate's `areas`: when it has some, `area` must be one of them; when it has none, leave `area` out. Without a name and a phone number every booking answers `422`.
 
 The role in the reply decides which app opens: `PATIENT`, `DOCTOR`, `LAB`, `PHARMACY`, `RADIOLOGY`, `NURSE` or `DRIVER`. `SUPER_ADMIN` and `OPERATIONS` are the owner and the employees, who work on the web.
+
+### The owner's four switches
+
+Each is `{ "enabled": true, "value": 2500 }`. One that is missing is off.
+
+| Key | When it is on |
+| --- | --- |
+| `booking.electronic_booking` | A booking is confirmed in the app. Off, it is still sent, and you tell the patient that an employee will call to confirm |
+| `booking.electronic_deduction` | The wallet can pay: send `payFromWallet: true`. Off, the patient pays in cash |
+| `taxi.nursing_addon` | A nurse can ride along; `value` is the extra price |
+| `sanad.in_doctor_booking` | The doctors list of the main app has a button that shows the Sanad doctors and prices |
 
 ## Rules for every call
 
@@ -69,7 +80,9 @@ The role in the reply decides which app opens: `PATIENT`, `DOCTOR`, `LAB`, `PHAR
 
 **Dates** are ISO 8601 in UTC. The day and the hour of a visit are Baghdad time (UTC+3, no summer time): send `date` as `2026-12-28` and `time` as `09:30`, exactly as `availability` gave them.
 
-**Phone numbers** may be sent as `0770…`, `+964770…` or `964770…`.
+**Phone numbers** may be sent as `0770…`, `+964770…` or `964770…`. A provider's number shown to a patient comes ready to dial (`+964770…`). Elsewhere a number may come as `0770…` or `964770…`: put a `+` before the second to dial.
+
+**A field can be `null`.** The documents mark which. Read every other field as always present.
 
 **Extra fields are refused.** A key the document does not list answers `400`. An empty filter (`?status=`) counts as not sent; a wrong one answers `400`.
 
@@ -98,7 +111,7 @@ The call for each screen is in [SCREENS.md](SCREENS.md). These are the ones made
      "acceptFee": true, "acceptedPrice": 24375 }
    ```
 
-`doctorId` is the doctor's `id`. The patient pays at the clinic. `409` means the hour was just taken or the fee changed: read the doctor again.
+`doctorId` is the doctor's `id`. A visit is always paid in cash at the clinic, never from the wallet. `409` means the hour was just taken or the fee changed: read the doctor again.
 
 ### Online consultation
 
@@ -119,7 +132,7 @@ The call itself happens outside the app: show the phone number in the booking's 
 
 A `201` means the booking stands. Then read:
 
-- `paid` — did the wallet pay? If not, `paymentError` says why. Tell the patient; do not book again.
+- `paid` — did the wallet pay? `paymentError` is null unless you sent `payFromWallet: true` and it did not; then it says why, and the patient pays in cash. Tell the patient; do not book again.
 - `pricingError` — not null means the call centre will set the price.
 
 ### Taxi
@@ -136,6 +149,7 @@ Find the driver with `GET /api/public/partners?type=DRIVER&service=TAXI&channel=
 | `companionServices` | `"مرافقة تمريضية"` when a nurse rides along. Offer it only while the flag `taxi.nursing_addon` is on; its `value` is the extra price |
 | `intake.vehicleType`, `intake.tripPlan` | From `choices.taxiVehicles` and `choices.taxiPlans` in the vocabulary |
 | `intake.passengerCount` | For a bus, 1 to 20 |
+| `payFromWallet` | `true` only while `booking.electronic_deduction` is on. Otherwise the patient pays the driver |
 
 Show the price first with `GET /api/public/prices?service=TAXI&channel=DIRECT&tripType=…&partnerId=…`. `available: false` means it cannot be booked.
 
@@ -167,7 +181,7 @@ To move a visit: `PATCH /api/appointments/{id}` with `date` and `time`.
 ### Wallet and membership
 
 - `GET /api/v1/me/wallet` — balance, movements and totals. The owner fills wallets by hand. `GET /api/v1/me/wallet/topup` answers `available: false`: hide the top-up button while it does.
-- Plans on sale are in `GET /api/public/storefront`. `POST /api/v1/me/membership` buys one from the wallet; `GET` shows what is left of it.
+- Plans on sale are in `GET /api/public/storefront`. `POST /api/v1/me/membership` buys one from the wallet; `GET` shows what is left of it. Each benefit has a `state`: only `AVAILABLE` is included in the package. Show the others as not included.
 
 ### Blood bank
 
@@ -197,7 +211,7 @@ One app, six roles. `GET /api/partners/me` gives the name, type, services and co
 
 ### Lab, pharmacy and radiology: incoming work
 
-`GET /api/incoming` is one list of everything sent to the section: orders, prescriptions and referrals. Each row says which buttons to show: `next` is the step it waits for, `canReject`, and `undo.allowed` with `undo.until`.
+`GET /api/incoming` is one list of everything sent to the section: orders, prescriptions and referrals. Each row says which buttons to show: `next` is the step it waits for, `canReject`, and `undo.allowed` with `undo.until`. `request` holds what the patient wrote (`notes`) and the form they filled (`intake`). It is null when there is none, and after the section refused.
 
 `POST /api/incoming/{source}/{id}`, where the two are the row's `sourceType` and `sourceId`:
 
@@ -205,12 +219,20 @@ One app, six roles. `GET /api/partners/me` gives the name, type, services and co
 | --- | --- |
 | `receive`, `prepare` | — |
 | `send` | `pharmacistName` when the row has `needsPharmacist`; `cashReceived: true` for a billed referral once the money is in hand |
-| `reject` | `reason`: `not_available`, `busy`, `out_of_area`, `emergency` or `other` |
+| `reject` | `reason`: `not_available`, `busy`, `out_of_area`, `emergency` or `other`. With `other`, a `note` that says why |
 | `undo` | — (open for five minutes) |
 
 The order is fixed: receive, prepare, send. The patient gets a notice as the work moves.
 
-Lab results are written with `PATCH /api/lab-samples/{id}`, radiology reports with `PATCH /api/radiology-requests/{id}`.
+**`send` needs the result first.** It answers `422` until the lab's figures, the radiology report or the referral's `resultSummary` is written, and says which one is missing.
+
+Lab results are written with `PATCH /api/lab-samples/{id}`, one line for each test:
+
+```json
+{ "results": { "Hemoglobin": { "value": "13.5", "reference": "12 - 16 g/dL" } }, "status": "ready" }
+```
+
+`status` moves one step at a time. Radiology reports are written with `PATCH /api/radiology-requests/{id}`.
 
 ### Nurse and driver: field work
 
@@ -223,7 +245,7 @@ Lab results are written with `PATCH /api/lab-samples/{id}`, radiology reports wi
 | `{ "action": "advance", "step": "IN_TRANSIT" }` | Then `ARRIVED`, then `STARTED` |
 | `{ "action": "complete", "cashReceived": true }` | `cashReceived` for a job that is not `prepaid`. This divides the money |
 
-After accepting, show the button in `next`, and nothing while `held` is true: the call centre has paused the job.
+After accepting, a nurse gets the whole form in `intake`; a driver gets only the facts of the trip. Show the button in `next`, and nothing while `held` is true: the call centre has paused the job.
 
 ### Doctor: visits
 
@@ -246,11 +268,11 @@ Providers of the same medical complex pass a patient's case to each other. Show 
 
 `POST /api/referrals` with `kind` `DOCTOR`, `LAB`, `RADIOLOGY` or `PHARMACY`, and a `clinical` that follows it: `DoctorClinical`, `LabClinical`, `RadiologyClinical`, `PharmacyClinical`. Model `clinical` as four separate types, not one with every field optional: extra fields are refused. In `RadiologyClinical` the three safety answers (contrast allergy, pregnancy, metal implant) must be sent even when they are `false`.
 
-The receiver moves it `received` → `in_progress` → `completed`, and `completed` needs a `resultSummary`. The receiver may answer `rejected`; the sender may answer `cancelled` before work starts. Only the two sides can see it. It is valid for 30 days: check `isExpired`.
+The receiver moves it with `PATCH /api/referrals/{id}`: `received` → `in_progress` → `completed`, and `completed` needs a `resultSummary`. When `cashDue` is true, ask whether the patient paid and send `cashReceived: true` with `completed`. The sender may answer `cancelled` before work starts. A lab, pharmacy or radiology centre refuses one with `POST /api/incoming/referral/{id}` and a `reason`; a doctor or a nurse cannot refuse. Only the two sides can see it. It is valid for 30 days: check `isExpired`.
 
 ### What each role may see of a patient
 
-`GET /api/patients/{id}/file` is already cut to the role: a pharmacy gets prescriptions, a lab its tests, radiology its scans, and a doctor the file of their own patients. A driver never gets a patient's file. Show the sections the reply has, and do not expect the others.
+`GET /api/patients/{id}/file` is already cut to the role: a pharmacy gets prescriptions, a lab its tests, radiology its scans, and a doctor the file of their own patients. A driver never gets a patient's file. A section the role may not see comes as `null`: hide it.
 
 ---
 
@@ -258,7 +280,7 @@ The receiver moves it `received` → `in_progress` → `completed`, and `complet
 
 **Showing a file.** Any `url` like `/api/files/{id}` answers the image or PDF itself. Send the token with it. Only the approved pictures of providers open without one.
 
-**Uploading.** `multipart/form-data` with a field named `file`: PDF, JPG or PNG up to 10 MB. `POST /api/patients/{id}/files` is the doctor's, for a patient's record. `POST /api/dashboard/media` is for a provider's photo, up to five pictures of the place, and the price list; patients see them once the owner approves.
+**Uploading.** `multipart/form-data` with a field named `file`, up to 10 MB: PDF, JPG or PNG for a document and the price list, JPG or PNG for a photo. It answers `201`. While a list answers `storageReady: false`, hide its upload button. `POST /api/patients/{id}/files` is the doctor's, for a patient's record. `POST /api/dashboard/media` is for a provider's photo, up to five pictures of the place, and the price list; patients see them once the owner approves.
 
 **Papers with the clinic's header.** Load these pages in a web view, with the `Authorization` header on the request:
 
@@ -269,6 +291,8 @@ The receiver moves it `received` → `in_progress` → `completed`, and `complet
 | `/bookings/{id}/voucher` | The patient's booking slip |
 | `/invoices/{id}/print` | Invoice |
 | `/statements/{partnerId}` | A provider's account statement |
+
+Opened this way a page leaves out its own print and WhatsApp buttons, which do not work in a web view. Print and share it with the phone's own.
 
 `POST /api/prescriptions/{id}/share` gives a link that opens without signing in, for WhatsApp.
 
@@ -282,7 +306,7 @@ Decide on `code`, never on the words. `error` is Arabic and can be shown to the 
 
 | Status | `code` | What to do |
 | --- | --- | --- |
-| 400 | `VALIDATION_FAILED` | Show `details[]`: each has the `field` and its `message` |
+| 400 | `VALIDATION_FAILED` | Show `details[]` when it is there: each has the `field` and its `message`. Otherwise show `error` |
 | 400 | `MALFORMED_JSON`, `INVALID_QUERY_PARAM` | A fault in the app |
 | 401 | `UNAUTHENTICATED` | Refresh once, then sign in |
 | 403 | `FORBIDDEN` | Not for this person. Hide the button |
@@ -326,4 +350,4 @@ npx tsx scripts/capture-mobile-samples.ts http://localhost:3000
 npm run openapi
 ```
 
-The first records real replies from a **local** server with test data; run it when a reply changes. The second writes the four generated files. What each call is for is one line in `scripts/openapi/operations.ts`; a new call an app can make is refused until it has that line.
+The first records real replies from a **local** server with test data, for the examples. The second writes the four generated files. The types of the replies are read from the code itself, so they are right even for a reply that was never recorded. What each call is for is one line in `scripts/openapi/operations.ts`; a new call an app can make is refused until it has that line.

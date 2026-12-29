@@ -33,7 +33,7 @@ const PRICED = new Set(["taxi.nursing_addon"]);
 /** Where the stored description says more than the switch does. */
 const NOTES: Record<string, string> = {
   "booking.electronic_deduction":
-    "يخص المكالمات الأونلاين وحدها، وحين يكفي رصيد المريض. زيارة العيادة تُدفع نقداً فيها.",
+    "يخص المكالمات الأونلاين والتكسي، وحين يكفي رصيد المريض. زيارة العيادة تُدفع نقداً فيها.",
 };
 
 const GROUP_LABELS: Record<string, string> = {

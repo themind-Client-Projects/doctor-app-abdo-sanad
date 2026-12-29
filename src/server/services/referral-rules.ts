@@ -12,6 +12,12 @@ import { nonEmpty, safeUrl } from "@/lib/validation";
  * import.
  */
 
+/** Finishing a referral here bills the patient (#28). A doctor's does not. */
+export const BILLED_RECIPIENTS = ["LAB", "RADIOLOGY", "PHARMACY"] as const;
+
+export const isBilledRecipient = (partnerType: string) =>
+  (BILLED_RECIPIENTS as readonly string[]).includes(partnerType);
+
 /* ------------------------------- vocabulary ------------------------------- */
 
 /**

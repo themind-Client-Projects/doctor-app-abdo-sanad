@@ -14,17 +14,17 @@ import {
   pharmacyClinicalSchema,
   radiologyClinicalSchema,
 } from "@/server/services/referral-forms";
-import type { JsonSchema } from "./infer";
-import { fillUnknown } from "./known-fields";
+import { mismatches, type JsonSchema } from "./infer";
+import { nameJsonFields } from "./known-fields";
 import { OPERATIONS, type AppName, type Operation } from "./operations";
 import { screensMarkdown } from "./screens";
+import type { Sample } from "./recorder";
 import { loadRoutes, type Route } from "./routes";
 import { bodySchema, queryParameters } from "./schema";
 
 const PRODUCTION = "https://warid-sanad.com";
 const PROVIDER_ROLES: readonly string[] = ["DOCTOR", "LAB", "PHARMACY", "RADIOLOGY", "NURSE", "DRIVER"];
 
-type Sample = { status: number; schema: JsonSchema; example: unknown };
 const samples = JSON.parse(readFileSync("docs/api/mobile-samples.json", "utf8")) as Record<string, Sample>;
 
 /* ------------------------------- components ------------------------------- */
@@ -65,11 +65,6 @@ const commonSchemas: Record<string, JsonSchema> = {
       requestId: { type: "string", description: "Quote it when reporting a problem." },
     },
   },
-  Envelope: {
-    type: "object",
-    required: ["data"],
-    properties: { data: {}, meta: { type: "object", properties: { requestId: { type: "string" } } } },
-  },
 };
 
 /** `clinical` and `details` change shape with `kind`: model each as a sealed type. */
@@ -109,9 +104,51 @@ const purposeOf = (route: Route) =>
     .replace(/\s*\((req|#)[^)]*\)/g, "")
     .trim() || null;
 
+const REFUSALS: Record<number, string> = {
+  400: "Something sent is wrong: show `details` when there are any, `error` when there are none",
+  401: "The token expired or is wrong: refresh once, then sign in",
+  403: "Not allowed for this user",
+  404: "Not found, or not yours",
+  409: "Changed meanwhile: read it again",
+  413: "The file is over 10 MB",
+  415: "Not a kind of file this takes",
+  422: "A rule refuses it: show `error`",
+  429: "Too many attempts: wait",
+  500: "Server fault: retry later and quote `requestId`",
+  502: "A service we depend on did not answer: retry later",
+  503: "Switched off for now: hide the button",
+};
+
+/** What the wrapper answers on its own, and what the handler and its services do. */
+function refusalsOf(route: Route): number[] {
+  const signedIn = needsToken(route.access);
+  return [
+    ...new Set([
+      400, 429, 500,
+      ...(signedIn ? [401, 403] : route.access === "OPTIONAL" ? [401] : []),
+      ...(route.pathParams.length > 0 ? [404] : []),
+      ...(route.method === "get" ? [] : [409, 422]),
+      ...(route.upload ? [413, 415, 503] : []),
+      ...route.reply.refusals,
+    ]),
+  ].sort();
+}
+
+/** The reply, or a file's bytes. */
+function answersOf(route: Route) {
+  const sample = samples[route.key];
+  const { schema, statuses } = route.reply;
+  if (!schema) {
+    const bytes = { schema: { type: "string", format: "binary" } };
+    return { "200": { description: "The file itself", content: { "application/pdf": bytes, "image/jpeg": bytes, "image/png": bytes } } };
+  }
+  return Object.fromEntries(
+    statuses.map((status) => [status, { description: "Done", content: json(schema, sample?.status === status ? sample.example : undefined) }])
+  );
+}
+
 function describe(route: Route, app: AppName | null) {
   const known: Operation | undefined = OPERATIONS[route.key];
-  const sample = samples[route.key];
   const signedIn = needsToken(route.access);
 
   const parameters = [
@@ -131,17 +168,8 @@ function describe(route: Route, app: AppName | null) {
     ...(route.upload ? { requestBody: { required: true, content: uploadForm(known) } } : {}),
     ...(route.body ? { requestBody: { required: true, content: json(bodySchema(route.body, hidden)) } } : {}),
     responses: {
-      [sample?.status ?? 200]: {
-        description: "Done",
-        content: sample ? json(sample.schema, sample.example) : json({ $ref: "#/components/schemas/Envelope" }),
-      },
-      "400": refused("Something sent is wrong: see `details`"),
-      ...(signedIn || route.access === "OPTIONAL" ? { "401": refused("The token expired or is wrong: refresh once, then sign in") } : {}),
-      ...(signedIn ? { "403": refused("Not allowed for this user") } : {}),
-      ...(route.pathParams.length > 0 ? { "404": refused("Not found, or not yours") } : {}),
-      ...(route.method === "get" ? {} : { "409": refused("Changed meanwhile: read it again"), "422": refused("A rule refuses it: show `error`") }),
-      "429": refused("Too many attempts: wait"),
-      "500": refused("Server fault: retry later and quote `requestId`"),
+      ...answersOf(route),
+      ...Object.fromEntries(refusalsOf(route).map((status) => [status, refused(REFUSALS[status])])),
     },
   };
 }
@@ -209,10 +237,41 @@ function gaps(routes: Route[]): string[] {
   return found;
 }
 
+/** Dates without a time are text to the compiler; the example shows which they are. */
+function markDates(schema: JsonSchema, example: unknown) {
+  if (typeof example === "string" && /^\d{4}-\d{2}-\d{2}$/.test(example)) schema.format = "date";
+  if (Array.isArray(example)) for (const item of example) markDates((schema.items ?? {}) as JsonSchema, item);
+  else if (example && typeof example === "object") {
+    const properties = (schema.properties ?? {}) as Record<string, JsonSchema>;
+    for (const [name, value] of Object.entries(example)) if (properties[name]) markDates(properties[name], value);
+  }
+}
+
+/** Complete every reply's schema; what it could not name is returned. */
+function completeReplies(routes: Route[]): string[] {
+  return routes.flatMap((route) => {
+    const { schema } = route.reply;
+    if (!schema) return [];
+    markDates(schema, samples[route.key]?.example);
+    const unnamed = nameJsonFields(route.key, schema);
+    const wrong = samples[route.key] ? mismatches(schema, samples[route.key].example) : [];
+    return [
+      ...(OPERATIONS[route.key]?.apps.length ? unnamed.map((field) => `${field}: a JSON column — say what it holds in known-fields.ts`) : []),
+      ...wrong.map((text) => `${route.key}: the recorded reply differs from its type:${text}`),
+    ];
+  });
+}
+
+/** For `scripts/capture-mobile-samples.ts`, which checks real replies against them. */
+export async function replySchemas(): Promise<Map<string, JsonSchema>> {
+  const routes = await loadRoutes();
+  for (const route of routes) if (route.reply.schema) nameJsonFields(route.key, route.reply.schema);
+  return new Map(routes.flatMap((r) => (r.reply.schema ? [[r.key, r.reply.schema] as const] : [])));
+}
+
 export async function buildDocuments() {
   const routes = await loadRoutes();
-  const untyped = fillUnknown(Object.fromEntries(Object.entries(samples).map(([key, s]) => [key, s.schema])));
-  const missing = [...gaps(routes), ...untyped.map((field) => `${field}: null in every sample — name its type in known-fields.ts`)];
+  const missing = [...gaps(routes), ...completeReplies(routes)];
 
   const of = (app: AppName) => routes.filter((r) => OPERATIONS[r.key]?.apps.includes(app));
   const files = {

@@ -226,6 +226,31 @@ describe("failures", () => {
   });
 });
 
+describe("after a write", () => {
+  it("reads again what is on screen — once, however many calls name it", async () => {
+    const off = subscribe("/api/v1/me/wallet", () => {});
+    await load("/api/v1/me/wallet");
+    respond = () => ({ ok: true, body: { data: { balance: 5 } } });
+
+    invalidate("/api/v1/me/wallet");
+    invalidate("/api/v1/me");
+    invalidate("/api/v1");
+    await vi.waitFor(() => expect(snapshot("/api/v1/me/wallet").data).toEqual({ balance: 5 }));
+    expect(calls).toHaveLength(2);
+    off();
+  });
+
+  it("leaves what nobody is looking at until it is opened", async () => {
+    await load("/api/v1/me/bookings");
+    invalidate();
+    await new Promise((r) => setTimeout(r, 15));
+    expect(calls).toHaveLength(1);
+
+    await load("/api/v1/me/bookings");
+    expect(calls).toHaveLength(2);
+  });
+});
+
 describe("signing out", () => {
   it("clearCache drops the previous user's data entirely", async () => {
     await load("/api/v1/me");

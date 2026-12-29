@@ -32,12 +32,24 @@ async function publicList() {
 }
 
 beforeAll(async () => {
+  // Start clean: a form from an earlier run that did not finish.
+  await prisma.bloodBankRequest.deleteMany({ where: { fullName: { startsWith: "متبرع اختبار" } } });
+  // Not one who is a donor already: a second form is refused (409).
+  const donors = await prisma.bloodBankRequest.findMany({
+    where: { requestType: "DONOR", userId: { not: null } },
+    select: { userId: true },
+  });
   const p = await prisma.user.findFirst({
-    where: { role: "PATIENT", isActive: true, deletedAt: null, name: { not: null }, phone: { not: null } },
+    where: {
+      role: "PATIENT",
+      isActive: true,
+      deletedAt: null,
+      name: { not: null },
+      phone: { not: null },
+      id: { notIn: donors.flatMap((d) => d.userId ?? []) },
+    },
   });
   if (p) {
-    // Start clean: this patient may hold a donor form from an earlier run.
-    await prisma.bloodBankRequest.deleteMany({ where: { userId: p.id, fullName: { startsWith: "متبرع اختبار" } } });
     patient = { id: p.id, token: await signAccessToken({ sub: p.id, role: "PATIENT", partnerId: null, doctorProfileId: null }) };
   }
   const o = await prisma.user.findFirst({ where: { role: "OPERATIONS", isActive: true, deletedAt: null } });
@@ -132,6 +144,13 @@ describe("the public donor list (#53)", () => {
     // must still be workable.
     const { PATCH } = await import("@/app/api/blood-bank/[id]/route");
     expect((await PATCH(req(`/api/blood-bank/${id}`, ops, "PATCH", { status: "matched" }), ctx(id))).status).toBe(200);
+
+    // Closed after the donor was told: they must not go to the appointment.
+    const since = new Date();
+    expect((await PATCH(req(`/api/blood-bank/${id}`, ops, "PATCH", { status: "cancelled" }), ctx(id))).status).toBe(200);
+    const released = { userId: patient.id, title: "لم يعد تبرعك مطلوباً لهذا الطلب", createdAt: { gte: since } };
+    expect(await prisma.notification.count({ where: released })).toBe(1);
+    await prisma.notification.deleteMany({ where: { userId: patient.id, type: "blood_bank", createdAt: { gte: since } } });
   });
 });
 

@@ -8,6 +8,7 @@ import { parseQuery, serviceTypeSchema } from "@/lib/validation";
 import { liveComplex } from "@/server/services/complex-membership";
 import { sellsIn } from "@/server/services/channel-pool";
 import { searchPartnerIds } from "@/server/services/search-ids";
+import { publicPhone } from "@/lib/phone";
 
 /**
  * GET /api/public/partners — labs, pharmacies, radiology centres and complexes
@@ -137,7 +138,7 @@ export const GET = withPublic(async (req) => {
     id: p.id,
     name: p.name,
     type: p.type,
-    phone: p.phone,
+    phone: publicPhone(p.phone),
     location: p.governorate?.name ?? "",
     address: p.address ?? "",
     latitude: p.latitude,

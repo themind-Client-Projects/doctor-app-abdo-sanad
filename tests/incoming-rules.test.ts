@@ -107,6 +107,17 @@ describe("one step back, within five minutes, before the final notice (#11)", ()
     expect(v.allowed).toBe(false);
   });
 
+  it("does not take back «أرسلت» once the order is completed, even for the admin", () => {
+    const v = undoVerdict({
+      source: "order",
+      sourceStage: stageFromSource("order", "COMPLETED"),
+      isAdmin: true,
+      stamps: sent,
+      now: t0,
+    });
+    expect(v.allowed).toBe(false);
+  });
+
   it("does not undo progress made on another screen", () => {
     // Pressed استلمت here; the pharmacy then marked it ready on الوصفات. The
     // rung the work sits on is not this table's press, so there is nothing

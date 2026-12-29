@@ -52,7 +52,8 @@ class ReferralRaceError extends Error {
 
 const respondSchema = z
   .object({
-    status: referralStatusSchema.optional(),
+    /** Not `rejected`: a refusal needs its reason, and goes through /api/incoming. */
+    status: referralStatusSchema.exclude(["sent", "rejected"], { message: "حالة غير صالحة" }).optional(),
     /** The result, the confirmation — what came back. */
     resultSummary: z.string().trim().max(4000).optional(),
     attachments: attachmentsSchema.optional(),
@@ -272,7 +273,7 @@ export const PATCH = withAuth<Ctx>({ roles: ROLES.CLINICAL }, async (req, { para
     }
 
     // #28 — the recipient taking it up opens its order.
-    if (actor === "recipient" && current === "sent" && next !== undefined && next !== current) {
+    if (actor === "recipient" && current === "sent" && next !== undefined) {
       openedOrderId = await openReferralOrder(tx, id, identity.userId);
     }
 

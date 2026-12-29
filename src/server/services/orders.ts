@@ -1,9 +1,11 @@
 import { Prisma, type OrderSource, type OrderStatus, type ServiceType } from "@prisma/client";
 import { prisma, TX_OPTIONS } from "@/lib/prisma";
+import { formatCurrency } from "@/lib/format";
 import { ORDER_STATUS_LABELS } from "@/lib/labels";
 import { TIMELINE_STEPS, hasProvider, ladderOf, type LadderOrder, type TimelineStepCode } from "@/lib/order-ladder";
 import { quoteService, redeemCoupon } from "./pricing";
 import { settleOrder } from "./commission";
+import { notifyPartner } from "./partner-wallet";
 import { logAction } from "./audit";
 import { notifyPatient, orderChanged, type OrderEvent } from "./patient-notices";
 import { PROVIDER_SLOTS_IN_PRECEDENCE } from "@/lib/order-slots";
@@ -685,6 +687,15 @@ export async function completeOrder(params: {
         dueDate: new Date(now.getTime() + CASH_DUE_DAYS * 24 * 60 * 60 * 1000),
       },
     });
+    // Recorded for them by the call centre: they learn it now, not when it is late.
+    const holder = await tx.partner.findUnique({ where: { id: collector! }, select: { userId: true } });
+    if (holder && holder.userId !== params.actorId) {
+      await notifyPartner(tx, holder.userId, {
+        title: "سُجّل مبلغ نقدي بذمتك",
+        body: `${formatCurrency(order.totalAmount!.toString())} — طلب #${order.orderNumber.slice(-8)}، يُسلَّم للتطبيق خلال ${CASH_DUE_DAYS} أيام`,
+        type: "debt",
+      });
+    }
     if (params.actorId) {
       await logAction(
         {

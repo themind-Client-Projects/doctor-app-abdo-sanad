@@ -340,8 +340,11 @@ function formFor(role: Identity["role"], intake: Prisma.JsonValue | undefined) {
  * It serves the orders a nurse or driver sees as notices, so it keeps back the
  * same things until «موافق».
  */
-export async function asProviderSees<T extends { id: string; intake?: Prisma.JsonValue }>(identity: Identity, rows: T[]) {
-  if (rows.length === 0) return rows;
+export async function asProviderSees<T extends { id: string; patientPhone: string; intake?: Prisma.JsonValue }>(
+  identity: Identity,
+  rows: T[]
+): Promise<(Omit<T, "patientPhone"> & { patientPhone: string | null })[]> {
+  if (rows.length === 0) return [];
   const own = isProviderRole(identity.role) ? PROVIDER_SLOT[identity.role] : null;
   const yes = isFieldRole(identity.role) ? await acceptedOrderIds(identity, rows.map((r) => r.id)) : null;
   const blank = (r: T, keys: readonly string[]) => Object.fromEntries(keys.filter((k) => k in r && k !== own).map((k) => [k, null]));

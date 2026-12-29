@@ -288,6 +288,9 @@ export async function adjustByAdmin(params: {
   }
 }
 
+/** The owner's answer #43: a visit to the clinic is paid in cash at the clinic. */
+export const walletMayPay = (serviceType: string) => serviceType !== "IN_PERSON_CONSULT";
+
 /**
  * Pay for an order from the wallet, if the admin has switched electronic
  * deduction on.
@@ -314,7 +317,7 @@ export async function payOrderFromWallet(orderId: string) {
       serviceType: true,
     },
   });
-  if (!order?.totalAmount) return null;
+  if (!order?.totalAmount || !walletMayPay(order.serviceType)) return null;
   // Never charge twice for the same order.
   if (order.paymentStatus === "PAID") return null;
   const totalAmount = order.totalAmount;

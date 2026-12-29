@@ -400,12 +400,12 @@ export async function announceRefusal(orderId: string, partnerId: string, reason
  * The call centre stopped the order a doctor's request opened. The section
  * kept the request, linked to a cancelled order: it could go on working on it
  * and nobody would ever be billed. It comes back to «طلبات الأطباء», to be
- * placed again — which opens a new order — or closed there. Work already done
- * on it stays where it is.
+ * placed again — which opens a new order — or closed there. So does an «أخرى»
+ * request made into a service order. Work already done stays where it is.
  */
 export async function returnDocuments(tx: Tx, orderId: string) {
   const docs = await tx.prescription.findMany({
-    where: { orderId, kind: { in: Object.keys(SECTION) }, status: { notIn: ["draft", "cancelled"] }, deletedAt: null },
+    where: { orderId, kind: { in: [...Object.keys(SECTION), "OTHER"] }, status: { notIn: ["draft", "cancelled"] }, deletedAt: null },
     select: { id: true, recipientId: true, order: { select: { intake: true } } },
   });
   for (const doc of docs.filter((d) => madeFrom(d.order?.intake, d.id))) {

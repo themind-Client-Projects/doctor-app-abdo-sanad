@@ -5,6 +5,7 @@ import { CASH_DUE_DAYS, TIMELINE_STEPS, priceOrder } from "@/server/services/ord
 import { settleOrder } from "@/server/services/commission";
 import { formatCurrency } from "@/lib/format";
 import { withdrawable } from "@/server/services/request-orders";
+import { isBilledRecipient } from "@/server/services/referral-rules";
 import { orderChanged } from "./patient-notices";
 
 /**
@@ -31,7 +32,6 @@ import { orderChanged } from "./patient-notices";
  * that consultation as an appointment.
  */
 
-const BILLED_RECIPIENTS = ["LAB", "RADIOLOGY", "PHARMACY"] as const;
 const SLOT = {
   LAB: "assignedLabId",
   RADIOLOGY: "assignedRadiologyId",
@@ -88,7 +88,7 @@ async function load(tx: Prisma.TransactionClient, referralId: string): Promise<B
   }) as Promise<Billable | null>;
 }
 
-const billable = (r: Billable) => (BILLED_RECIPIENTS as readonly string[]).includes(r.toPartner.type);
+const billable = (r: Billable) => isBilledRecipient(r.toPartner.type);
 
 /**
  * «استلمت» — open the order. Inside the caller's transaction, so the referral

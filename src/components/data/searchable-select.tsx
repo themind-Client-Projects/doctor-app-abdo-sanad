@@ -93,7 +93,10 @@ export function SearchableSelect({
   }, [open, close]);
 
   useEffect(() => {
-    if (open) inputRef.current?.focus();
+    if (!open) return;
+    inputRef.current?.focus();
+    // In a short sheet on a phone the list opened behind the footer.
+    listRef.current?.parentElement?.scrollIntoView({ block: "nearest" });
   }, [open]);
 
   // Keep the highlighted option visible while arrowing through a long list.
@@ -178,7 +181,7 @@ export function SearchableSelect({
       </button>
 
       {open ? (
-        <div className="absolute z-50 mt-1 w-full overflow-hidden rounded-xl border border-border bg-card shadow-lg">
+        <div className="absolute z-50 mt-1 w-full scroll-mb-24 overflow-hidden rounded-xl border border-border bg-card shadow-lg md:scroll-mb-4">
           <div className="relative border-b border-border">
             <Search
               size={14}

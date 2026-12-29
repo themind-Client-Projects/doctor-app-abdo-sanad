@@ -14,7 +14,6 @@ import type { Channel } from "@/hooks/use-storefront";
 import { LoadError } from "@/components/shared/load-error";
 import { BOOKING_DAYS, freeSlots, hoursOn } from "@/lib/doctor-slots";
 import { normalizePhone } from "@/lib/phone";
-import { toast } from "sonner";
 
 interface Doctor {
   /** `DoctorProfile.id` — what `Appointment.doctorId` references. */
@@ -355,10 +354,6 @@ export function DoctorBookingDrawer({
         invalidate('/api/v1/me/appointments');
       },
       onError: (error) => {
-        // The server's own sentence — «أكمل اسمك ورقم هاتفك قبل الحجز»,
-        // «الرصيد غير كافٍ», «مقدم الخدمة لا يقدم هذه الخدمة» — not a green
-        // check mark.
-        toast.error(error.message);
         // «محجوز» or «تغيّر السعر»: the drawer was still showing the slot and
         // the fee the server had just refused.
         void refetchProfile();
@@ -766,9 +761,11 @@ export function DoctorBookingDrawer({
               <DrawerFooter className="p-0 flex flex-col gap-2">
                 {step === 'payment' && !eDeduction ? (
                   <p className="text-xs text-gray-500 leading-relaxed text-center pb-1">
-                    {eBooking
-                      ? 'سيتم تأكيد حجزك مباشرة، والدفع عند الوصول.'
-                      : 'سيصلك اتصال من موظف التطبيق لتأكيد الموعد والدفع.'}
+                    {!eBooking
+                      ? 'سيصلك اتصال من موظف التطبيق لتأكيد الموعد والدفع.'
+                      : serviceType === 'ONLINE_CONSULT'
+                        ? 'سيتم تأكيد حجزك مباشرة، ويتواصل معك موظف التطبيق للدفع قبل الاستشارة.'
+                        : 'سيتم تأكيد حجزك مباشرة، والدفع عند الوصول.'}
                   </p>
                 ) : null}
                 {step === 'select_time' ? (

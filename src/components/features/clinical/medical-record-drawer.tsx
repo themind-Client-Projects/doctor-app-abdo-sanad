@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { HeartPulse, Stethoscope } from "lucide-react";
 import { useAllRows } from "@/hooks/use-all-rows";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
@@ -95,11 +95,22 @@ export function MedicalRecordDrawer({
   const [medications, setMedications] = useState<string[]>([]);
   const [doctorId, setDoctorId] = useState("");
 
+  // The form is filled from an answer asked for NOW. Filled from the copy kept
+  // in memory, it held the file as it was before the last save, and saving again
+  // erased what had just been added — a penicillin allergy, for one.
+  const [freshFor, setFreshFor] = useState<string | null>(null);
+  useEffect(() => {
+    if (open && patientId) void refetch().then(() => setFreshFor(patientId));
+  }, [open, patientId, refetch]);
+
   // Closing forgets the draft, so reopening always re-seeds from the row —
   // the same guard the referral dialogs carry.
-  if (!open && loadedFor !== null) setLoadedFor(null);
+  if (!open && (loadedFor !== null || freshFor !== null)) {
+    setLoadedFor(null);
+    setFreshFor(null);
+  }
 
-  if (open && patientId && loadedFor !== patientId && data) {
+  if (open && patientId && loadedFor !== patientId && freshFor === patientId && data && !error) {
     setLoadedFor(patientId);
     setHistory(data.medicalHistory ?? "");
     setChronic(asLines(data.chronicDiseases));
@@ -117,7 +128,7 @@ export function MedicalRecordDrawer({
           chronicDiseases: chronic,
           allergies,
           currentMedications: medications,
-          ...(doctorId ? { treatingDoctorId: doctorId } : {}),
+          treatingDoctorId: doctorId || null,
         }),
       }),
     {

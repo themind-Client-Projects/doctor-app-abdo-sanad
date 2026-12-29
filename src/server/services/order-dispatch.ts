@@ -461,6 +461,28 @@ async function tellPatient(order: Row, title: string) {
 
 /* --------------------------------- assign --------------------------------- */
 
+const MOVING = ["IN_TRANSIT", "ARRIVED", "IN_PROGRESS"] as const satisfies readonly OrderStatus[];
+
+/**
+ * What the dispatch board works on: orders nobody has set out for, and those on
+ * the move whose lab or pharmacy refused and was not replaced.
+ */
+export async function dispatchable(): Promise<Prisma.OrderWhereInput> {
+  const moving = await prisma.order.findMany({
+    where: { status: { in: [...MOVING] }, deletedAt: null },
+    select: { id: true, ...Object.fromEntries(PROVIDER_SLOTS_IN_PRECEDENCE.map((s) => [s, true])) } as Record<"id" | ProviderSlot, true>,
+  });
+  const byId = new Map(moving.map((o) => [o.id, o]));
+  const refusals = await prisma.incomingWork.findMany({
+    where: { sourceType: "order", sourceId: { in: [...byId.keys()] }, rejectedAt: { not: null } },
+    select: { sourceId: true, partner: { select: { type: true } } },
+  });
+  const short = refusals.filter((r) => byId.get(r.sourceId)![PROVIDER_SLOT[r.partner.type as ProviderRole]] === null);
+  return {
+    OR: [{ status: { in: ["ACCEPTED", "ASSIGNED", "DELAYED"] } }, { id: { in: short.map((r) => r.sourceId) } }],
+  };
+}
+
 const APPOINTMENT_FOR: Partial<Record<ServiceType, "IN_PERSON" | "ONLINE">> = {
   IN_PERSON_CONSULT: "IN_PERSON",
   ONLINE_CONSULT: "ONLINE",
@@ -529,7 +551,13 @@ export async function assignProvider(params: {
 
   const done = await withOrder(params.orderId, async (tx, order) => {
     if (order.status === "NEW") throw new OrderError("INVALID_TRANSITION", "اقبل الطلب أولاً ثم عيّن المنفّذ");
-    allowed(order, ["ACCEPTED", "ASSIGNED", "DELAYED"], "لا يمكن تعيين منفّذ لهذا الطلب");
+    // A lab may refuse after the nurse set out. Its empty place can be filled
+    // while she goes on; changing someone at work needs «تعليق» first.
+    const moving = (MOVING as readonly OrderStatus[]).includes(order.status);
+    if (!moving) allowed(order, ["ACCEPTED", "ASSIGNED", "DELAYED"], "لا يمكن تعيين منفّذ لهذا الطلب");
+    else if (order[column] !== null) {
+      throw new OrderError("INVALID_TRANSITION", "بدأ العمل على هذا الطلب — علّقه أولاً لتغيير منفّذه");
+    }
     // Decided above on what was read then.
     if (order.paymentStatus !== before.paymentStatus || PROVIDER_SLOTS_IN_PRECEDENCE.some((s) => order[s] !== before[s])) {
       throw new OrderError("INVALID_TRANSITION", RACED);
@@ -581,7 +609,7 @@ export async function assignProvider(params: {
       where: { id: order.id },
       data: {
         [column]: partner.id,
-        status: restart || order.status !== "DELAYED" ? "ASSIGNED" : await statusBeforeHold(tx, order),
+        status: moving ? order.status : restart || order.status !== "DELAYED" ? "ASSIGNED" : await statusBeforeHold(tx, order),
         operationsEmployeeId: ownedBy(order, params.actorId),
         ...(slot ? { notes: [slotNote(slot.date, slot.time), order.notes].filter(Boolean).join(" — ") } : {}),
       },

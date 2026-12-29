@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { PROVIDER_SLOTS_IN_PRECEDENCE } from "@/lib/order-slots";
+import { MEMBERSHIP_PAYMENT_TEXT, MEMBERSHIP_REFUND_TEXT } from "@/server/services/membership";
 
 /**
  * The owner's money and rankings — ONE definition, read by الرئيسية and التقارير.
@@ -63,11 +64,7 @@ export async function settledMoney(period: Period) {
              SUM(s."totalAmount") AS revenue, COUNT(*)::int AS orders
       FROM "OrderSettlement" s
       WHERE ${settledIn(period)} GROUP BY 1 ORDER BY 1`,
-    prisma.membership.aggregate({
-      where: bought ? { createdAt: bought } : {},
-      _sum: { pricePaid: true },
-      _count: true,
-    }),
+    Promise.all([prisma.membership.count({ where: bought ? { createdAt: bought } : {} }), packagesReceived(period)]),
   ]);
 
   return {
@@ -77,8 +74,36 @@ export async function settledMoney(period: Period) {
     byService: moneyRows(byService),
     byChannel: moneyRows(byChannel),
     byDay: moneyRows(byDay),
-    packages: { sold: packages._count, revenue: Number(packages._sum.pricePaid ?? 0) },
+    packages: { sold: packages[0], revenue: Number(packages[1]) },
   };
+}
+
+/**
+ * What packages brought in, from the patients' ledger: a refund on «إنهاء» comes
+ * back out of it, and a renewal counts in the month it was paid. The price on
+ * the membership's row shows neither, so the home page and the reports named a
+ * larger figure than «العضويات» did.
+ */
+export async function packagesReceived(period: Period): Promise<Prisma.Decimal> {
+  const createdAt = periodWhere(period);
+  // Limited to patients who hold or held a membership.
+  const where = {
+    wallet: { user: { memberships: { some: {} } } },
+    orderId: null,
+    ...(createdAt ? { createdAt } : {}),
+  } satisfies Prisma.PatientTransactionWhereInput;
+  const [paid, refunded] = await Promise.all([
+    prisma.patientTransaction.aggregate({
+      where: { ...where, type: "DEBIT", description: { startsWith: MEMBERSHIP_PAYMENT_TEXT } },
+      _sum: { amount: true },
+    }),
+    prisma.patientTransaction.aggregate({
+      where: { ...where, type: "CREDIT", reason: "REFUND", description: { startsWith: MEMBERSHIP_REFUND_TEXT } },
+      _sum: { amount: true },
+    }),
+  ]);
+  const zero = new Prisma.Decimal(0);
+  return (paid._sum.amount ?? zero).minus(refunded._sum.amount ?? zero);
 }
 
 /** What a partner took home from settled orders — reversed ones excluded. */

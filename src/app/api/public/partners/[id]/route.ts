@@ -9,6 +9,7 @@ import { parseQuery } from "@/lib/validation";
 import { PARTNER_NOT_FOUND } from "@/lib/partner-not-found";
 import { sellsIn } from "@/server/services/channel-pool";
 import { readPartnerRating } from "@/server/services/partner-rating";
+import { publicPhone } from "@/lib/phone";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -83,7 +84,7 @@ export const GET = withPublic<Ctx>(async (req, { params }) => {
       type: p.type,
       // #54 — the location photos and price list, once the admin approved them.
       media: await providerMedia(p.id),
-      phone: p.phone,
+      phone: publicPhone(p.phone),
       location: p.governorate?.name ?? "",
       address: p.address ?? "",
       latitude: p.latitude,

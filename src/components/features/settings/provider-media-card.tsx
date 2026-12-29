@@ -90,7 +90,7 @@ export function ProviderMediaCard() {
         <p className="text-sm text-muted-foreground">تظهر في تطبيق المرضى بعد اعتمادها من الإدارة</p>
       </div>
       {!isLoading && !ready ? (
-        <Notice>رفع الصور غير مفعّل بعد — يُفعَّل عند إضافة مفتاح التخزين.</Notice>
+        <Notice>رفع الصور غير متاح حالياً — سنفعّله قريباً.</Notice>
       ) : null}
       {problem ? <p className="text-sm text-destructive">{problem}</p> : null}
       {error ? <p className="text-sm text-destructive">تعذّر التحميل</p> : null}

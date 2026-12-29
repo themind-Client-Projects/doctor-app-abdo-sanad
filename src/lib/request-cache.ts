@@ -247,7 +247,11 @@ export function load(
 }
 
 /**
- * Mark keys stale so the next read goes to the network.
+ * Mark keys stale, and read again the ones that are on screen.
+ *
+ * Marking alone reached only what mounted later: the header's wallet chip kept
+ * the balance from before a refund, and the bottom bar its unread number, for
+ * as long as the patient stayed in the app — both are mounted once.
  *
  * `prefix` matches the start of the key, which is the URL — so
  * `invalidate("/api/orders")` covers every query string over that resource.
@@ -261,7 +265,17 @@ export function invalidate(prefix?: string): void {
     entry.stale = true;
     entry.generation += 1;
   }
+  // Once, after every `invalidate` of the same write: three calls that cover
+  // one key are one request.
+  if (reloadQueued) return;
+  reloadQueued = true;
+  queueMicrotask(() => {
+    reloadQueued = false;
+    for (const [key, entry] of cache) if (entry.stale && entry.listeners.size > 0) void load(key);
+  });
 }
+
+let reloadQueued = false;
 
 /** Drop everything, data included — for a sign-out, where staleness is not the
  *  issue but the previous user's data sitting in memory is. */

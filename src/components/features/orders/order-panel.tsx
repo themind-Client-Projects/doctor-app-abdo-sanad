@@ -95,7 +95,7 @@ export function OrderPanel({ orderId, onChanged }: { orderId: string; onChanged:
     );
   }
 
-  const can = allowedActions(order.status);
+  const can = allowedActions(order);
   const busy = actions.isPending;
   const open = (kind: NonNullable<OrderDialog>["kind"]) => () => setDialog({ kind, order });
   const providers = providersOf(order);
@@ -130,6 +130,11 @@ export function OrderPanel({ orderId, onChanged }: { orderId: string; onChanged:
               الخطوات السابقة.
             </Banner>
           )
+        ) : null}
+        {order.visit === "missed" ? (
+          <Banner tone="danger" title="لم يحضر المريض">
+            سجّل الطبيب عدم الحضور — ألغِ الطلب{order.paymentStatus === "PAID" ? " ليُسترجع المبلغ" : ""}، أو اتفق مع المريض على موعد جديد.
+          </Banner>
         ) : null}
         {order.visit === "passed" ? (
           <Banner tone="warning" title="مضى وقت الموعد">

@@ -185,9 +185,13 @@ export async function quoteService(params: {
       // negative discountTotal.
       total = D.min(floor, base);
       discount = base.minus(total);
-      minimumApplied = true;
+      minimumApplied = winner.amount.greaterThan(discount);
     }
   }
+
+  // What the patient really got: the floor may have taken part of it, or all.
+  const from = (source: DiscountSource) => (winner.source === source ? discount : new D(0));
+  const won = discount.greaterThan(0) ? winner.source : null;
 
   return {
     serviceType,
@@ -196,15 +200,16 @@ export async function quoteService(params: {
     totalAmount: total,
     currency: "IQD",
     // Only the discount that was taken is reported — and only a coupon that was
-    // taken is redeemed, so one beaten by a larger discount is still unused.
+    // taken is redeemed, so one beaten by a larger discount, or by the least
+    // the provider's contract allows, is still unused.
     appliedCoupon:
-      coupon && winner.source === "coupon" ? { id: coupon.id, code: coupon.code, maxUses: coupon.maxUses } : null,
+      coupon && won === "coupon" ? { id: coupon.id, code: coupon.code, maxUses: coupon.maxUses } : null,
     couponBeaten: coupon !== null && winner.source !== "coupon",
-    couponDiscount: winner.source === "coupon" ? winner.amount : new D(0),
-    membershipDiscount: winner.source === "membership" ? winner.amount : new D(0),
-    membershipPercent: winner.source === "membership" ? membershipRate : new D(0),
-    appliedCampaign: campaign && winner.source === "campaign" ? { id: campaign.id, name: campaign.name } : null,
-    campaignDiscount: winner.source === "campaign" ? winner.amount : new D(0),
+    couponDiscount: from("coupon"),
+    membershipDiscount: from("membership"),
+    membershipPercent: won === "membership" ? membershipRate : new D(0),
+    appliedCampaign: campaign && won === "campaign" ? { id: campaign.id, name: campaign.name } : null,
+    campaignDiscount: from("campaign"),
     minimumApplied,
   };
 }

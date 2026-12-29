@@ -23,6 +23,10 @@ const bodySchema = z
   })
   .strict();
 
+/** A refusal that names its field, so a form can put the words beside it. */
+const refuseField = (field: string, message: string, requestId?: string) =>
+  fail(ErrorCode.VALIDATION_FAILED, 400, message, { requestId, details: [{ field, code: "custom", message }] });
+
 export const PATCH = withAuth({}, async (req, _ctx, identity) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
   const input = await parseBody(req, bodySchema);
@@ -42,26 +46,17 @@ export const PATCH = withAuth({}, async (req, _ctx, identity) => {
     const areas = Array.isArray(gov.areas) ? (gov.areas as string[]) : [];
     if (areas.length > 0) {
       if (!input.area) {
-        return fail(ErrorCode.VALIDATION_FAILED, 400, `اختر المنطقة داخل ${gov.name}`, {
-          requestId,
-        });
+        return refuseField("area", `اختر المنطقة داخل ${gov.name}`, requestId);
       }
       if (!areas.includes(input.area)) {
-        return fail(ErrorCode.VALIDATION_FAILED, 400, `المنطقة لا تتبع ${gov.name}`, {
-          requestId,
-        });
+        return refuseField("area", `المنطقة لا تتبع ${gov.name}`, requestId);
       }
     } else if (input.area) {
       // The governorate defines NO areas, so any area sent with it is wrong.
       // Without this branch the check was skipped entirely and "الكرخ" saved
       // happily against البصرة — the exact mismatch the validation exists to
       // stop, passing through the one door it did not cover.
-      return fail(
-        ErrorCode.VALIDATION_FAILED,
-        400,
-        `${gov.name} لا تحتوي على مناطق محددة`,
-        { requestId }
-      );
+      return refuseField("area", `${gov.name} لا تحتوي على مناطق محددة`, requestId);
     }
   }
 
@@ -76,7 +71,7 @@ export const PATCH = withAuth({}, async (req, _ctx, identity) => {
     //    below could both be walked straight past with a reformatted number.
     phone = normalizePhone(input.phone) ?? undefined;
     if (!phone) {
-      return fail(ErrorCode.VALIDATION_FAILED, 400, "رقم هاتف غير صالح", { requestId });
+      return refuseField("phone", "رقم هاتف غير صالح", requestId);
     }
 
     const current = await prisma.user.findUnique({

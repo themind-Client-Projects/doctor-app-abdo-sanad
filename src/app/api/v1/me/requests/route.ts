@@ -67,7 +67,9 @@ export const POST = withAuth({}, async (req, _ctx, identity) => {
       status: "NEW",
       source: input.source,
       governorateId: input.governorateId ?? patient.governorateId,
-      area: input.area ?? patient.area,
+      // The saved area belongs to the saved governorate: with another one chosen,
+      // the call centre read «البصرة · الكرادة».
+      area: input.area ?? (!input.governorateId || input.governorateId === patient.governorateId ? patient.area : null),
       address: input.address ?? null,
       notes: input.notes ?? null,
       intake: (input.intake ?? undefined) as Prisma.InputJsonValue | undefined,

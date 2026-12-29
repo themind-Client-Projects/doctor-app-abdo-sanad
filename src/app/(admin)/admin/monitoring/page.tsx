@@ -125,7 +125,7 @@ export default function MonitoringPage() {
             </p>
           </section>
 
-          <div className="grid gap-4 lg:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             <section className="rounded-2xl border border-border bg-card p-4">
               <h2 className="mb-3 text-sm font-semibold text-foreground">آخر الأخطاء</h2>
               {data.errors.latest.length ? (
@@ -139,7 +139,7 @@ export default function MonitoringPage() {
                         <span className="shrink-0 text-xs text-muted-foreground">{formatRelative(e.at)}</span>
                       </div>
                       {/* The technical text, for whoever fixes it. */}
-                      <p className="mt-0.5 break-words text-start font-mono text-[11px] text-muted-foreground" dir="ltr">
+                      <p className="mt-0.5 break-all text-start font-mono text-[11px] text-muted-foreground" dir="ltr">
                         {e.message}
                         {e.requestId ? ` #${e.requestId.slice(0, 8)}` : ""}
                       </p>

@@ -11,9 +11,11 @@ import {
   TAXI_VEHICLES,
   TRIP_TYPE_LABELS,
 } from "@/lib/choices";
+import { BLOOD_REQUEST_STATUS } from "@/lib/blood-donor";
 import * as labels from "@/lib/labels";
 import { TIMELINE_STEPS } from "@/lib/order-ladder";
 import { FIELD_DECLINE_REASONS } from "@/server/services/field-work";
+import { BENEFIT_STATE_LABELS } from "@/server/services/membership";
 import {
   FIELD_SERVICE_REQUEST_LABELS,
   PRESCRIPTION_KIND_LABELS,
@@ -48,6 +50,9 @@ const VOCABULARY = {
     partnerStatus: labels.PARTNER_STATUS_LABELS,
     serviceStatus: labels.SERVICE_STATUS_LABELS,
     bloodType: labels.BLOOD_TYPE_LABELS,
+    bloodRequestStatus: BLOOD_REQUEST_STATUS,
+    /** A benefit that is not AVAILABLE is not included in the plan. */
+    benefitState: BENEFIT_STATE_LABELS,
     tripType: TRIP_TYPE_LABELS,
     prescriptionKind: PRESCRIPTION_KIND_LABELS,
     prescriptionRoute: ROUTE_LABELS,
@@ -65,6 +70,7 @@ const VOCABULARY = {
     incomingSource: labels.INCOMING_SOURCE_LABELS,
     incomingRejectReason: labels.INCOMING_REJECT_REASON_LABELS,
     fieldDeclineReason: FIELD_DECLINE_REASONS,
+    fieldTaskStatus: labels.FIELD_TASK_LABELS,
   },
   choices: {
     homeCareServices: Object.entries(HOME_CARE_SERVICES).map(([code, s]) => ({ code, ...s })),

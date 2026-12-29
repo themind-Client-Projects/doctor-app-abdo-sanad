@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
+import { useGovernorates } from "@/hooks/use-governorates";
 import type { Decision, useOrderActions } from "@/hooks/use-order-actions";
 import { useRole } from "@/hooks/use-role";
 import { Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
@@ -252,10 +253,7 @@ function EditOrderDialog({ order, actions, onClose }: Props) {
   });
   const set = (key: keyof typeof form) => (e: { target: { value: string } }) =>
     setForm((f) => ({ ...f, [key]: e.target.value }));
-  const { data: governorates } = useDashboardData<{ id: string; name: string }[]>({
-    url: "/api/governorates",
-    staleTime: 10 * 60_000,
-  });
+  const governorates = useGovernorates(order.governorateId);
 
   const submit = async () => {
     const before: typeof form = {

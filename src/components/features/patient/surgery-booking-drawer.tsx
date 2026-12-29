@@ -2,7 +2,6 @@
 
 import { useState } from 'react';
 import { Check, Syringe, Info } from 'lucide-react';
-import { toast } from 'sonner';
 import { Drawer, DrawerClose, DrawerContent, DrawerFooter, DrawerHeader, DrawerTitle } from '@/components/ui/drawer';
 import { Button } from '@/components/ui/button';
 import { useDashboardData } from '@/hooks/use-dashboard-data';
@@ -98,7 +97,6 @@ export function SurgeryBookingDrawer({ open, onOpenChange, channel = 'DIRECT' }:
         setReference(r.orderNumber);
         invalidate('/api/v1/me');
       },
-      onError: (e) => toast.error(e.message),
     }
   );
 

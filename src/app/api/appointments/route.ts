@@ -171,6 +171,12 @@ export const POST = withAuth(
     // but the request itself took a suspended doctor, or last Tuesday at 03:00.
     const patientBooking = identity.role === "PATIENT";
     if (patientBooking) {
+      // As every other booking asks. Google gives no phone number, so a patient
+      // who skipped the form held a confirmed visit nobody could ring about.
+      const patient = await prisma.user.findUnique({ where: { id: resolvedPatientId }, select: { name: true, phone: true } });
+      if (!patient?.name || !patient.phone) {
+        return fail(ErrorCode.BUSINESS_RULE_VIOLATION, 422, "أكمل اسمك ورقم هاتفك قبل الحجز", { requestId });
+      }
       try {
         await assertBookable({
           doctorId: input.doctorId,

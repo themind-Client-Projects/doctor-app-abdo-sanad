@@ -1,15 +1,16 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Image from 'next/image';
-import { Car, MapPin, ChevronRight, Check, CheckCircle2, Wallet, Navigation, Bus, ChevronDown } from 'lucide-react';
+import { Banknote, Car, MapPin, ChevronRight, Check, CheckCircle2, Wallet, Navigation, Bus, ChevronDown } from 'lucide-react';
 import { FlexibleHeader } from '@/components/shared/flexible-header';
 import { useAuthGuard } from '@/hooks/use-auth-guard';
 import { useMe } from '@/hooks/use-me';
 import { LoadError } from '@/components/shared/load-error';
 import { useFeatureFlags } from '@/hooks/use-feature-flags';
 import { formatNumber } from '@/lib/format';
+import { clearDraft, readDraft, saveDraft } from '@/lib/form-draft';
 import { useDashboardData } from '@/hooks/use-dashboard-data';
 import { apiFetch, useMutation } from '@/hooks/use-mutation';
 import { invalidate } from '@/lib/request-cache';
@@ -38,6 +39,22 @@ import { Button } from '@/components/ui/button';
 const MAX_PASSENGERS = 20;
 
 const TRIP_TYPE = { 'one-way': 'ONE_WAY', return: 'RETURN', 'round-trip': 'ROUND_TRIP' } as const;
+
+/** The form as a guest left it at «سجّل الدخول». */
+const DRAFT = 'taxi-draft';
+type TaxiDraft = {
+  tripType: keyof typeof TRIP_TYPE;
+  governorateId: string;
+  pickup: string;
+  landmark: string;
+  destGovernorateId: string;
+  destination: string;
+  destLandmark: string;
+  vehicleType: 'taxi' | 'bus';
+  passengers: string;
+  subscription: 'none' | 'weekly' | 'monthly';
+  withNurse: boolean;
+};
 
 export default function TaxiServicePage() {
   const router = useRouter();
@@ -107,6 +124,8 @@ export default function TaxiServicePage() {
   const nurseEnabled = isEnabled('taxi.nursing_addon');
   // The admin sets the price; the client never invents one.
   const nursePrice = valueOf('taxi.nursing_addon') ?? 0;
+  // The owner's switch, as the server reads it: off, the ride is paid to the driver.
+  const fromWallet = isEnabled('booking.electronic_deduction');
   const [paymentDrawerOpen, setPaymentDrawerOpen] = useState(false);
   const [bookingConfirmed, setBookingConfirmed] = useState(false);
 
@@ -130,7 +149,25 @@ export default function TaxiServicePage() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const { ensureSignedIn } = useAuthGuard();
+  const { isSignedIn, isLoading: checkingSession, ensureSignedIn } = useAuthGuard();
+
+  // Back from sign-in: the ride is where it was left.
+  useEffect(() => {
+    const draft = readDraft<TaxiDraft>(DRAFT);
+    if (!draft) return;
+    setTripType(draft.tripType);
+    setPickedGovernorateId(draft.governorateId);
+    setPickupLocation(draft.pickup);
+    setLandmark(draft.landmark);
+    setDestGovernorateId(draft.destGovernorateId);
+    setDestination(draft.destination);
+    setDestLandmark(draft.destLandmark);
+    setVehicleType(draft.vehicleType);
+    setPassengers(draft.passengers);
+    setSubscription(draft.subscription);
+    setWithNurse(draft.withNurse);
+    setStep(2);
+  }, []);
 
   const roundTrip = tripDirection === 'ROUND_TRIP';
 
@@ -144,6 +181,12 @@ export default function TaxiServicePage() {
   const handleRequestRide = () => {
     // The next screen takes payment, so the gate belongs here — not after
     // someone has reviewed a fare they cannot actually pay.
+    if (!isSignedIn && !checkingSession) {
+      saveDraft(DRAFT, {
+        tripType, governorateId: pickupGovernorateId, pickup: pickupLocation, landmark, destGovernorateId,
+        destination, destLandmark, vehicleType, passengers, subscription, withNurse,
+      } satisfies TaxiDraft);
+    }
     ensureSignedIn(() => setPaymentDrawerOpen(true));
   };
 
@@ -176,7 +219,7 @@ export default function TaxiServicePage() {
           serviceType: 'TAXI',
           providerId: driver.id,
           source: 'DIRECT',
-          payFromWallet: true,
+          payFromWallet: fromWallet,
           // The pickup landmark was collected and then dropped; it now rides
           // with the pickup address the driver reads.
           governorateId: pickupGovernorateId || undefined,
@@ -208,9 +251,9 @@ export default function TaxiServicePage() {
           paymentError: r.paymentError,
         });
         setBookingConfirmed(true);
+        clearDraft(DRAFT);
         invalidate('/api/v1/me');
       },
-      onError: (e) => toast.error(e.message),
     }
   );
 
@@ -533,7 +576,7 @@ export default function TaxiServicePage() {
         <DrawerContent className="max-h-[90vh]">
           <div className="mx-auto w-full max-w-md flex flex-col h-full">
             <DrawerHeader className="text-right px-5">
-              <DrawerTitle className="text-2xl font-extrabold">تأكيد الطلب والدفع</DrawerTitle>
+              <DrawerTitle className="text-2xl font-extrabold">{fromWallet ? 'تأكيد الطلب والدفع' : 'تأكيد الطلب'}</DrawerTitle>
             </DrawerHeader>
 
             <div className="px-5 py-2">
@@ -557,8 +600,10 @@ export default function TaxiServicePage() {
                   ) : null}
                   {outcome?.paymentError ? (
                     <p className="text-xs font-bold text-amber-600 mt-2">
-                      تم تسجيل الطلب، لكن الدفع من المحفظة لم يتم: {outcome.paymentError}
+                      لم يتم الدفع من المحفظة: {outcome.paymentError}. ادفع للسائق نقداً.
                     </p>
+                  ) : outcome && !outcome.paid ? (
+                    <p className="text-sm text-gray-500 mt-1">الدفع نقداً للسائق.</p>
                   ) : null}
                   {outcome?.orderNumber ? (
                     <p className="text-[10px] text-gray-400 mt-2 font-mono" dir="ltr">{outcome.orderNumber}</p>
@@ -600,12 +645,13 @@ export default function TaxiServicePage() {
                   <div className="bg-blue-50/50 border border-blue-100 rounded-2xl p-4">
                     <div className="flex items-center justify-between mb-2">
                       <div className="flex items-center gap-2">
-                        <Wallet className="w-5 h-5 text-blue-600" />
-                        <span className="font-bold text-gray-800">الدفع عبر المحفظة</span>
+                        {fromWallet ? <Wallet className="w-5 h-5 text-blue-600" /> : <Banknote className="w-5 h-5 text-blue-600" />}
+                        <span className="font-bold text-gray-800">{fromWallet ? 'الدفع عبر المحفظة' : 'الدفع نقداً للسائق'}</span>
                       </div>
                     </div>
                     <p className="text-xs text-gray-500 text-right leading-relaxed">
-                      سيتم استقطاع مبلغ <span className="font-bold text-gray-800">{total === null ? '—' : formatNumber(total)} د.ع</span> من محفظتك.
+                      {fromWallet ? 'سيتم استقطاع مبلغ' : 'تدفع'} <span className="font-bold text-gray-800">{total === null ? '—' : formatNumber(total)} د.ع</span>{' '}
+                      {fromWallet ? 'من محفظتك.' : 'للسائق عند الرحلة.'}
                     </p>
                   </div>
                 </div>
@@ -619,7 +665,7 @@ export default function TaxiServicePage() {
                   disabled={booking}
                   onClick={() => void confirmPayment()}
                 >
-                  {booking ? 'جاري التأكيد...' : 'تأكيد واستقطاع من المحفظة'}
+                  {booking ? 'جاري التأكيد...' : fromWallet ? 'تأكيد واستقطاع من المحفظة' : 'تأكيد الطلب'}
                 </Button>
                 <DrawerClose asChild>
                   <Button variant="outline" className="w-full py-6 rounded-xl font-bold mt-2">

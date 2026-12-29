@@ -89,6 +89,9 @@ describe("«انتهت الزيارة — جاهز للإكمال»", () => {
     expect(visitState({ status: "COMPLETED", appointment }, now)).toBeNull();
     expect(visitState({ status: "ASSIGNED", appointment: null }, now)).toBeNull();
   });
+  it("tells the call centre the patient did not come", () => {
+    expect(visitState({ status: "ASSIGNED", appointment: { ...appointment, status: "no_show" } }, now)).toBe("missed");
+  });
   it("does not claim a visit happened because its time passed", () => {
     expect(visitState({ status: "ASSIGNED", appointment: { ...appointment, status: "scheduled" } }, now)).toBe("passed");
   });

@@ -97,7 +97,11 @@ export const POST = withAuth<Ctx>({ roles: ROLES.STAFF }, async (req, { params }
     }
     const matches = await bcrypt.compare(currentPassword, target.passwordHash);
     if (!matches) {
-      return fail(ErrorCode.FORBIDDEN, 403, "كلمة المرور الحالية غير صحيحة", { requestId });
+      // 400, not 403: a client reads 403 as «this is not yours to do».
+      return fail(ErrorCode.VALIDATION_FAILED, 400, "كلمة المرور الحالية غير صحيحة", {
+        requestId,
+        details: [{ field: "currentPassword", code: "custom", message: "غير صحيحة" }],
+      });
     }
   }
 

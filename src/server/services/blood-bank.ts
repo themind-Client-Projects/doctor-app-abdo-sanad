@@ -217,6 +217,11 @@ export async function bloodNotices(before: BloodRow, after: BloodRow) {
         draw ?? "سيتصل بك مركز الاتصال لتحديد الموعد"
       );
     }
+    // He was told a time and would have gone to it.
+    if (before.donorId && before.status === "matched" && (donorChanged || after.status === "cancelled")) {
+      const released = await prisma.bloodBankRequest.findUnique({ where: { id: before.donorId }, select: { userId: true } });
+      say(released?.userId, "لم يعد تبرعك مطلوباً لهذا الطلب", "شكراً لك — لا حاجة للحضور إلى موعد التبرع");
+    }
   }
   if (out.length === 0) return;
   // The change is saved either way; an unsent notice must not undo it.

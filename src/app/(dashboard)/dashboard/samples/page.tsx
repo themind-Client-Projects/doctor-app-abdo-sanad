@@ -18,12 +18,14 @@ import {
 } from "@/components/features/clinical/result-rows";
 import { PipelineStrip, StagePill } from "@/components/data/status-pipeline";
 import { ServerFilterBar } from "@/components/data/server-filter-bar";
+import { OrderRequestDetails } from "@/components/features/orders/order-request-details";
 import { NextStageButton } from "@/components/features/clinical/next-stage-button";
 import { PatientCell } from "@/components/features/clinical/patient-cell";
 import { useServerFilters } from "@/hooks/use-server-filters";
 import { useWorklist } from "@/hooks/use-worklist";
 import { LAB_SENT, LAB_STAGES, type NextRung } from "@/lib/clinical-stages";
-import { formatDateTime } from "@/lib/format";
+import { formatDateTime, withRefs } from "@/lib/format";
+import { localPhone } from "@/lib/phone";
 
 // ─────────────────────────────────────────────────────────────
 // عينات المختبر — the lab's own worklist.
@@ -68,6 +70,8 @@ type OpenOrder = {
   orderNumber: string;
   patientName: string;
   patientPhone: string;
+  notes: string | null;
+  intake: unknown;
 };
 
 /** Assigned but not finished — what the lab is actually holding right now. */
@@ -245,6 +249,12 @@ function ReceiveDialog({
     url: "/api/orders",
     params: { limit: "100", status: OPEN_ORDER_STATUSES },
   });
+  // The nurse completes a home draw at the patient's door; the tube reaches the
+  // lab after that, and its order had already left the list.
+  const { data: drawn } = useDashboardData<OpenOrder[]>({
+    url: "/api/orders",
+    params: { limit: "100", status: "COMPLETED", unsampled: "1" },
+  });
   const {
     data: incoming,
     error: incomingError,
@@ -267,11 +277,17 @@ function ReceiveDialog({
       ...(orders ?? []).filter((o) => !(incoming ?? []).some((r) => r.orderId === o.id)).map((o) => ({
         value: `order:${o.id}`,
         label: o.patientName,
-        hint: `طلب #${o.orderNumber.slice(-8)} — ${o.patientPhone}`,
+        hint: withRefs(`طلب #${o.orderNumber.slice(-8)} — ${localPhone(o.patientPhone)}`),
+      })),
+      ...(drawn ?? []).map((o) => ({
+        value: `order:${o.id}`,
+        label: o.patientName,
+        hint: withRefs(`طلب مكتمل بلا عينة #${o.orderNumber.slice(-8)} — ${localPhone(o.patientPhone)}`),
       })),
     ],
-    [incoming, orders]
+    [incoming, orders, drawn]
   );
+  const chosen = [...(orders ?? []), ...(drawn ?? [])].find((o) => link === `order:${o.id}`);
 
   const { mutate: create, isPending } = useMutation(
     async () =>
@@ -324,6 +340,7 @@ function ReceiveDialog({
           emptyMessage={listFailed ? "تعذّر تحميل الطلبات" : "لا طلبات لديك حالياً"}
           disabled={isLoading}
         />
+        {chosen ? <OrderRequestDetails order={chosen} className="mt-2" /> : null}
         {listFailed ? (
           <p className="mt-1.5 text-xs text-destructive">
             تعذّر تحميل قائمة الطلبات —{" "}

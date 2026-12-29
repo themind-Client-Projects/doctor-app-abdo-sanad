@@ -75,6 +75,15 @@ function SignInFlow({ phoneSignIn }: { phoneSignIn: boolean }) {
   const [isSending, setIsSending] = useState(false);
   const [isVerifying, setIsVerifying] = useState(false);
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
+  // «رجوع» from Google's page brings this one back as it was left, with the
+  // button still saying «جاري التحويل» and dead.
+  useEffect(() => {
+    const restored = (event: PageTransitionEvent) => {
+      if (event.persisted) setIsGoogleLoading(false);
+    };
+    window.addEventListener("pageshow", restored);
+    return () => window.removeEventListener("pageshow", restored);
+  }, []);
   const [code, setCode] = useState<string[]>(Array(CODE_LENGTH).fill(""));
 
   const inputsRef = useRef<Array<HTMLInputElement | null>>([]);

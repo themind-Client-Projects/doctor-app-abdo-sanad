@@ -83,7 +83,8 @@ export function surgeriesPath(channel: StorefrontChannel): string {
 /** A browse list opened on one provider, for those with no page of their own.
  *  Cut to the 80 characters the list's `q` accepts. */
 export function browseListFor(listPath: string, providerName: string | null | undefined): string {
-  return providerName ? `${listPath}?q=${encodeURIComponent(providerName.slice(0, 80))}` : listPath;
+  if (!providerName) return listPath;
+  return `${listPath}${listPath.includes("?") ? "&" : "?"}q=${encodeURIComponent(providerName.slice(0, 80))}`;
 }
 
 /**
@@ -110,6 +111,7 @@ export function partnerPath(
   const routes = storefrontCategories(channel);
   const sells = (service: string) => partner.services?.includes(service) ?? false;
   if (sells("LAB_TEST")) return browseListFor(routes.labs, partner.name);
+  if (sells("RADIOLOGY")) return browseListFor(serviceBrowsePath(channel, "RADIOLOGY"), partner.name);
   if (sells("NURSING")) return browseListFor(routes.nursing, partner.name);
   if (sells("PHYSIOTHERAPY")) return browseListFor(routes.physiotherapy, partner.name);
   return null;
@@ -135,6 +137,9 @@ export function serviceBrowsePath(
     case "HOME_LAB_TEST":
     case "HOME_BLOOD_DRAW":
       return channelPath(channel, "/labs");
+    case "RADIOLOGY":
+      // The labs page's second tab.
+      return `${channelPath(channel, "/labs")}?service=RADIOLOGY`;
     case "PHARMACY_DISPENSE":
     case "MEDICINE_DELIVERY":
       return channelPath(channel, "/pharmacies");
@@ -182,5 +187,5 @@ export function offerPath(
   // Only a list that filters by `?q=` takes the name; the rest ignore it.
   const list = serviceBrowsePath(channel, offer.serviceType);
   const searchable = Object.values(storefrontCategories(channel)) as string[];
-  return searchable.includes(list) ? browseListFor(list, offer.clinic) : list;
+  return searchable.includes(list.split("?")[0]!) ? browseListFor(list, offer.clinic) : list;
 }

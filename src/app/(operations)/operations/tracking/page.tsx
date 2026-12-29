@@ -21,7 +21,7 @@ import { formatRelative } from "@/lib/format";
 /** Everything still in flight — an accepted-but-unassigned order is trackable too. */
 const OPEN_STATUSES = "ACCEPTED,ASSIGNED,IN_TRANSIT,ARRIVED,IN_PROGRESS,DELAYED";
 
-const FILTERS = { q: "", status: "", owner: "" };
+const FILTERS = { q: "", status: "", field: "", owner: "" };
 const SELECTS = [
   {
     key: "status",
@@ -29,6 +29,7 @@ const SELECTS = [
     placeholder: "قيد المتابعة",
     options: optionsOf(ORDER_STATUS_LABELS),
   },
+  { key: "field", label: "الميدان", placeholder: "كل الطلبات", options: [{ value: "1", label: "ممرض أو سائق في مهمة" }] },
   { key: "owner", label: "المتابع", placeholder: "كل الموظفين", options: [{ value: "me", label: "طلباتي" }] },
 ];
 
@@ -59,11 +60,11 @@ function TrackingView() {
   }, [selectedId]);
 
   const filters = useServerFilters(FILTERS);
-  const { status, q, owner } = filters.params;
+  const { status, q, owner, field } = filters.params;
   const list = useWorklist<BoardOrder>({
     url: "/api/orders",
     // A search looks through every order, not only the open ones.
-    params: { q, owner, status: status ?? (q ? undefined : OPEN_STATUSES) },
+    params: { q, owner, field, status: status ?? (q ? undefined : OPEN_STATUSES) },
     refreshInterval: 30_000,
   });
   const { refetch } = list;
