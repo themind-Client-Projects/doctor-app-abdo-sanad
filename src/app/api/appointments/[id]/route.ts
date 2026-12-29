@@ -36,17 +36,16 @@ function isPartyTo(
 const appointmentStatus = z.enum(["scheduled", "completed", "cancelled", "no_show"], {
   message: "حالة غير صالحة",
 });
-const appointmentType = z.enum(["IN_PERSON", "ONLINE", "HOME_VISIT", "SURGERY"], {
-  message: "نوع الموعد غير صالح",
-});
 
 // The body was spread into update, so the client could set `price` (and
 // doctorId / patientId). All three are deliberately absent: `price` is
 // server-controlled, and a booking cannot be moved to another doctor or patient.
+// So are `type`, which sets the price, and `complexId`: changed here, an online
+// visit kept the in-person price and nobody was told. Another kind of visit is
+// another booking.
 // `.strict()` makes an unknown key (including `price`) a 400.
 const updateAppointmentSchema = z
   .object({
-    type: appointmentType.optional(),
     date: z
       .union([z.string(), z.number()], { message: "التاريخ غير صالح" })
       .pipe(z.coerce.date({ message: "التاريخ غير صالح" }))
@@ -54,7 +53,6 @@ const updateAppointmentSchema = z
     time: nonEmpty.refine((t) => minutesOf(t) !== null, { message: "الوقت غير صالح" }).optional(),
     status: appointmentStatus.optional(),
     notes: z.string().optional(),
-    complexId: nonEmpty.optional(),
   })
   .strict();
 
@@ -192,13 +190,11 @@ export const PATCH = withAuth<Ctx>({ roles: APPOINTMENT_ROLES }, async (req, { p
         where: { id, status: existing.status, date: existing.date, time: existing.time },
         // Explicit allow-list — `undefined` leaves a column untouched in Prisma.
         data: {
-          type: input.type,
           // The visit's own instant, so every list can sort and compare by it.
           date: input.date !== undefined || input.time !== undefined ? at : undefined,
           time: input.time,
           status: input.status,
           notes: input.notes,
-          complexId: input.complexId,
           // A new time is a new call. «جاري الاتصال بك» stayed on the patient's
           // card until the next day, with no way to cancel.
           ...(status === "scheduled" && (rescheduled || statusChanges)
@@ -233,7 +229,13 @@ export const PATCH = withAuth<Ctx>({ roles: APPOINTMENT_ROLES }, async (req, { p
   if (statusChanges && status === "cancelled") {
     // A call paid from the wallet: the order goes too, and the money comes back.
     // The order's own notice covers it, refund and all.
-    const viaOrder = await cancelLinkedOrder(existing.orderId, identity.userId, "ألغى الطبيب الموعد");
+    // This reason is the patient's notice, the refund's line and the log's.
+    const reason = byDoctor
+      ? "ألغى الطبيب الموعد"
+      : identity.role === "SUPER_ADMIN"
+        ? "ألغت الإدارة الموعد"
+        : "ألغى مركز الاتصال الموعد";
+    const viaOrder = await cancelLinkedOrder(existing.orderId, identity.userId, reason);
     if (!viaOrder) await appointmentChanged(id, "CANCELLED");
     if (!byDoctor) await tellDoctor(id, "CANCELLED");
   } else if (statusChanges && status === "completed") {

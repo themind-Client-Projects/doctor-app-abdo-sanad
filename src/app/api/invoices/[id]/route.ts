@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { invoiceNumber, invoiceState } from "@/lib/ledger";
-import { dateish, parseBody } from "@/lib/validation";
+import { dateish, money, parseBody } from "@/lib/validation";
 import { INVOICE_INCLUDE, InvoiceError, deleteInvoice, updateInvoice } from "@/server/services/invoices";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -15,7 +15,7 @@ type Ctx = { params: Promise<{ id: string }> };
  */
 const updateSchema = z
   .object({
-    amount: z.number().finite().positive({ message: "المبلغ يجب أن يكون أكبر من صفر" }).optional(),
+    amount: money(z.number().positive({ message: "المبلغ يجب أن يكون أكبر من صفر" })).optional(),
     dueDate: dateish.optional(),
     reason: z.string().trim().min(3, { message: "اذكر سبب الفاتورة" }).max(300).optional(),
     status: z.enum(["paid", "cancelled"]).optional(),

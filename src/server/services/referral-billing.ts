@@ -3,6 +3,7 @@ import { prisma, TX_OPTIONS } from "@/lib/prisma";
 import { OFFER_SERVICES_BY_ROLE } from "@/lib/offer-services";
 import { CASH_DUE_DAYS, TIMELINE_STEPS, priceOrder } from "@/server/services/orders";
 import { settleOrder } from "@/server/services/commission";
+import { quoteService } from "@/server/services/pricing";
 import { formatCurrency } from "@/lib/format";
 import { withdrawable } from "@/server/services/request-orders";
 import { isBilledRecipient } from "@/server/services/referral-rules";
@@ -90,6 +91,29 @@ async function load(tx: Prisma.TransactionClient, referralId: string): Promise<B
 
 const billable = (r: Billable) => isBilledRecipient(r.toPartner.type);
 
+/** What the referral's order bills: the service it names, if this section sells it. */
+function billedService(r: Billable): ServiceType {
+  const section = r.toPartner.type as keyof typeof SLOT;
+  const asked = r.serviceType as ServiceType | null;
+  return asked && OFFER_SERVICES_BY_ROLE[section].includes(asked) ? asked : DEFAULT_SERVICE[section];
+}
+
+/** Would its order cost nothing? Asked before the order exists. */
+async function freeForPatient(r: Billable): Promise<boolean> {
+  try {
+    const { totalAmount } = await quoteService({
+      serviceType: billedService(r),
+      source: "COMPLEX",
+      partnerId: r.toPartnerId,
+      userId: r.patientId,
+    });
+    return totalAmount.lessThanOrEqualTo(0);
+  } catch {
+    // No price to know: the confirmation is asked for, as for any amount.
+    return false;
+  }
+}
+
 /**
  * «استلمت» — open the order. Inside the caller's transaction, so the referral
  * moving and its order appearing are one event. Returns the new order's id
@@ -105,16 +129,13 @@ export async function openReferralOrder(
 
   const now = new Date();
   const section = r.toPartner.type as keyof typeof SLOT;
-  const asked = r.serviceType as ServiceType | null;
-  const serviceType =
-    asked && OFFER_SERVICES_BY_ROLE[section].includes(asked) ? asked : DEFAULT_SERVICE[section];
   const steps = TIMELINE_STEPS.filter((s) => s.step <= 3);
   const order = await tx.order.create({
     data: {
       patientId: r.patientId,
       patientName: r.patientName,
       patientPhone: r.patientPhone,
-      serviceType,
+      serviceType: billedService(r),
       status: "ASSIGNED",
       // A referral inside a complex — priced at the complex's prices.
       source: "COMPLEX",
@@ -189,7 +210,9 @@ export async function checkReferralCompletion(referralId: string, cashReceived: 
     // Already received with no order: it was taken up before its section was
     // billed for referrals. Nothing is owed on it, so nothing to confirm.
     if (r.status !== "sent") return;
-    if (!cashReceived) throw new ReferralBillingError(422, "أكّد استلام المبلغ النقدي من المريض");
+    if (!cashReceived && !(await freeForPatient(r))) {
+      throw new ReferralBillingError(422, "أكّد استلام المبلغ النقدي من المريض");
+    }
     return;
   }
   const order = r.orderId
@@ -199,10 +222,11 @@ export async function checkReferralCompletion(referralId: string, cashReceived: 
   if (order.status === "DELAYED") {
     throw new ReferralBillingError(409, "طلب الإحالة معلّق من مركز الاتصال — انتظر استئنافه");
   }
-  if (!order.totalAmount || order.totalAmount.lessThanOrEqualTo(0)) {
+  if (order.totalAmount === null) {
     throw new ReferralBillingError(422, "طلب الإحالة غير مسعّر — اتصل بمركز الاتصال قبل إرسال النتيجة");
   }
-  if (order.paymentStatus !== "PAID" && !cashReceived) {
+  // Brought to 0 by a discount, there is nothing to collect.
+  if (order.totalAmount.greaterThan(0) && order.paymentStatus !== "PAID" && !cashReceived) {
     throw new ReferralBillingError(422, "أكّد استلام المبلغ النقدي من المريض");
   }
 }
@@ -210,7 +234,8 @@ export async function checkReferralCompletion(referralId: string, cashReceived: 
 /**
  * The referral finished — the centre's «مكتمل» (#38). Completes the order,
  * records the cash and the centre's debt for it, then settles: the centre is
- * credited its share, the referring doctor theirs.
+ * credited its share, the referring doctor theirs. An order that costs nothing is
+ * completed as paid, with no debt and nothing to settle.
  */
 export async function completeReferralOrder(referralId: string, actorUserId: string) {
   const r = await load(prisma, referralId);
@@ -220,10 +245,11 @@ export async function completeReferralOrder(referralId: string, actorUserId: str
     where: { id: orderId },
     select: { status: true, totalAmount: true, paymentStatus: true, orderNumber: true },
   });
-  if (!order || ["COMPLETED", "CANCELLED", "DELAYED"].includes(order.status) || !order.totalAmount) {
+  if (!order || ["COMPLETED", "CANCELLED", "DELAYED"].includes(order.status) || order.totalAmount === null) {
     return { settled: false, settlementError: null };
   }
-  const cash = order.paymentStatus !== "PAID";
+  const free = order.totalAmount.lessThanOrEqualTo(0);
+  const cash = order.paymentStatus !== "PAID" && !free;
   const now = new Date();
   const completed = TIMELINE_STEPS.find((s) => s.code === "COMPLETED")!;
 
@@ -232,6 +258,7 @@ export async function completeReferralOrder(referralId: string, actorUserId: str
       where: { id: orderId, status: order.status, paymentStatus: order.paymentStatus },
       data: {
         status: "COMPLETED",
+        ...(free ? { paymentStatus: "PAID" } : {}),
         ...(cash
           ? { paymentStatus: "PAID", paymentMethod: "CASH", cashCollectedById: actorUserId, cashCollectedAt: now }
           : {}),
@@ -257,6 +284,7 @@ export async function completeReferralOrder(referralId: string, actorUserId: str
   }, TX_OPTIONS);
 
   await orderChanged(orderId, "COMPLETED");
+  if (free) return { settled: true, settlementError: null };
 
   try {
     await settleOrder(orderId, actorUserId);

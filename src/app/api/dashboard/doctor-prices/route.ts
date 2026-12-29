@@ -3,7 +3,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
-import { parseBody } from "@/lib/validation";
+import { money, parseBody } from "@/lib/validation";
 import { contractMinimum } from "@/server/services/pricing";
 
 /**
@@ -50,7 +50,7 @@ export const GET = withAuth({ roles: ["DOCTOR"] }, async (req, _ctx, identity) =
   );
 });
 
-const price = z.number().positive().max(100_000_000).nullable().optional();
+const price = money(z.number().positive().max(100_000_000)).nullable().optional();
 const schema = z.object({ inPersonPrice: price, onlinePrice: price }).strict();
 
 export const PATCH = withAuth({ roles: ["DOCTOR"] }, async (req, _ctx, identity) => {

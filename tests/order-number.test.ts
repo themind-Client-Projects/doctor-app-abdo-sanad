@@ -31,12 +31,14 @@ describe("order numbers", () => {
     if (!token) return console.warn("SKIP: no patient");
     const { POST } = await import("@/app/api/v1/me/requests/route");
     const numbers: string[] = [];
+    const gov = await prisma.governorate.findFirstOrThrow({ orderBy: { name: "asc" }, select: { id: true } });
+    const place = { governorateId: gov.id, area: "المنصور", address: "محلة 10 زقاق 5" };
     for (let i = 0; i < 2; i++) {
       const res = await POST(
         new NextRequest("http://localhost/api/v1/me/requests", {
           method: "POST",
           headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-          body: JSON.stringify({ serviceType: "NURSING", notes: "اختبار رقم الطلب" }),
+          body: JSON.stringify({ serviceType: "NURSING", notes: "اختبار رقم الطلب", ...place }),
         }),
         {} as never
       );

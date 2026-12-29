@@ -3,7 +3,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
-import { parseBody, safeUrl } from "@/lib/validation";
+import { money, parseBody, safeUrl } from "@/lib/validation";
 import { LIVE_SERVICE_STATUSES } from "@/lib/labels";
 import { OFFER_ROLES, OFFER_SERVICES_BY_ROLE } from "@/lib/offer-services";
 
@@ -21,7 +21,7 @@ const schema = z
     name: z.string().trim().min(3, { message: "عنوان العرض مطلوب" }).max(120),
     description: z.string().trim().max(1000).optional(),
     discountType: z.enum(["PERCENTAGE", "FIXED"], { message: "نوع الخصم غير صالح" }),
-    discountValue: z.number({ message: "قيمة الخصم غير صالحة" }).positive({ message: "قيمة الخصم غير صالحة" }),
+    discountValue: money(z.number({ message: "قيمة الخصم غير صالحة" }).positive({ message: "قيمة الخصم غير صالحة" })),
     serviceType: z.string(),
     startDate: z.coerce.date({ message: "تاريخ البداية مطلوب" }),
     endDate: z.coerce.date({ message: "تاريخ الانتهاء مطلوب" }),

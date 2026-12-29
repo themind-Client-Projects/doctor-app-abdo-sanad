@@ -2,8 +2,8 @@ import { prisma } from "@/lib/prisma";
 import { ROLES, isPlatformRole, withAuth } from "@/lib/api-auth";
 import { ok } from "@/lib/api-response";
 import { orderScopeFor } from "@/lib/order-slots";
-import { complexContextFor } from "@/server/services/referral";
-import { prescriptionScopeFor } from "@/server/services/patient-access";
+import { referralPartyOf } from "@/server/services/referral";
+import { carePrescriptionWhere, careReferralWhere } from "@/server/services/patient-access";
 import { acceptedOrderIds } from "@/server/services/field-work";
 
 /**
@@ -31,9 +31,9 @@ import { acceptedOrderIds } from "@/server/services/field-work";
  *
  * Scoped to the caller: a doctor sees the patients of THEIR appointments, a lab
  * the patients of the orders assigned to it and the cases sent to it.
- * `orderScopeFor` fails closed, `complexContextFor` returns null outside a
- * complex, and `prescriptionScopeFor` returns null for roles that hold none, so
- * none of them widens anything.
+ * `orderScopeFor` fails closed, `referralPartyOf` returns null for a caller who
+ * is nobody's partner, and `carePrescriptionWhere` returns null for roles that
+ * hold none, so none of them widens anything.
  *
  * `ROLES.CLINICAL`, not `ROLES.STAFF`: DRIVER is the one role the codebase
  * deliberately keeps out of clinical scope, and a driver's link to a patient is
@@ -46,16 +46,16 @@ export const GET = withAuth({ roles: ROLES.CLINICAL }, async (req, _ctx, identit
   const requestId = req.headers.get("x-request-id") ?? undefined;
   const now = new Date();
 
-  // A partner inside a complex also holds the patients sent to them. Without
-  // this, a lab that received a referral, ran the test and wrote the result
-  // still shows "no patients" — and cannot pick that person in the referral
-  // form to send them on to the pharmacy.
-  const ctx = await complexContextFor(identity);
+  // A partner also holds the patients referred to them. Without this, a lab
+  // that received a referral, ran the test and wrote the result still shows
+  // "no patients" — and cannot pick that person in the referral form to send
+  // them on to the pharmacy.
+  const party = referralPartyOf(identity);
 
   // A pharmacy can dispense against a prescription that has no order behind it
   // — `Prescription.orderId` is optional. Without this source that patient
   // appears on the pharmacy's own prescriptions screen and nowhere else.
-  const prescriptionScope = prescriptionScopeFor(identity);
+  const prescriptionWhere = carePrescriptionWhere(identity);
 
   // Appointments belong to a DoctorProfile, orders to a Partner — two different
   // ids for the same person, which is why both scopes are resolved separately.
@@ -90,11 +90,9 @@ export const GET = withAuth({ roles: ROLES.CLINICAL }, async (req, _ctx, identit
         address: true,
       },
     }),
-    ctx
+    party
       ? prisma.complexReferral.findMany({
-          where: {
-            OR: [{ toPartnerId: ctx.partnerId }, { fromPartnerId: ctx.partnerId }],
-          },
+          where: careReferralWhere(party),
           select: {
             patientId: true,
             patientName: true,
@@ -104,9 +102,9 @@ export const GET = withAuth({ roles: ROLES.CLINICAL }, async (req, _ctx, identit
           },
         })
       : Promise.resolve([]),
-    prescriptionScope
+    prescriptionWhere
       ? prisma.prescription.findMany({
-          where: prescriptionScope,
+          where: prescriptionWhere,
           // No denormalised contact details on this model — names are filled in
           // from the account below, the same way appointments are.
           select: { patientId: true, dispensedAt: true, status: true, createdAt: true },

@@ -5,6 +5,7 @@ import { isPlatformRole } from "@/lib/roles";
 import {
   LAB_SENT,
   LAB_STAGES,
+  ORDER_HELD,
   RADIOLOGY_SENT,
   RADIOLOGY_STAGES,
   hasResults,
@@ -15,12 +16,13 @@ import {
   type NextRung,
 } from "@/lib/clinical-stages";
 import { LAB_SAMPLE_STATUS_LABELS, RADIOLOGY_STATUS_LABELS, labelOf } from "@/lib/labels";
+import { formatDateTime } from "@/lib/format";
 import { logAction } from "@/server/services/audit";
 import { advanceOrderQuietly } from "@/server/services/orders";
 import { notifyPatient } from "@/server/services/patient-notices";
 import { patientSummaries } from "@/server/services/patient-contacts";
 import { readBody, summaryOf } from "@/server/services/prescription-docs";
-import { stampStep } from "@/server/services/incoming-stamps";
+import { lockWork, stampReceived, stampStep } from "@/server/services/incoming-stamps";
 import { announceRequestOrder, openRequestOrder, type RequestOrder } from "@/server/services/request-orders";
 
 /**
@@ -108,6 +110,10 @@ const nextOfStudy = (r: StudyRow, report = r.report, images: unknown = r.images)
     patient: patientIdOf(r) !== null,
   });
 
+const isHeld = (row: Linked) => row.order?.status === "DELAYED";
+/** The lists show the hold on the button, not after it is pressed. */
+const unlessHeld = (row: Linked, next: NextRung): NextRung => (next && isHeld(row) ? { ...next, blocked: ORDER_HELD } : next);
+
 /* --------------------------------- reads ---------------------------------- */
 
 async function people(rows: (Linked & { partnerId: string })[]) {
@@ -153,12 +159,12 @@ function describe(row: Linked & { partnerId: string }, who: Awaited<ReturnType<t
 
 export async function presentSamples(rows: LabRow[]) {
   const who = await people(rows.map((r) => ({ ...r, partnerId: r.labId })));
-  return rows.map((r) => ({ ...r, ...describe({ ...r, partnerId: r.labId }, who, nextOfLab(r)) }));
+  return rows.map((r) => ({ ...r, ...describe({ ...r, partnerId: r.labId }, who, unlessHeld(r, nextOfLab(r))) }));
 }
 
 export async function presentStudies(rows: StudyRow[]) {
   const who = await people(rows.map((r) => ({ ...r, partnerId: r.centerId })));
-  return rows.map((r) => ({ ...r, ...describe({ ...r, partnerId: r.centerId }, who, nextOfStudy(r)) }));
+  return rows.map((r) => ({ ...r, ...describe({ ...r, partnerId: r.centerId }, who, unlessHeld(r, nextOfStudy(r))) }));
 }
 
 /* ------------------------------ registering ------------------------------- */
@@ -198,19 +204,50 @@ async function assertRegistrable(
   if (input.orderId) {
     const order = await prisma.order.findFirst({
       where: { id: input.orderId, deletedAt: null },
-      select: { status: true, assignedLabId: true, assignedRadiologyId: true },
+      select: { status: true, patientId: true, assignedLabId: true, assignedRadiologyId: true },
     });
     if (!order || order[KIND[kind].slot] !== partnerId) throw new ClinicalError(422, KIND[kind].foreign);
     if (order.status === "CANCELLED") throw new ClinicalError(422, "أُلغي هذا الطلب");
-    // Chosen by its order, it still answers the doctor's request behind it.
-    const behind = await prisma.prescription.findFirst({ where: { ...theirs, orderId: input.orderId }, select: { id: true } });
+    if (order.status === "DELAYED") throw new ClinicalError(409, ORDER_HELD);
+    // Chosen by its order, it still answers the doctor's request behind it — the
+    // same patient's only, or one person's result would show in another's file.
+    const behind = await prisma.prescription.findFirst({
+      where: { ...theirs, orderId: input.orderId, patientId: order.patientId },
+      select: { id: true },
+    });
     return { partnerId, orderId: input.orderId, prescriptionId: behind?.id ?? null };
   }
   if (input.prescriptionId) {
-    const request = await prisma.prescription.findFirst({ where: { ...theirs, id: input.prescriptionId }, select: { id: true } });
+    const request = await prisma.prescription.findFirst({
+      where: { ...theirs, id: input.prescriptionId },
+      select: { order: { select: { status: true } } },
+    });
     if (!request) throw new ClinicalError(422, "طلب الطبيب هذا ليس لدى هذا القسم");
+    if (request.order?.status === "DELAYED") throw new ClinicalError(409, ORDER_HELD);
   }
   return { partnerId, orderId: null, prescriptionId: input.prescriptionId ?? null };
+}
+
+/** What counts as having reached each step, for work with several tests in it. */
+const REACHED = {
+  ready: { lab: ["ready", ...LAB_SENT], study: ["report_ready", "images_attached", ...RADIOLOGY_SENT] },
+  sent: { lab: [...LAB_SENT], study: [...RADIOLOGY_SENT] },
+  withPatient: { lab: ["sent_to_patient"], study: [...RADIOLOGY_SENT] },
+} as const;
+
+/**
+ * Is every sample and study on this request or order there yet? The first of
+ * two tests to finish closed the request, and the second left every list.
+ */
+async function allReached(
+  tx: Prisma.TransactionClient,
+  link: { prescriptionId: string } | { orderId: string },
+  step: keyof typeof REACHED
+) {
+  const on = { ...link, deletedAt: null };
+  const samples = await tx.labSample.count({ where: { ...on, status: { notIn: [...REACHED[step].lab] } } });
+  const studies = await tx.radiologyRequest.count({ where: { ...on, status: { notIn: [...REACHED[step].study] } } });
+  return samples + studies === 0;
 }
 
 /** A doctor's request follows the work done on it — forward only. */
@@ -223,6 +260,11 @@ async function syncRequest(
   to: "preparing" | "ready" | "delivered"
 ) {
   if (!id) return false;
+  if (to !== "preparing") {
+    // Two finished in the same moment would each see the other still open.
+    await lockWork(tx, partnerId, "prescription", id);
+    if (!(await allReached(tx, { prescriptionId: id }, to === "ready" ? "ready" : "sent"))) return false;
+  }
   const n = await tx.prescription.updateMany({
     where: { id, status: { in: REQUEST_LADDER.slice(0, REQUEST_LADDER.indexOf(to)) } },
     data: { status: to },
@@ -240,6 +282,23 @@ async function syncRequest(
  * Returns the order the row belongs to — this section's, and still alive.
  */
 async function takeUp(tx: Prisma.TransactionClient, kind: Kind, to: Target, identity: Identity) {
+  if (to.orderId) {
+    // One hand at a time with «رفض» on the incoming table, which empties the slot.
+    await lockWork(tx, to.partnerId, "order", to.orderId);
+    const order = await tx.order.findFirst({
+      where: { id: to.orderId, [KIND[kind].slot]: to.partnerId },
+      select: { status: true, referrals: { where: { toPartnerId: to.partnerId }, select: { id: true } } },
+    });
+    if (!order) throw new ClinicalError(409, MOVED);
+    // Asked again under the lock: the patient's cancel takes the same one.
+    if (order.status === "CANCELLED") throw new ClinicalError(422, "أُلغي هذا الطلب");
+    if (order.status === "DELAYED") throw new ClinicalError(409, ORDER_HELD);
+    // Taken up on its own line of that table, unless a doctor's request or a
+    // referral is the line. An employee's help is not the section's press.
+    if (!to.prescriptionId && order.referrals.length === 0 && identity.partnerId === to.partnerId) {
+      await stampReceived(tx, to.orderId, { partnerId: to.partnerId, userId: identity.userId, now: new Date() });
+    }
+  }
   const taken = await syncRequest(tx, identity, to.partnerId, to.prescriptionId, "preparing");
   const made: RequestOrder | null = taken ? await openRequestOrder(tx, to.prescriptionId!, identity.userId) : null;
   if (to.orderId || !to.prescriptionId) return { orderId: to.orderId, made };
@@ -313,6 +372,9 @@ export async function registerStudy(
     return { row, made };
   }, TX_OPTIONS);
   await announceRequestOrder(made);
+  if (row.appointmentDate) {
+    await tellAppointment(await prisma.radiologyRequest.findUniqueOrThrow({ where: { id: row.id }, include: CLINICAL_INCLUDE }), null);
+  }
   return row;
 }
 
@@ -344,6 +406,9 @@ async function moveOrder(
 ): Promise<Bridge> {
   if (!order || order.status === "COMPLETED") return { advanced: false, reason: null };
   if (order.status === "CANCELLED") return { advanced: false, reason: "الطلب المرتبط ملغى" };
+  // The order's step speaks for all its tests: the last one takes it.
+  const step = stepCode === "RESULTS_UPLOADED" ? "ready" : "withPatient";
+  if (!(await allReached(prisma, { orderId: order.id }, step))) return { advanced: false, reason: null };
   const visit = order.serviceType === "LAB_TEST" || order.serviceType === "RADIOLOGY";
   return advanceOrderQuietly({
     orderId: order.id,
@@ -366,6 +431,19 @@ async function tell(row: Linked, title: string, what: string) {
   if (!patientId) return;
   await notifyPatient(patientId, { title, body: `${what} — ${sourceOf(row)}`, type: "result_ready" }).catch((e) =>
     console.error("[clinical-results] patient notice", e)
+  );
+}
+
+/** The patient is the one who attends. Not for a date already past: a walk-in recorded after the fact. */
+async function tellAppointment(row: StudyRow, before: Date | null) {
+  const at = row.appointmentDate;
+  if (!at || row.status !== "scheduled" || row.order?.status === "CANCELLED") return;
+  if (at.getTime() < Date.now() || at.getTime() === before?.getTime()) return;
+  const centre = await prisma.partner.findUnique({ where: { id: row.centerId }, select: { name: true } });
+  await tell(
+    row,
+    before ? "تغيّر موعد فحصك" : "حُدّد موعد فحصك",
+    [row.requestType, formatDateTime(at), centre?.name].filter(Boolean).join(" — ")
   );
 }
 
@@ -403,6 +481,8 @@ export async function updateSample(
     if (!hasResults(input.results)) throw new ClinicalError(422, "النتيجة لا تُحفظ فارغة");
   }
   if (input.status) {
+    // The figures may still be saved; the work does not move on hold.
+    if (isHeld(row)) throw new ClinicalError(409, ORDER_HELD);
     const v = stageVerdict(input.status, row.status, nextOfLab(row, input.results ?? row.results), LAB_STAGES);
     if (!v.ok) throw new ClinicalError(v.status, v.reason);
   }
@@ -487,6 +567,8 @@ export async function updateStudy(
     if (input.report !== undefined && !input.report.trim()) throw new ClinicalError(422, "التقرير لا يُحفظ فارغاً");
   }
   if (input.status) {
+    // The figures may still be saved; the work does not move on hold.
+    if (isHeld(row)) throw new ClinicalError(409, ORDER_HELD);
     const v = stageVerdict(input.status, row.status, nextOfStudy(row, report, images), RADIOLOGY_STAGES);
     if (!v.ok) throw new ClinicalError(v.status, v.reason);
   }
@@ -525,6 +607,7 @@ export async function updateStudy(
     return tx.radiologyRequest.findUniqueOrThrow({ where: { id }, include: CLINICAL_INCLUDE });
   }, TX_OPTIONS);
 
+  await tellAppointment(data, row.appointmentDate);
   let order: Bridge = { advanced: false, reason: null };
   if (corrected) {
     await tell(row, "صُحّح تقرير الأشعة", row.requestType);

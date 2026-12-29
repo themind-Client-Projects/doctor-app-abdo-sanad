@@ -7,7 +7,7 @@ import { apiFetch, useMutation } from "@/hooks/use-mutation";
 import { DataTable, type Column } from "@/components/data/data-table";
 import { Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
 import { PageHeader, Pill, type PillTone } from "@/components/data/crud-kit";
-import { SERVICE_TYPE_LABELS } from "@/lib/labels";
+import { REVIEW_STATUS_LABELS, SERVICE_TYPE_LABELS } from "@/lib/labels";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { baghdadDayKey } from "@/lib/time";
 
@@ -33,9 +33,9 @@ type Offer = {
 };
 
 const STATUS: Record<Offer["status"], { label: string; tone: PillTone }> = {
-  PENDING: { label: "بانتظار موافقة الإدارة", tone: "warning" },
-  APPROVED: { label: "معتمد — ظاهر للمرضى", tone: "positive" },
-  REJECTED: { label: "مرفوض", tone: "danger" },
+  PENDING: { label: REVIEW_STATUS_LABELS.PENDING, tone: "warning" },
+  APPROVED: { label: `${REVIEW_STATUS_LABELS.APPROVED} — ظاهر للمرضى`, tone: "positive" },
+  REJECTED: { label: REVIEW_STATUS_LABELS.REJECTED, tone: "danger" },
 };
 
 const serviceLabel = (s: string) => SERVICE_TYPE_LABELS[s as keyof typeof SERVICE_TYPE_LABELS] ?? s;
@@ -51,7 +51,7 @@ function standing(o: Offer): { label: string; tone: PillTone } {
   if (new Date(o.endDate) < new Date()) return { label: "انتهت مدته", tone: "neutral" };
   if (o.status === "PENDING") return STATUS.PENDING;
   if (!o.isActive) return { label: "أوقفته الإدارة", tone: "neutral" };
-  if (new Date(o.startDate) > new Date()) return { label: `معتمد — يبدأ ${formatDate(o.startDate)}`, tone: "info" };
+  if (new Date(o.startDate) > new Date()) return { label: `${REVIEW_STATUS_LABELS.APPROVED} — يبدأ ${formatDate(o.startDate)}`, tone: "info" };
   return STATUS.APPROVED;
 }
 

@@ -4,7 +4,7 @@ import { isPlatformRole } from "@/lib/roles";
 import { prisma } from "@/lib/prisma";
 import { orderScopeFor } from "@/lib/order-slots";
 import { acceptedOrderIds } from "./field-work";
-import { complexContextFor, type ComplexContext } from "./referral";
+import { referralPartyOf } from "./referral";
 
 /**
  * Does this caller have a care relationship with this patient?
@@ -28,7 +28,7 @@ import { complexContextFor, type ComplexContext } from "./referral";
  *   2. An **appointment** — a doctor's consultation.
  *   3. A **referral you are party to** — the colleague down the corridor sent
  *      them to you. Without this the chain inside a complex breaks at its
- *      second hop.
+ *      second hop. Kept after either of you leaves the complex.
  *   4. A **prescription** you wrote, or that names you as the pharmacy.
  *      `Prescription.orderId` is optional, so a pharmacy can dispense to
  *      someone it holds through no order at all — and without this it would see
@@ -79,6 +79,40 @@ export function prescriptionScopeFor(
 }
 
 /**
+ * The prescriptions that make a patient this caller's.
+ *
+ * A section holds one until the doctor withdraws it, which he can only do
+ * before the section receives it: sent to the wrong lab and taken back, it left
+ * that lab with the patient's file. What the doctor wrote stays his.
+ */
+export function carePrescriptionWhere(identity: Identity): Prisma.PrescriptionWhereInput | null {
+  const scope = prescriptionScopeFor(identity);
+  if (!scope || identity.role === "DOCTOR" || isPlatformRole(identity.role)) return scope;
+  return { ...scope, status: { not: "cancelled" } };
+}
+
+/**
+ * The referrals that make a patient this partner's, in either direction.
+ * Having sent one means they already held the patient. Having been sent one
+ * counts until it is withdrawn or refused — unless they had received it, for
+ * then they did treat them.
+ */
+export function careReferralWhere(partnerId: string): Prisma.ComplexReferralWhereInput {
+  return {
+    OR: [
+      { fromPartnerId: partnerId },
+      {
+        toPartnerId: partnerId,
+        OR: [
+          { status: { notIn: ["cancelled", "rejected"] } },
+          { events: { some: { status: { in: ["received", "in_progress", "completed"] } } } },
+        ],
+      },
+    ],
+  };
+}
+
+/**
  * The caller's latest order for this patient. A nurse holds one only from
  * «موافق» on (#33) — being dispatched to is not yet treating.
  */
@@ -99,17 +133,13 @@ async function heldOrder(identity: Identity, patientId: string) {
  *
  * Returns the contact details denormalised on whichever record carried them, so
  * a recipient still reads the right name and number after a profile edit.
- *
- * `ctx` is the caller's complex, passed in when the caller already resolved it
- * (the referral routes do) and resolved here otherwise.
  */
 export async function resolvePatientForCaller(
   identity: Identity,
-  patientId: string,
-  ctx?: ComplexContext | null
+  patientId: string
 ): Promise<PatientContact | null> {
-  const complex = ctx === undefined ? await complexContextFor(identity) : ctx;
-  const prescriptionScope = prescriptionScopeFor(identity);
+  const party = referralPartyOf(identity);
+  const prescriptionWhere = carePrescriptionWhere(identity);
 
   const [order, appointment, referral, prescription] = await Promise.all([
     heldOrder(identity, patientId),
@@ -119,21 +149,16 @@ export async function resolvePatientForCaller(
           select: { id: true },
         })
       : Promise.resolve(null),
-    complex
+    party
       ? prisma.complexReferral.findFirst({
-          where: {
-            patientId,
-            // Either direction. Receiving one is how the patient reached you;
-            // having sent one means you already held them when you did.
-            OR: [{ toPartnerId: complex.partnerId }, { fromPartnerId: complex.partnerId }],
-          },
+          where: { patientId, ...careReferralWhere(party) },
           select: { patientName: true, patientPhone: true },
           orderBy: { createdAt: "desc" },
         })
       : Promise.resolve(null),
-    prescriptionScope
+    prescriptionWhere
       ? prisma.prescription.findFirst({
-          where: { patientId, ...prescriptionScope },
+          where: { patientId, ...prescriptionWhere },
           select: { id: true },
         })
       : Promise.resolve(null),

@@ -17,8 +17,9 @@ import { NextStageButton } from "@/components/features/clinical/next-stage-butto
 import { PatientCell } from "@/components/features/clinical/patient-cell";
 import { DeliveryOrderDialog, needsDeliveryOrder } from "@/components/features/prescriptions/delivery-order-dialog";
 import { readMedications } from "@/components/features/clinical/medication-rows";
-import { PRESCRIPTION_CANCELLED, PRESCRIPTION_STAGES, type NextRung } from "@/lib/clinical-stages";
+import { PRESCRIPTION_CANCELLED, PRESCRIPTION_STAGES, paperLapsed, type NextRung } from "@/lib/clinical-stages";
 import { formatDateTime } from "@/lib/format";
+import { alreadyDelivered } from "@/lib/medicine-delivery";
 
 // ─────────────────────────────────────────────────────────────
 // الصيدليات (req L474-477) — 5 مراحل
@@ -36,8 +37,9 @@ type Prescription = {
   status: string;
   createdAt: string;
   sentAt: string | null;
+  expiresAt: string | null;
   wantsDelivery: boolean;
-  order: { orderNumber: string; status: string; patientName: string; patientPhone: string } | null;
+  order: { orderNumber: string; status: string; serviceType: string; patientName: string; patientPhone: string } | null;
   patient: { id: string; name: string | null; phone: string | null } | null;
   doctor: { user: { name: string | null } } | null;
   recipient: { id: string; name: string | null } | null;
@@ -53,8 +55,23 @@ const ALL_STAGES = [...PRESCRIPTION_STAGES, PRESCRIPTION_CANCELLED];
 const patientOf = (r: Prescription) =>
   r.order ? { id: r.patient?.id, name: r.order.patientName, phone: r.order.patientPhone } : r.patient;
 
-/** The call centre places it only when the doctor or the patient left it to them. */
-const isOurs = (r: Prescription) => r.status === "new" && (r.routeVia === "CALL_CENTRE" || r.routeVia === null);
+/** The driver handed it over; the pharmacy has yet to record who dispensed it. */
+const isDelivered = (r: Prescription) =>
+  ["new", "preparing", "ready"].includes(r.status) && alreadyDelivered(r.order);
+
+/** Too old to dispense, and not dispensed: no pharmacy could fill it. */
+const isLapsed = (r: Prescription) =>
+  ["new", "preparing", "ready"].includes(r.status) &&
+  !isDelivered(r) &&
+  paperLapsed({ expiresAt: r.expiresAt, pharmacy: true, received: r.status !== "new" });
+
+/** The call centre places it only when the doctor or the patient left it to them,
+ *  and while a pharmacy could still fill it. */
+const isOurs = (r: Prescription) =>
+  r.status === "new" &&
+  (r.routeVia === "CALL_CENTRE" || r.routeVia === null) &&
+  !isDelivered(r) &&
+  !isLapsed(r);
 
 export default function PharmacyPage() {
   const filters = useServerFilters(EMPTY);
@@ -111,7 +128,12 @@ export default function PharmacyPage() {
                 {r.routeVia === "PATIENT" ? "بانتظار اختيار المريض" : "لم تُسند لصيدلية"}
               </p>
             )}
-            {r.wantsDelivery ? <Pill tone="info">طلب توصيل</Pill> : null}
+            {isDelivered(r) ? (
+              <p className="text-xs text-muted-foreground">سلّم السائق الدواء — بقي تسجيل الصرف</p>
+            ) : r.wantsDelivery ? (
+              <Pill tone="info">طلب توصيل</Pill>
+            ) : null}
+            {isLapsed(r) ? <p className="text-xs font-medium text-destructive">منتهية الصلاحية</p> : null}
           </div>
         ),
         sortValue: (r) => r.recipient?.name ?? "",

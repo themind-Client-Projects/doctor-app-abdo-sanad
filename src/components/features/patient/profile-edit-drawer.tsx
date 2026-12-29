@@ -1,6 +1,6 @@
 'use client';
 
-import { localPhone } from '@/lib/phone';
+import { PHONE_INVALID, localPhone, normalizePhone } from '@/lib/phone';
 import { useEffect, useMemo, useState } from 'react';
 import { AlertCircle, Loader2, MapPin, UserCog } from 'lucide-react';
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from '@/components/ui/drawer';
@@ -24,11 +24,11 @@ import { STALE_TIME } from '@/lib/request-cache';
  *
  * Three things this screen deliberately does NOT do:
  *
- *  - **It does not send the phone.** The endpoint accepts the key but refuses
- *    any value different from the stored one with a 409: changing a number
- *    requires verifying the new one by code, and no such flow exists yet.
- *    Omitting the key skips that branch entirely, so the field is read-only
- *    here rather than an input whose every save would fail.
+ *  - **It does not CHANGE the phone.** The endpoint takes a first number — a
+ *    Google account has none, and every booking is refused until it does — but
+ *    refuses a different one with a 409: changing a number requires verifying
+ *    the new one by code, and no such flow exists yet. So the field is an input
+ *    while there is no number, and read-only from then on.
  *  - **It does not read `useLocationStore`.** That store holds a bare city
  *    NAME from a hardcoded list of ten, and it is one hook away on this very
  *    page. Passing it as `governorateId` typechecks — both are `string` — and
@@ -61,6 +61,8 @@ export function ProfileEditDrawer({ open, onOpenChange, user, onSaved }: Props) 
   const [name, setName] = useState('');
   const [governorateId, setGovernorateId] = useState('');
   const [area, setArea] = useState('');
+  const [phone, setPhone] = useState('');
+  const [phoneError, setPhoneError] = useState('');
   const [error, setError] = useState('');
 
   // Re-seed every time the drawer opens, so reopening after a cancel shows the
@@ -70,6 +72,8 @@ export function ProfileEditDrawer({ open, onOpenChange, user, onSaved }: Props) 
     setName(user.name ?? '');
     setGovernorateId(user.governorateId ?? '');
     setArea(user.area ?? '');
+    setPhone('');
+    setPhoneError('');
     setError('');
   }, [open, user.name, user.governorateId, user.area]);
 
@@ -88,6 +92,7 @@ export function ProfileEditDrawer({ open, onOpenChange, user, onSaved }: Props) 
         method: 'PATCH',
         body: JSON.stringify({
           name: name.trim(),
+          ...(!user.phone && phone.trim() ? { phone: phone.trim() } : {}),
           // ALWAYS sent, even when unchanged. The endpoint only writes `area`
           // inside `...(input.governorateId ? { area: … } : {})`, so an
           // area-only edit without it returns 200 and changes nothing — a
@@ -103,12 +108,17 @@ export function ProfileEditDrawer({ open, onOpenChange, user, onSaved }: Props) 
         onSaved();
         onOpenChange(false);
       },
+      onError: (e) => {
+        if (e.code === 'DUPLICATE_RESOURCE') setPhoneError(e.message);
+      },
     }
   );
 
   const submit = () => {
     setError('');
+    setPhoneError('');
     if (name.trim().length < 3) return setError('أدخل الاسم الكامل');
+    if (!user.phone && phone.trim() && normalizePhone(phone) === null) return setPhoneError(PHONE_INVALID);
     if (!governorateId) return setError('اختر المحافظة');
     // The server makes an area that is not in the chosen governorate's list a
     // 400, so refusing here is kinder than a round trip that can only fail.
@@ -149,21 +159,48 @@ export function ProfileEditDrawer({ open, onOpenChange, user, onSaved }: Props) 
               />
             </div>
 
-            {/* Read-only on purpose — see the file comment. */}
+            {/* Read-only once there is a number — see the file comment. */}
             <div>
               <label htmlFor="pe-phone" className="mb-1.5 block text-sm font-bold text-gray-700">
                 رقم الهاتف
               </label>
-              <input
-                id="pe-phone"
-                value={localPhone(user.phone) || 'غير مسجّل'}
-                readOnly
-                dir="ltr"
-                className={`${inputClass} bg-gray-50 text-gray-500`}
-              />
-              <p className="mt-1.5 text-xs text-gray-500">
-                لتغيير رقم الهاتف يلزم التحقق منه برمز جديد — تواصل مع خدمة العملاء.
-              </p>
+              {user.phone ? (
+                <input
+                  id="pe-phone"
+                  value={localPhone(user.phone)}
+                  readOnly
+                  dir="ltr"
+                  className={`${inputClass} bg-gray-50 text-gray-500`}
+                />
+              ) : (
+                <input
+                  id="pe-phone"
+                  type="tel"
+                  dir="ltr"
+                  value={phone}
+                  onChange={(e) => {
+                    setPhone(e.target.value);
+                    setPhoneError('');
+                  }}
+                  maxLength={32}
+                  autoComplete="tel"
+                  placeholder="07701234567"
+                  aria-invalid={phoneError !== ''}
+                  aria-describedby="pe-phone-note"
+                  className={inputClass}
+                />
+              )}
+              {phoneError ? (
+                <p id="pe-phone-note" role="alert" className="mt-1.5 text-xs font-medium text-red-600">
+                  {phoneError}
+                </p>
+              ) : (
+                <p id="pe-phone-note" className="mt-1.5 text-xs text-gray-500">
+                  {user.phone
+                    ? 'لتغيير رقم الهاتف يلزم التحقق منه برمز جديد — تواصل مع خدمة العملاء.'
+                    : 'مطلوب للحجز — يتصل بك عليه مركز الاتصال.'}
+                </p>
+              )}
             </div>
 
             <div>

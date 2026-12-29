@@ -3,7 +3,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { keysetArgs, ok, okList, toPage } from "@/lib/api-response";
-import { dateish, parseBody, parseQuery } from "@/lib/validation";
+import { MAX_INT, dateish, money, parseBody, parseQuery } from "@/lib/validation";
 import { logAction } from "@/server/services/audit";
 import { couponCode, discountType, discountValue, percentageCap } from "@/server/services/coupon-rules";
 
@@ -23,8 +23,8 @@ const createCouponSchema = z
   .object({
     code: couponCode,
     discountType,
-    discountValue,
-    maxUses: z.number().int().nonnegative().default(0),
+    discountValue: money(discountValue),
+    maxUses: z.number().int().nonnegative().max(MAX_INT).default(0),
     expiresAt: dateish,
     isActive: z.boolean().default(true),
   })

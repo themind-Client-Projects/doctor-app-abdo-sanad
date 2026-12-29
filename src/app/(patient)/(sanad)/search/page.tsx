@@ -1,7 +1,7 @@
 'use client';
 
 import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
-import { Search, X, Clock, MapPin, Star, Stethoscope, Microscope, Pill, Syringe, Activity, ChevronLeft, SearchX } from 'lucide-react';
+import { Search, X, Clock, MapPin, Star, Stethoscope, Microscope, Scan, Pill, Syringe, Activity, ChevronLeft, SearchX } from 'lucide-react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { LoadingSkeleton } from '@/components/shared/loading-skeleton';
@@ -13,6 +13,7 @@ import {
   browseListFor,
   doctorProfilePath,
   pharmacyPath,
+  serviceBrowsePath,
   storefrontCategories,
   type StorefrontChannel,
 } from '@/lib/channel-routes';
@@ -61,6 +62,7 @@ const CATEGORY_TABS: CategoryTab[] = [
   { id: 'all', label: 'الكل', icon: <Search className="w-4 h-4" /> },
   { id: 'doctors', label: 'أطباء', icon: <Stethoscope className="w-4 h-4" /> },
   { id: 'labs', label: 'مختبرات', icon: <Microscope className="w-4 h-4" /> },
+  { id: 'radiology', label: 'أشعة', icon: <Scan className="w-4 h-4" /> },
   { id: 'pharmacies', label: 'صيدليات', icon: <Pill className="w-4 h-4" /> },
   { id: 'nursing', label: 'تمريض', icon: <Syringe className="w-4 h-4" /> },
   { id: 'physiotherapy', label: 'علاج طبيعي', icon: <Activity className="w-4 h-4" /> },
@@ -71,10 +73,11 @@ const PER_CATEGORY = '20';
 const MAX_QUERY = 80;
 
 /** Built per render, because the channel decides where each one goes. */
-function browseCategories(routes: ReturnType<typeof storefrontCategories>) {
+function browseCategories(routes: ReturnType<typeof storefrontCategories>, radiology: string) {
   return [
     { name: 'أطباء', icon: <Stethoscope className="w-7 h-7" />, color: 'bg-blue-50 text-blue-600', href: routes.doctors },
     { name: 'مختبرات', icon: <Microscope className="w-7 h-7" />, color: 'bg-purple-50 text-purple-600', href: routes.labs },
+    { name: 'أشعة', icon: <Scan className="w-7 h-7" />, color: 'bg-cyan-50 text-cyan-600', href: radiology },
     { name: 'صيدليات', icon: <Pill className="w-7 h-7" />, color: 'bg-emerald-50 text-emerald-600', href: routes.pharmacies },
     { name: 'تمريض', icon: <Syringe className="w-7 h-7" />, color: 'bg-rose-50 text-rose-600', href: routes.nursing },
     { name: 'علاج طبيعي', icon: <Activity className="w-7 h-7" />, color: 'bg-amber-50 text-amber-600', href: routes.physiotherapy },
@@ -92,6 +95,7 @@ function getCategoryIcon(category: SearchCategory) {
   switch (category) {
     case 'doctors': return <Stethoscope className="w-5 h-5" />;
     case 'labs': return <Microscope className="w-5 h-5" />;
+    case 'radiology': return <Scan className="w-5 h-5" />;
     case 'pharmacies': return <Pill className="w-5 h-5" />;
     case 'nursing': return <Syringe className="w-5 h-5" />;
     case 'physiotherapy': return <Activity className="w-5 h-5" />;
@@ -103,6 +107,7 @@ function getCategoryColor(category: SearchCategory) {
   switch (category) {
     case 'doctors': return 'bg-blue-50 text-blue-600';
     case 'labs': return 'bg-purple-50 text-purple-600';
+    case 'radiology': return 'bg-cyan-50 text-cyan-600';
     case 'pharmacies': return 'bg-emerald-50 text-emerald-600';
     case 'nursing': return 'bg-rose-50 text-rose-600';
     case 'physiotherapy': return 'bg-amber-50 text-amber-600';
@@ -114,6 +119,7 @@ function getCategoryLabel(category: SearchCategory) {
   switch (category) {
     case 'doctors': return 'طبيب';
     case 'labs': return 'مختبر';
+    case 'radiology': return 'أشعة';
     case 'pharmacies': return 'صيدلية';
     case 'nursing': return 'تمريض';
     case 'physiotherapy': return 'علاج طبيعي';
@@ -164,6 +170,8 @@ function SearchScreen() {
     [storefront.specialties]
   );
   const ROUTES = useMemo(() => storefrontCategories(CHANNEL), [CHANNEL]);
+  // Radiology is a section of the labs page, not a page of its own.
+  const RADIOLOGY = serviceBrowsePath(CHANNEL, 'RADIOLOGY');
 
   const [query, setQuery] = useState(seedQuery);
   const [activeCategory, setActiveCategory] = useState<SearchCategory>('all');
@@ -205,6 +213,7 @@ function SearchScreen() {
   const hasQuery = settled.length > 0;
   const wantsDoctors = activeCategory === 'all' || activeCategory === 'doctors';
   const wantsLabs = activeCategory === 'all' || activeCategory === 'labs';
+  const wantsRadiology = activeCategory === 'all' || activeCategory === 'radiology';
   const wantsPharmacies = activeCategory === 'all' || activeCategory === 'pharmacies';
   const wantsNursing = activeCategory === 'all' || activeCategory === 'nursing';
   const wantsPhysio = activeCategory === 'all' || activeCategory === 'physiotherapy';
@@ -215,6 +224,7 @@ function SearchScreen() {
     enabled: hasQuery && wantsDoctors,
   });
   const labs = useProviderSearch(CHANNEL, 'LAB_TEST', settled, hasQuery && wantsLabs);
+  const radiology = useProviderSearch(CHANNEL, 'RADIOLOGY', settled, hasQuery && wantsRadiology);
   const pharmacies = useProviderSearch(CHANNEL, 'PHARMACY_DISPENSE', settled, hasQuery && wantsPharmacies);
   const nursing = useProviderSearch(CHANNEL, 'NURSING', settled, hasQuery && wantsNursing);
   const physio = useProviderSearch(CHANNEL, 'PHYSIOTHERAPY', settled, hasQuery && wantsPhysio);
@@ -261,6 +271,7 @@ function SearchScreen() {
     // A pharmacy has its own page. The others have none, so their browse list
     // is opened on the provider that was tapped, not on everyone.
     if (wantsLabs) addProviders(labs.data, 'labs', (p) => browseListFor(ROUTES.labs, p.name));
+    if (wantsRadiology) addProviders(radiology.data, 'radiology', (p) => browseListFor(RADIOLOGY, p.name));
     if (wantsPharmacies) addProviders(pharmacies.data, 'pharmacies', (p) => pharmacyPath(CHANNEL, p.id));
     if (wantsNursing) addProviders(nursing.data, 'nursing', (p) => browseListFor(ROUTES.nursing, p.name));
     if (wantsPhysio) addProviders(physio.data, 'physiotherapy', (p) => browseListFor(ROUTES.physiotherapy, p.name));
@@ -269,13 +280,14 @@ function SearchScreen() {
     // `?channel=` rather than being module constants — without them a channel
     // switch would keep serving the previous storefront's hrefs.
   }, [
-    hasQuery, wantsDoctors, wantsLabs, wantsPharmacies, wantsNursing, wantsPhysio,
-    doctors.data, labs.data, pharmacies.data, nursing.data, physio.data, CHANNEL, ROUTES,
+    hasQuery, wantsDoctors, wantsLabs, wantsRadiology, wantsPharmacies, wantsNursing, wantsPhysio,
+    doctors.data, labs.data, radiology.data, pharmacies.data, nursing.data, physio.data, CHANNEL, ROUTES, RADIOLOGY,
   ]);
 
   const active = [
     ...(wantsDoctors ? [doctors] : []),
     ...(wantsLabs ? [labs] : []),
+    ...(wantsRadiology ? [radiology] : []),
     ...(wantsPharmacies ? [pharmacies] : []),
     ...(wantsNursing ? [nursing] : []),
     ...(wantsPhysio ? [physio] : []),
@@ -333,7 +345,7 @@ function SearchScreen() {
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && addToRecent(query)}
               className="w-full bg-white text-gray-900 rounded-2xl py-3.5 ps-11 pe-10 outline-none border border-gray-200 focus:border-primary focus:ring-1 focus:ring-primary shadow-sm text-sm font-medium placeholder:text-gray-400 transition-colors"
-              placeholder="ابحث عن طبيب، تخصص، مختبر، صيدلية..."
+              placeholder="ابحث عن طبيب، مختبر، أشعة، صيدلية..."
             />
             {query && (
               <button
@@ -497,7 +509,7 @@ function SearchScreen() {
             <section>
               <h3 className="font-bold text-gray-800 text-sm mb-3">تصفح الأقسام</h3>
               <div className="grid grid-cols-3 gap-3">
-                {browseCategories(ROUTES).map((cat) => (
+                {browseCategories(ROUTES, RADIOLOGY).map((cat) => (
                   <Link
                     key={cat.name}
                     href={cat.href}

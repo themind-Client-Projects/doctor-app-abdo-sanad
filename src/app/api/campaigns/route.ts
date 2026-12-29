@@ -3,7 +3,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { keysetArgs, ok, okList, toPage } from "@/lib/api-response";
-import { jsonValue, parseBody, parseQuery, safeUrl } from "@/lib/validation";
+import { jsonValue, money, parseBody, parseQuery, safeUrl } from "@/lib/validation";
 import { logAction } from "@/server/services/audit";
 import { discountType, discountValue, percentageCap } from "@/server/services/coupon-rules";
 
@@ -29,7 +29,7 @@ const createCampaignSchema = z
     name: z.string().trim().min(1, { message: "اسم الحملة مطلوب" }),
     description: z.string().trim().max(1000).nullable().optional(),
     discountType,
-    discountValue,
+    discountValue: money(discountValue),
     startDate: requiredDate,
     endDate: requiredDate,
     targetServices: jsonInput,

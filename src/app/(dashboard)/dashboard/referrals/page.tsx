@@ -7,6 +7,7 @@ import { PageHeader, Tabs, Pill } from "@/components/data/crud-kit";
 import { Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
 import { SearchableSelect, type SelectOption } from "@/components/data/searchable-select";
 import { PipelineStrip, StagePill, useStageCounts, type Stage } from "@/components/data/status-pipeline";
+import { useDashboardData } from "@/hooks/use-dashboard-data";
 import {
   readAttachments,
   useMyPatients,
@@ -43,9 +44,9 @@ import { PhoneLink } from "@/components/features/clinical/patient-cell";
 // A doctor inside a complex sends the patient's case to ITS pharmacy or ITS
 // lab; they reply with the result, a description, files and a status.
 //
-// Only members see this screen at all — the sidebar hides it otherwise, and a
-// partner who reaches the URL directly gets an explanation rather than an empty
-// table that looks broken.
+// Only members send from here. A partner who has left the complex still reads
+// what they sent and received in it, and finishes what is open; one who never
+// was in any gets an explanation rather than an empty table that looks broken.
 // ─────────────────────────────────────────────────────────────
 
 const STAGES: readonly Stage[] = [
@@ -110,6 +111,10 @@ export default function ReferralsPage() {
     respond,
     isResponding,
   } = useReferrals("inbox");
+
+  // The hook's own request, read from the same cache.
+  const { data: context } = useDashboardData<{ hasReferrals: boolean }>({ url: "/api/referrals/recipients" });
+  const hasReferrals = context?.hasReferrals === true;
 
   // Only the send form needs the patient list, and only members can send.
   const { patients, isLoading: patientsLoading, error: patientsError } = useMyPatients(
@@ -288,8 +293,8 @@ export default function ReferralsPage() {
     );
   }
 
-  // Not in a complex: say so, rather than showing an empty table.
-  if (!isContextLoading && !contextError && !complex) {
+  // Never in a complex: say so, rather than showing an empty table.
+  if (!isContextLoading && !contextError && !complex && !hasReferrals) {
     return (
       <div className="space-y-5">
         <PageHeader title="الإحالات" subtitle="إحالة المرضى داخل المجمّع الطبي" icon={Share2} />
@@ -321,6 +326,12 @@ export default function ReferralsPage() {
       {complex && recipients.length === 0 ? (
         <p className="rounded-xl border border-dashed border-border bg-card px-4 py-3 text-sm text-muted-foreground">
           لا أعضاء آخرين في مجمعك تُحيل إليهم بعد — تظهر «إحالة مريض» عند انضمام أول عضو.
+        </p>
+      ) : null}
+
+      {!complex && hasReferrals ? (
+        <p className="rounded-xl border border-dashed border-border bg-card px-4 py-3 text-sm text-muted-foreground">
+          لم تعد منتسباً إلى مجمّع طبي. إحالاتك السابقة محفوظة هنا، ويمكنك إكمال المفتوح منها، ولا يمكنك إرسال إحالة جديدة.
         </p>
       ) : null}
 
@@ -406,8 +417,13 @@ export default function ReferralsPage() {
                 Not for `observed` — a platform role is watching, not treating,
                 and the server refuses their send with 422 because they belong
                 to no complex. Offering a button that cannot succeed is worse
-                than offering none. */}
-            {r.status !== "cancelled" && r.direction !== "observed" && !r.isExpired ? (
+                than offering none. Nor for one who has left the complex, or
+                who refused this patient: they are not theirs to send on. */}
+            {complex &&
+            r.status !== "cancelled" &&
+            r.direction !== "observed" &&
+            !(r.direction === "incoming" && r.status === "rejected") &&
+            !r.isExpired ? (
               <button
                 type="button"
                 onClick={() => setReReferFrom(r)}

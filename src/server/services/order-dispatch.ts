@@ -251,9 +251,7 @@ export async function tellSectionBooked(orderId: string) {
 /** Price an order now that someone holds it. The reason it could not, or null. */
 async function priceNow(orderId: string): Promise<string | null> {
   try {
-    const { order } = await priceOrder({ orderId, couponCode: await couponOf(orderId) });
-    // The visit prints the same fee its order charges.
-    await prisma.appointment.updateMany({ where: { orderId, status: "scheduled" }, data: { price: order.totalAmount } });
+    await priceOrder({ orderId, couponCode: await couponOf(orderId) });
     return null;
   } catch (error) {
     return error instanceof Error ? error.message : "تعذّر تسعير الطلب";
@@ -405,14 +403,22 @@ export async function holdOrder(params: { orderId: string; actorId: string; reas
   return { id: params.orderId, status: "DELAYED" as const };
 }
 
-/** Where a held order stood: what the hold recorded, else the rungs it holds. */
+/**
+ * Where a held order stood: what the hold recorded, or the last assignment made
+ * while it waited — a new nurse must not resume at her predecessor's «في
+ * الطريق». Else the rungs it holds.
+ */
 async function statusBeforeHold(tx: Tx, order: Row): Promise<OrderStatus> {
-  const hold = await tx.activityLog.findFirst({
-    where: { entityType: "order", entityId: order.id, details: { path: ["kind"], equals: "hold" } },
+  const last = await tx.activityLog.findFirst({
+    where: {
+      entityType: "order",
+      entityId: order.id,
+      OR: ["hold", "assign"].map((kind) => ({ details: { path: ["kind"], equals: kind } })),
+    },
     orderBy: { createdAt: "desc" },
     select: { details: true },
   });
-  const said = (hold?.details as { previousStatus?: string } | null)?.previousStatus;
+  const said = (last?.details as { previousStatus?: string } | null)?.previousStatus;
   const steps = order.timeline.map((t) => t.step);
   const status = LIVE.find((s) => s === said) ?? statusAtStep(Math.max(1, ...steps));
   // Its provider refused, or was taken off it, while it waited.
@@ -498,6 +504,10 @@ export type VisitSlot = { date: Date; time: string };
  * who was replaced, the price stayed his, the steps of the nurse who had set
  * out stayed ticked for the one who had not, and a nurse given back an order
  * she had once accepted was never asked again.
+ *
+ * An order on hold stays on hold: only «استئناف» lifts it. Assigning used to,
+ * silently — the reason for the hold was bypassed, and the provider already on
+ * the order was still waiting for it to resume.
  */
 export async function assignProvider(params: {
   orderId: string;
@@ -564,8 +574,10 @@ export async function assignProvider(params: {
     }
 
     const current = order[column];
+    const held = order.status === "DELAYED";
+    const sentAlready = order.status === "ASSIGNED" || (held && order.timeline.some((t) => t.step === 3));
     // Unless it is to fix the time his consultation never had.
-    if (current === partner.id && order.status === "ASSIGNED" && !slot) {
+    if (current === partner.id && sentAlready && !slot) {
       throw new OrderError("INVALID_TRANSITION", "هذا المنفّذ معيَّن للطلب مسبقاً");
     }
     const replaced = current !== null && current !== partner.id;
@@ -599,6 +611,9 @@ export async function assignProvider(params: {
 
     // Whoever comes now has not set out yet.
     const restart = replaced || !hasProvider(toLadder(order));
+    // Where «استئناف» will put it: with whoever holds it now, never before them.
+    const stood = held && !restart ? await statusBeforeHold(tx, order) : "ASSIGNED";
+    const resumesAt = stood === "NEW" || stood === "ACCEPTED" ? "ASSIGNED" : stood;
     if (restart) await tx.orderTimeline.deleteMany({ where: { orderId: order.id, step: { gt: 3 } } });
     if (!steps.includes(2)) await stampStep(tx, order.id, 2, params.actorId);
     await stampStep(tx, order.id, 3, params.actorId);
@@ -609,7 +624,7 @@ export async function assignProvider(params: {
       where: { id: order.id },
       data: {
         [column]: partner.id,
-        status: moving ? order.status : restart || order.status !== "DELAYED" ? "ASSIGNED" : await statusBeforeHold(tx, order),
+        status: moving || held ? order.status : "ASSIGNED",
         operationsEmployeeId: ownedBy(order, params.actorId),
         ...(slot ? { notes: [slotNote(slot.date, slot.time), order.notes].filter(Boolean).join(" — ") } : {}),
       },
@@ -622,29 +637,56 @@ export async function assignProvider(params: {
         entityId: order.id,
         subject: order.orderNumber,
         ...(replaced ? { changes: { provider: { from: current, to: partner.id } } } : {}),
-        details: { kind: "assign", partner: partner.name, ...(doubts.length ? { confirmedDespite: doubts } : {}) },
+        details: {
+          kind: "assign",
+          partner: partner.name,
+          ...(held ? { previousStatus: resumesAt } : {}),
+          ...(doubts.length ? { confirmedDespite: doubts } : {}),
+        },
       },
       tx
     );
-    return { order, replacedId: replaced ? current : null };
+    return {
+      order,
+      held,
+      replacedId: replaced ? current : null,
+      // Held on the way, it resumes on the way: its price is as fixed.
+      underWay: moving || (held && (MOVING as readonly OrderStatus[]).includes(resumesAt)),
+    };
   });
 
-  const reprice = before.paymentStatus !== "PAID" && (before.totalAmount === null || newPayer !== oldPayer);
+  // Once the work has started the agreed price stands, whoever joins it.
+  const reprice =
+    before.paymentStatus !== "PAID" && (before.totalAmount === null || (newPayer !== oldPayer && !done.underWay));
   const pricingError = reprice ? await priceNow(params.orderId) : null;
 
   const visit = slot ?? (done.order.appointment?.status === "scheduled" ? done.order.appointment : null);
   await orderChanged(
     params.orderId,
     "ASSIGNED",
-    [partner.name, visit ? `${baghdadDayKey(visit.date)} ${visit.time}` : null].filter(Boolean).join(" — ")
+    [partner.name, visit ? `${baghdadDayKey(visit.date)} ${visit.time}` : null, done.held ? "الطلب ما زال معلّقاً" : null]
+      .filter(Boolean)
+      .join(" — ")
   );
-  await notifyProviders([partner.userId], "طلب جديد مسند إليك", describe(done.order));
+  await notifyProviders(
+    [partner.userId],
+    done.held ? "أُسند إليك طلب معلّق — انتظر استئنافه" : "طلب جديد مسند إليك",
+    describe(done.order)
+  );
   if (done.replacedId) {
     const old = await prisma.partner.findUnique({ where: { id: done.replacedId }, select: { userId: true } });
     if (old) await notifyProviders([old.userId], "أُسند طلبك إلى منفّذ آخر", describe(done.order));
   }
   const after = await prisma.order.findUniqueOrThrow({ where: { id: params.orderId }, select: { status: true, totalAmount: true } });
-  return { id: params.orderId, status: after.status, totalAmount: after.totalAmount, pricingError, mismatch: doubts };
+  return {
+    id: params.orderId,
+    status: after.status,
+    totalAmount: after.totalAmount,
+    pricingError,
+    mismatch: doubts,
+    /** Still on hold: nobody works on it until «استئناف». */
+    held: done.held,
+  };
 }
 
 /** The patient's visit follows the doctor, at the same time — if he is free. */
@@ -668,6 +710,8 @@ async function moveVisit(
         time: slot.time,
         source: order.source,
         orderId: order.id,
+        // The same doctor given a time is not priced again.
+        price: order.totalAmount,
       },
     });
     return;

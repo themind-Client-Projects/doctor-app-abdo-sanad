@@ -297,7 +297,8 @@ describe("an order assigned to a lab (#9–#14)", () => {
 
   it("moves sent work to the archive; only the admin can take «أرسلت» back (#11, #16)", async () => {
     if (!lab?.partnerId || !admin) return console.warn("SKIP: no LAB partner or admin");
-    const o = await makeOrder();
+    // A blood draw: a booked test would first need its result.
+    const o = await makeOrder({ serviceType: "HOME_BLOOD_DRAW" });
     for (const action of ["receive", "prepare", "send"]) {
       expect((await press(lab.token, "order", o.id, { action })).status).toBe(200);
     }

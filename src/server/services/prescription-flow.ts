@@ -35,8 +35,10 @@ import {
 } from "@/server/services/request-orders";
 import { priceOrder } from "@/server/services/orders";
 import { normalizePhone } from "@/lib/phone";
-import { PRESCRIPTION_CANCELLED, PRESCRIPTION_STAGES, prescriptionNext, stageVerdict } from "@/lib/clinical-stages";
+import { PRESCRIPTION_CANCELLED, PRESCRIPTION_STAGES, paperLapsed, prescriptionNext, stageVerdict } from "@/lib/clinical-stages";
 import { PRESCRIPTION_STATUS_LABELS, labelOf } from "@/lib/labels";
+import { alreadyDelivered } from "@/lib/medicine-delivery";
+
 
 /**
  * The doctor's «وصفة جديدة», end to end — owner's answers #18 and #20–#25.
@@ -64,9 +66,13 @@ const fail = (status: PrescriptionFlowError["status"], message: string): never =
  * server did not decide to accept — the status, the expiry and every timestamp
  * are the server's.
  *
- * `doctorId`, `pharmacyId` and `orderId` are the older contract's fields, kept
- * so the published mobile schema stays valid: a doctor's `doctorId` is ignored
- * for the session's own, and a `pharmacyId` is read as «send to this pharmacy».
+ * `doctorId` and `pharmacyId` are the older contract's fields, kept so the
+ * published mobile schema stays valid: a doctor's `doctorId` is ignored for the
+ * session's own, and a `pharmacyId` is read as «send to this pharmacy».
+ *
+ * No `orderId`: the order a document hangs on is linked by the server. Taken
+ * from the body, a doctor could name a stranger's order and read their name and
+ * phone back from his own list.
  */
 export const documentInputSchema = z
   .object({
@@ -86,7 +92,6 @@ export const documentInputSchema = z
     status: z.enum(["draft", "new"]).default("new"),
     doctorId: z.string().trim().optional(),
     pharmacyId: z.string().trim().min(1).optional(),
-    orderId: z.string().trim().min(1).optional(),
   })
   .strict();
 
@@ -268,7 +273,6 @@ export async function createDocument(identity: Identity, input: DocumentInput, n
     data: {
       doctorId: author.doctorId,
       patientId: input.patientId,
-      orderId: input.orderId ?? null,
       notes: input.notes || null,
       ...columnsFor(body, route, sending, now),
     },
@@ -293,6 +297,8 @@ export async function updateDraft(identity: Identity, id: string, input: Documen
     where: { id, status: "draft" },
     data: {
       patientId: input.patientId,
+      // An older draft may carry an order, and that order is one patient's.
+      ...(input.patientId !== existing.patientId ? { orderId: null } : {}),
       notes: input.notes || null,
       ...columnsFor(body, route, sending, now),
     },
@@ -440,6 +446,8 @@ async function tellPatient(patientId: string, title: string, body: string) {
 const dealtWith = (r: { routedAt: Date | null; pharmacyId: string | null; recipientId: string | null }) =>
   r.routedAt !== null && !r.pharmacyId && !r.recipientId;
 
+const DELIVERED = "سُلّم دواء هذه الوصفة للمريض — لا تُوجَّه إلى صيدلية أخرى";
+
 /* ------------------------------ call centre ------------------------------- */
 
 /**
@@ -485,6 +493,11 @@ export async function routeByCallCentre(
     fail(409, "هذا الطلب بانتظار التوجيه أصلاً");
   }
 
+  if (kind === "PHARMACY" && row.orderId && (action.recipientId || action.reopen)) {
+    const order = await prisma.order.findUnique({ where: { id: row.orderId }, select: { status: true, serviceType: true } });
+    if (alreadyDelivered(order)) fail(409, DELIVERED);
+  }
+
   // Its order is with the call centre already, and says who works on it.
   if (action.recipientId && (kind === "LAB" || kind === "RADIOLOGY") && row.orderId) {
     const order = await prisma.order.findFirst({
@@ -503,6 +516,10 @@ export async function routeByCallCentre(
       select: { id: true, name: true },
     });
     if (!partner) fail(422, "الجهة غير متاحة لهذا النوع");
+    // The section could not start on it, only refuse it back to here.
+    if (paperLapsed({ expiresAt: row.expiresAt, pharmacy: kind === "PHARMACY", received: false }, now.getTime())) {
+      fail(422, kind === "PHARMACY" ? "انتهت صلاحية الوصفة — يلزم إصدار وصفة جديدة" : "انتهت صلاحية الطلب — يلزم إصدار طلب جديد");
+    }
   } else if (action.createOrder) {
     return orderFromServiceRequest(identity, row, now);
   } else if (!action.handled && !action.reopen) {
@@ -800,9 +817,14 @@ export async function moveDispensing(
   input: { status: string; pharmacistName?: string },
   now = new Date()
 ) {
-  const row = (await prisma.prescription.findFirst({ where: { id, deletedAt: null } })) ?? fail(404, "غير موجود");
+  const row =
+    (await prisma.prescription.findFirst({
+      where: { id, deletedAt: null },
+      include: { order: { select: { status: true, serviceType: true } } },
+    })) ?? fail(404, "غير موجود");
   if (row.kind !== "PHARMACY") fail(422, "تتقدّم حالة هذا الطلب من القسم الذي استلمه");
-  const expired = row.expiresAt !== null && row.expiresAt.getTime() < now.getTime();
+  // Handed over by the driver already: only the record of it is missing.
+  const expired = row.expiresAt !== null && row.expiresAt.getTime() < now.getTime() && !alreadyDelivered(row.order);
   const onHold = (await deliveriesOnHold([row])).has(id);
   const v = stageVerdict(input.status, row.status, prescriptionNext(row.status, { pharmacy: Boolean(row.pharmacyId), expired, onHold }), [
     ...PRESCRIPTION_STAGES,
@@ -845,7 +867,8 @@ export async function moveDispensing(
     );
     return tx.prescription.findUniqueOrThrow({ where: { id } });
   });
-  await dispensingNotice([id], input.status);
+  // The driver brought it already: «وصفتك جاهزة» would be news of the past.
+  if (!alreadyDelivered(row.order)) await dispensingNotice([id], input.status);
   return data;
 }
 
@@ -863,11 +886,13 @@ export async function patientChoosesPharmacy(
 ) {
   const row = await prisma.prescription.findFirst({
     where: { id, patientId, deletedAt: null, status: { notIn: ["draft"] } },
+    include: { order: { select: { status: true, serviceType: true } } },
   });
   if (!row) fail(404, "غير موجود");
   if (row!.kind !== "PHARMACY" || row!.routeVia !== "PATIENT" || row!.pharmacyId || row!.status !== "new") {
     fail(409, "هذه الوصفة لا تنتظر اختيار صيدلية");
   }
+  if (alreadyDelivered(row!.order)) fail(409, DELIVERED);
   if (row!.expiresAt && row!.expiresAt.getTime() < Date.now()) fail(422, "انتهت صلاحية الوصفة");
 
   if ("pharmacyId" in choice) {
@@ -888,7 +913,9 @@ export async function patientChoosesPharmacy(
           { routeVia: "CALL_CENTRE", wantsDelivery: true },
   });
   if (n.count === 0) fail(409, "تغيّرت الوصفة للتو — حدّث الصفحة");
-  if ("pharmacyId" in choice) await announce(id);
+  // «routed», not «sent»: the patient was told of a new prescription they had
+  // just handed to a pharmacy themselves.
+  if ("pharmacyId" in choice) await announce(id, "routed");
 }
 
 /* --------------------------------- reads ---------------------------------- */

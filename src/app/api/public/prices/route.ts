@@ -1,10 +1,11 @@
-import type { ServiceType } from "@prisma/client";
+import type { OrderSource, ServiceType } from "@prisma/client";
 import { z } from "zod";
 import { withMaybeAuth } from "@/lib/api-auth";
-import { ok } from "@/lib/api-response";
+import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { prisma } from "@/lib/prisma";
 import { TRIP_TYPES } from "@/lib/trip-fields";
 import { parseQuery, serviceTypeSchema } from "@/lib/validation";
+import { sellsIn } from "@/server/services/channel-pool";
 import { PricingError, quoteService } from "@/server/services/pricing";
 
 /**
@@ -27,21 +28,36 @@ const querySchema = z.object({
   partnerId: z.string().trim().min(1).max(60).optional(),
   /** ROUND_TRIP is two trips at the fare. Ignored for any other service. */
   tripType: z.enum(TRIP_TYPES).optional(),
+  /** «كود الخصم», for a signed-in patient: a code is one use for each of them.
+   *  Looked at here and spent by the booking. */
+  couponCode: z.string().trim().min(1).max(40).optional(),
 });
 
-/** The same question `POST /api/v1/me/bookings` asks before it takes a booking. */
-const offers = async (partnerId: string, serviceType: ServiceType) =>
+/** The same questions `POST /api/v1/me/bookings` asks before it takes a booking. */
+const offers = async (partnerId: string, serviceType: ServiceType, channel: OrderSource) =>
   (await prisma.serviceConfig.count({
-    where: { partnerId, serviceType, status: { in: ["ACTIVE", "REACTIVATED"] }, partner: { status: "ACTIVE", deletedAt: null } },
+    where: {
+      partnerId,
+      serviceType,
+      status: { in: ["ACTIVE", "REACTIVATED"] },
+      partner: { status: "ACTIVE", deletedAt: null, AND: [sellsIn(channel)] },
+    },
   })) > 0;
 
 export const GET = withMaybeAuth(async (req, _ctx, identity) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
-  const { service, channel, partnerId, tripType } = parseQuery(req.nextUrl.searchParams, querySchema);
+  const { service, channel, partnerId, tripType, couponCode } = parseQuery(req.nextUrl.searchParams, querySchema);
 
   const unavailable = () =>
     ok({ serviceType: service, channel, available: false, price: null, listPrice: null }, { requestId });
-  if (partnerId && !(await offers(partnerId, service))) return unavailable();
+  if (partnerId && !(await offers(partnerId, service, channel))) return unavailable();
+
+  const refuseCode = (message: string) =>
+    fail(ErrorCode.BUSINESS_RULE_VIOLATION, 422, message, {
+      requestId,
+      details: [{ field: "couponCode", code: "invalid", message }],
+    });
+  if (couponCode && identity?.role !== "PATIENT") return refuseCode("سجّل الدخول لاستخدام كود الخصم");
 
   try {
     const quote = await quoteService({
@@ -49,6 +65,7 @@ export const GET = withMaybeAuth(async (req, _ctx, identity) => {
       source: channel,
       partnerId: partnerId ?? null,
       tripType: tripType ?? null,
+      couponCode: couponCode ?? null,
       userId: identity?.role === "PATIENT" ? identity.userId : null,
     });
     return ok(
@@ -59,6 +76,9 @@ export const GET = withMaybeAuth(async (req, _ctx, identity) => {
         price: Number(quote.totalAmount),
         /** Before the discount; equal to `price` when there is none. */
         listPrice: Number(quote.subtotal),
+        /** Did the code bring the price down? False when a larger discount
+         *  already applies, and then it is not spent. Null when none was sent. */
+        couponApplied: couponCode ? quote.appliedCoupon !== null : null,
       },
       { requestId }
     );
@@ -68,6 +88,7 @@ export const GET = withMaybeAuth(async (req, _ctx, identity) => {
     if (error instanceof PricingError && error.code === "NO_PRICE") {
       return unavailable();
     }
+    if (error instanceof PricingError) return refuseCode(error.message);
     throw error;
   }
 });

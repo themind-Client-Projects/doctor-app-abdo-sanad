@@ -12,6 +12,8 @@ import { SearchableSelect } from "@/components/data/searchable-select";
 import { ShareWhatsAppButton } from "@/components/features/prescriptions/share-buttons";
 import { LineListField } from "@/components/data/line-list-field";
 import { INCOMING_STAGE_LABELS, labelOf } from "@/lib/labels";
+import { paperLapsed } from "@/lib/clinical-stages";
+import { alreadyDelivered } from "@/lib/medicine-delivery";
 import { COMMON_LAB_TESTS, SUGGESTED_SPECIALTIES } from "@/lib/choices";
 import { formatDateTime } from "@/lib/format";
 import { MEDICATION_FORM_LABELS, RADIOLOGY_EXAM_LABELS } from "@/server/services/referral-forms";
@@ -56,8 +58,9 @@ type Doc = {
   patientId: string;
   createdAt: string;
   sentAt: string | null;
+  expiresAt: string | null;
   patient: { id: string; name: string | null; phone: string | null } | null;
-  order: { patientName: string } | null;
+  order: { patientName: string; status: string; serviceType: string } | null;
   recipient: { id: string; name: string | null } | null;
   wantsDelivery: boolean;
   progress: { state: string; rejectReason: string | null; cancellable: boolean } | null;
@@ -100,6 +103,12 @@ function stateLabel(d: Doc): string {
   }
   return OUTCOME[state] ?? labelOf(INCOMING_STAGE_LABELS, state);
 }
+
+/** Too old to be filled, and waiting still: only a new one from the doctor helps. */
+const isLapsed = (d: Doc) =>
+  ["awaiting", "new", "received", "prepared", "rejected"].includes(d.progress?.state ?? "") &&
+  !alreadyDelivered(d.order) &&
+  paperLapsed({ expiresAt: d.expiresAt, pharmacy: d.kind === "PHARMACY", received: d.status !== "new" });
 
 /** «الجهة المُرسَل إليها» — the section, or how the document travels instead. */
 function recipientLabel(d: Doc): string {
@@ -189,13 +198,14 @@ export function DoctorDocuments() {
       {
         key: "status",
         header: "الحالة",
-        phone: (d) => (d.progress?.rejectReason ? "line" : "badge"),
+        phone: (d) => (d.progress?.rejectReason || isLapsed(d) ? "line" : "badge"),
         render: (d) => (
           <div className="space-y-1">
             <Pill tone={STATE_TONE[d.progress?.state ?? "awaiting"] ?? "neutral"}>{stateLabel(d)}</Pill>
             {d.progress?.rejectReason ? (
               <p className="text-xs text-muted-foreground">{d.progress.rejectReason}</p>
             ) : null}
+            {isLapsed(d) ? <p className="text-xs font-medium text-destructive">انتهت الصلاحية — اكتب بدلاً منها جديدة</p> : null}
           </div>
         ),
       },

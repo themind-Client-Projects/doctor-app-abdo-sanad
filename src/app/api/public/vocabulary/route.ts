@@ -36,6 +36,7 @@ const VOCABULARY = {
   labels: {
     serviceType: labels.SERVICE_TYPE_LABELS,
     appointmentType: labels.APPOINTMENT_TYPE_LABELS,
+    appointmentStatus: labels.APPOINTMENT_STATUS_LABELS,
     orderStatus: labels.ORDER_STATUS_LABELS,
     orderStep: Object.fromEntries(TIMELINE_STEPS.map((s) => [s.code, s.title])),
     orderPriority: labels.ORDER_PRIORITY_LABELS,
@@ -49,6 +50,9 @@ const VOCABULARY = {
     partnerType: labels.PARTNER_TYPE_LABELS,
     partnerStatus: labels.PARTNER_STATUS_LABELS,
     serviceStatus: labels.SERVICE_STATUS_LABELS,
+    /** A provider's offer, photo or price list, as the owner answered it. */
+    reviewStatus: labels.REVIEW_STATUS_LABELS,
+    patientVisit: labels.PATIENT_VISIT_LABELS,
     bloodType: labels.BLOOD_TYPE_LABELS,
     bloodRequestStatus: BLOOD_REQUEST_STATUS,
     /** A benefit that is not AVAILABLE is not included in the plan. */

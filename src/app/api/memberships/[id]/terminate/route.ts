@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
-import { parseBody } from "@/lib/validation";
+import { amount, parseBody } from "@/lib/validation";
 import { MembershipError, terminateMembership } from "@/server/services/membership";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -20,7 +20,7 @@ type Ctx = { params: Promise<{ id: string }> };
 const terminateSchema = z
   .object({
     reason: z.string().trim().min(3, { message: "اذكر سبب الإنهاء" }).max(300),
-    refundAmount: z.number().finite().nonnegative().optional(),
+    refundAmount: amount.optional(),
   })
   .strict();
 

@@ -28,6 +28,8 @@ export type PartnerMe = {
   governorate: { name: string } | null;
   complex: { id: string; name: string } | null;
   ownedComplex: { id: string; name: string } | null;
+  /** Party to a referral, in a complex still or not. */
+  hasReferrals: boolean;
   channels: { channel: string; status: string }[];
   serviceConfigs: { serviceType: string; status: string }[];
   contract: { startDate: string; endDate: string | null; isActive: boolean } | null;
@@ -47,6 +49,8 @@ export function usePartnerMe() {
     complex,
     /** False while the answer is still in flight, so nothing flashes in. */
     isComplexMember: complex !== null,
+    /** «الإحالات» has something to show: a member's, or old ones to finish. */
+    seesReferrals: complex !== null || data?.hasReferrals === true,
     isLoading,
     error,
     refetch,

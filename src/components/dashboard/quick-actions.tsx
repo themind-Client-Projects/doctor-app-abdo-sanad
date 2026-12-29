@@ -90,7 +90,7 @@ const roleActions: Record<string, ActionConfig[]> = {
   ],
 };
 
-/** Only inside a complex, and never to a driver — as the menu offers it. */
+/** Whoever has referrals to send or finish, never a driver — as the menu offers it. */
 const REFERRALS: ActionConfig = {
   label: "الإحالات",
   icon: <Share2 size={18} />,
@@ -99,14 +99,14 @@ const REFERRALS: ActionConfig = {
 };
 
 export function QuickActions({ role }: QuickActionsProps) {
-  const { isComplexMember } = usePartnerMe();
+  const { seesReferrals } = usePartnerMe();
   const actions = roleActions[role] || roleActions.DOCTOR;
 
   return (
     <div className="rounded-xl border border-border bg-card p-4" dir="rtl">
       <h3 className="text-sm font-semibold text-foreground mb-3">الاختصارات السريعة</h3>
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-        {[...actions, ...(role === "DRIVER" || !isComplexMember ? [] : [REFERRALS])].map((action) => (
+        {[...actions, ...(role === "DRIVER" || !seesReferrals ? [] : [REFERRALS])].map((action) => (
           <Link
             key={action.href}
             href={action.href}

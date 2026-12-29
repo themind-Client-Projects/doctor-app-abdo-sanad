@@ -6,7 +6,7 @@ import { LoadError } from '@/components/shared/load-error';
 import { useDashboardData } from '@/hooks/use-dashboard-data';
 import { readResults } from '@/components/features/clinical/result-rows';
 import { ImageLinks } from '@/components/features/clinical/result-views';
-import { formatDate, withRefs } from '@/lib/format';
+import { formatDate, formatDateTime, withRefs } from '@/lib/format';
 
 /**
  * نتائجي — the tests and scans done for this patient: the lab's figures and
@@ -27,6 +27,8 @@ type Result = {
   /** An imaging study's, once the centre has sent them. */
   report: string | null;
   images: string[];
+  /** When the patient attends a scan not taken yet. */
+  appointmentDate: string | null;
   updatedAt: string;
 };
 
@@ -71,6 +73,9 @@ export default function ResultsPage() {
                     >
                       {r.stage}
                     </span>
+                    {r.appointmentDate ? (
+                      <p className="mt-2 text-sm font-bold text-gray-900">موعدك: {formatDateTime(r.appointmentDate)}</p>
+                    ) : null}
                   </div>
                 </div>
                 {rows.length > 0 ? (

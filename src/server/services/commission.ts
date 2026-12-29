@@ -149,7 +149,7 @@ export function computeSplit(total: Decimal, shares: ShareInput[]): ComputedShar
  * the moment an admin edited a percentage.
  *
  * @throws {CommissionError} when the partner has no active contract, or no
- *   version of a rule for this service was in force at `at`.
+ *   version of a rule for this service was in force at `at` or added since.
  */
 export async function resolveCommissionRule(
   partnerId: string,
@@ -181,7 +181,15 @@ export async function resolveCommissionRule(
     throw new CommissionError("NO_CONTRACT", "عقد الشريك منتهي الصلاحية");
   }
 
-  const rule = contract.commissionRules[0];
+  // Booked while the service had no rule — it stays bookable then. The first
+  // version added afterwards is the replacement the owner was promised would
+  // settle it; an order that any version covers never gets here.
+  const rule =
+    contract.commissionRules[0] ??
+    (await prisma.commissionRule.findFirst({
+      where: { contractId: contract.id, serviceType, effectiveFrom: { gt: at } },
+      orderBy: { effectiveFrom: "asc" },
+    }));
   if (!rule) {
     throw new CommissionError(
       "NO_RULE",

@@ -34,7 +34,18 @@ describe("setupGaps", () => {
     const doctor = await prisma.doctorProfile.findUniqueOrThrow({ where: { userId }, select: { id: true } });
     await prisma.doctorSchedule.create({ data: { doctorId: doctor.id, dayOfWeek: 0, startTime: "09:00", endTime: "17:00" } });
     const endDate = new Date(Date.now() + 90 * 86_400_000);
-    await prisma.contract.create({ data: { partnerId, startDate: new Date(), endDate } });
+    const contract = await prisma.contract.create({ data: { partnerId, startDate: new Date(), endDate } });
+    expect(await kinds()).toEqual(["NO_RULE"]);
+
+    // Two services without percentages are one line about one partner.
+    const second = await prisma.serviceConfig.create({ data: { partnerId, serviceType: "ONLINE_CONSULT" } });
+    expect(await kinds()).toEqual(["NO_RULE"]);
+    await prisma.serviceConfig.delete({ where: { id: second.id } });
+    const rule = { contractId: contract.id, serviceType: "IN_PERSON_CONSULT" as const, partnerShare: 80, waridShare: 20 };
+    // A rule that was stopped is not a rule.
+    const stopped = await prisma.commissionRule.create({ data: { ...rule, effectiveTo: new Date() } });
+    expect(await kinds()).toEqual(["NO_RULE"]);
+    await prisma.commissionRule.update({ where: { id: stopped.id }, data: { effectiveTo: null } });
     expect(await kinds()).toEqual([]);
 
     // The same contract, seen ten days before and one day after its end.

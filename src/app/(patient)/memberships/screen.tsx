@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useState } from 'react';
+import { useState } from 'react';
 import {
   BadgeCheck,
   Calendar,
@@ -20,6 +20,8 @@ import { useAuthGuard } from '@/hooks/use-auth-guard';
 import { apiFetch, useMutation } from '@/hooks/use-mutation';
 import { formatDate, formatNumber } from '@/lib/format';
 import { LoadError, loadFailed } from '@/components/shared/load-error';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { toast } from 'sonner';
 
 /**
@@ -129,13 +131,18 @@ export default function MembershipsPage() {
   // A failed read is not «no membership» and not «رصيد 0».
   const accountFailed = isSignedIn && Boolean(membershipError || walletError) && !wallet;
 
-  const [pendingPlanId, setPendingPlanId] = useState<string | null>(null);
+  // What the patient is asked to confirm. The money leaves the wallet at once
+  // and only the owner can give it back, so one tap never spends it. The key is
+  // the confirmation's own: pressed again after a lost answer, it charges once.
+  const [confirming, setConfirming] = useState<{ planId: string; key?: string; balance: number | null; heldUntil: string | null } | null>(null);
+  const [isBuying, setIsBuying] = useState(false);
+  const chosen = confirming ? storefront.plans.find((p) => p.id === confirming.planId) : undefined;
 
   const { mutate: subscribe } = useMutation(
-    (planId: string) =>
+    (purchase: { planId: string; acceptedPrice: number; key?: string }) =>
       apiFetch<{ message: string; renewed: boolean }>('/api/v1/me/membership', {
         method: 'POST',
-        body: JSON.stringify({ planId }),
+        body: JSON.stringify(purchase),
       }),
     {
       // The server already distinguishes «تم تجديد عضويتك» from «تم تفعيل
@@ -144,35 +151,43 @@ export default function MembershipsPage() {
       successMessage: null,
       onSuccess: (data) => {
         toast.success(data?.message ?? 'تم تفعيل عضويتك');
-        // Both change together — the balance dropped and the membership
-        // appeared — so refetching one would leave the screen half-updated.
-        //
-        // Rendered from the refetched GET, never from this POST body: the GET
-        // adds the computed `remaining` and `daysRemaining` that the card
-        // shows, and the POST does not — feeding it in would print
-        // «متبقٍ undefined يوم».
-        void refetchMembership();
-        void refetchWallet();
       },
+      // «تغيّر سعر الباقة»: the dialog shows the new one, to agree to or leave.
+      onError: () => void refetchStorefront(),
     }
   );
 
-  // The hook's own `isPending` is a single boolean, which would spin all four
-  // buttons at once. The card that was tapped is tracked here instead.
-  const handleSubscribe = useCallback(
-    async (planId: string) => {
-      setPendingPlanId(planId);
-      try {
-        await subscribe(planId);
-      } finally {
-        setPendingPlanId(null);
-      }
-    },
-    [subscribe]
-  );
+  const buy = async () => {
+    if (!confirming || !chosen) return;
+    setIsBuying(true);
+    const bought = await subscribe({ planId: confirming.planId, key: confirming.key, acceptedPrice: chosen.price });
+    if (bought !== undefined) {
+      // Both change together — the balance dropped and the membership
+      // appeared — so refetching one would leave the screen half-updated. The
+      // dialog stays until they have: open again on the old balance, a second
+      // purchase looked like the first.
+      //
+      // Rendered from the refetched GET, never from the POST body: the GET
+      // adds the computed `remaining` and `daysRemaining` that the card
+      // shows, and the POST does not — feeding it in would print
+      // «متبقٍ undefined يوم».
+      await Promise.all([refetchMembership(), refetchWallet()]);
+      setConfirming(null);
+    }
+    setIsBuying(false);
+  };
 
   // null while unknown. A patient whose wallet was never topped up has 0.
   const balance = !isSignedIn || !wallet ? null : (wallet.balance ?? 0);
+  // The figures are those of the moment it opened: read live, they moved under
+  // the patient while the paid membership was loading, and said «ينقصك».
+  const ask = (planId: string) =>
+    setConfirming({
+      planId,
+      key: crypto.randomUUID?.(),
+      balance,
+      heldUntil: membership?.planId === planId ? membership.expiresAt : null,
+    });
   // Undefined for a package that has left the shop, or is only announced.
   const renewalPlan = membership
     ? storefront.plans.find((p) => p.id === membership.planId && !p.isComingSoon)
@@ -195,8 +210,7 @@ export default function MembershipsPage() {
             price={renewalPlan?.price ?? null}
             plansKnown={!isLoading && !plansFailed}
             balance={balance}
-            isPending={pendingPlanId === membership.planId}
-            onRenew={() => void handleSubscribe(membership.planId)}
+            onRenew={() => ask(membership.planId)}
           />
         ) : null}
 
@@ -262,8 +276,7 @@ export default function MembershipsPage() {
               // and the holder would be offered «اشتراك» on the plan they are
               // already on.
               isCurrent={membership?.planId === plan.id}
-              isPending={pendingPlanId === plan.id}
-              onSubscribe={(id) => ensureSignedIn(() => void handleSubscribe(id))}
+              onSubscribe={(id) => ensureSignedIn(() => ask(id))}
             />
           ))
         )}
@@ -271,7 +284,86 @@ export default function MembershipsPage() {
         <HowItWorks />
         <Terms />
       </main>
+
+      {confirming && chosen ? (
+        <ConfirmPurchase
+          plan={chosen}
+          balance={confirming.balance}
+          heldUntil={confirming.heldUntil}
+          isPending={isBuying}
+          onConfirm={() => void buy()}
+          onClose={() => setConfirming(null)}
+        />
+      ) : null}
     </div>
+  );
+}
+
+/* ------------------------------ confirmation ------------------------------ */
+
+function ConfirmPurchase({
+  plan,
+  balance,
+  heldUntil,
+  isPending,
+  onConfirm,
+  onClose,
+}: {
+  plan: StorefrontPlan;
+  balance: number | null;
+  /** The end of the membership this one extends; null for a first purchase. */
+  heldUntil: string | null;
+  isPending: boolean;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  // As the server counts it: from the end of the current period, or from now.
+  const [now] = useState(() => Date.now());
+  const until = new Date((heldUntil ? new Date(heldUntil).getTime() : now) + plan.durationDays * 86_400_000);
+  const after = balance === null ? null : balance - plan.price;
+  const rows = [
+    ['السعر', `${formatNumber(plan.price)} د.ع`],
+    ['رصيدك بعد الدفع', after === null || after < 0 ? '—' : `${formatNumber(after)} د.ع`],
+    [heldUntil ? 'تمتد عضويتك حتى' : 'سارية حتى', formatDate(until)],
+  ];
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && !isPending && onClose()}>
+      <DialogContent className="rounded-3xl p-5" dir="rtl" showCloseButton={false}>
+        <DialogHeader className="text-right">
+          <DialogTitle className="text-lg font-extrabold">{heldUntil ? 'تجديد العضوية' : 'تأكيد الاشتراك'}</DialogTitle>
+          <DialogDescription>{plan.name} — يُدفع المبلغ من محفظتك الآن.</DialogDescription>
+        </DialogHeader>
+        <dl className="space-y-3 rounded-2xl bg-gray-50 p-4 text-sm">
+          {rows.map(([label, value]) => (
+            <div key={label} className="flex items-center justify-between gap-3">
+              <dt className="text-gray-500">{label}</dt>
+              <dd className="font-bold text-gray-900">{value}</dd>
+            </div>
+          ))}
+        </dl>
+        {after !== null && after < 0 ? (
+          <p className="text-xs font-bold text-amber-700">ينقصك {formatNumber(-after)} د.ع</p>
+        ) : null}
+        <div className="flex flex-col gap-2">
+          <Button
+            className="h-12 w-full rounded-xl font-bold"
+            disabled={isPending || after === null || after < 0}
+            onClick={onConfirm}
+          >
+            {isPending ? 'جارٍ التنفيذ…' : `ادفع ${formatNumber(plan.price)} د.ع`}
+          </Button>
+          <Button
+            variant="outline"
+            className="h-12 w-full rounded-xl font-bold text-gray-600"
+            disabled={isPending}
+            onClick={onClose}
+          >
+            إلغاء
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -282,7 +374,6 @@ function ActiveMembershipCard({
   price,
   plansKnown,
   balance,
-  isPending,
   onRenew,
 }: {
   membership: Membership;
@@ -291,7 +382,6 @@ function ActiveMembershipCard({
   price: number | null;
   plansKnown: boolean;
   balance: number | null;
-  isPending: boolean;
   onRenew: () => void;
 }) {
   // Defensive, on a money screen, across a network boundary: the declared type
@@ -360,10 +450,10 @@ function ActiveMembershipCard({
           <button
             type="button"
             onClick={onRenew}
-            disabled={isPending || balance === null || balance < price}
+            disabled={balance === null || balance < price}
             className="mt-4 w-full rounded-2xl bg-white/15 py-3 text-sm font-bold text-white transition-colors hover:bg-white/25 disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {isPending ? 'جارٍ التنفيذ…' : `تجديد العضوية — ${formatNumber(price)} د.ع`}
+            تجديد العضوية — {formatNumber(price)} د.ع
           </button>
           {/* What the server does: a longer period on the terms already held. */}
           <p className="mt-2 text-center text-[10px] leading-relaxed text-emerald-100">
@@ -400,7 +490,6 @@ function PlanCard({
   balance,
   held,
   isCurrent,
-  isPending,
   onSubscribe,
 }: {
   plan: StorefrontPlan;
@@ -409,7 +498,6 @@ function PlanCard({
   /** The membership the patient already holds, if any. */
   held: { planId: string; planName: string; expiresAt: string } | null;
   isCurrent: boolean;
-  isPending: boolean;
   onSubscribe: (planId: string) => void;
 }) {
   const accent = accentOf(plan.accent);
@@ -470,20 +558,14 @@ function PlanCard({
           <>
             <button
               type="button"
-              // Disabled on affordability too, not just while pending: the
-              // wallet is the only payment method, so a tap that can only
-              // return "رصيدك لا يكفي" is a dead control.
-              disabled={isPending || blocked || !affordable}
+              // Disabled on affordability too: the wallet is the only payment
+              // method, so a tap that can only return "رصيدك لا يكفي" is a dead
+              // control.
+              disabled={blocked || !affordable}
               onClick={() => onSubscribe(plan.id)}
               className={`w-full rounded-2xl py-3.5 text-sm font-bold text-white transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${accent.button}`}
             >
-              {isPending
-                ? 'جارٍ التنفيذ…'
-                : blocked
-                  ? 'لديك عضوية سارية'
-                  : isCurrent
-                    ? 'تجديد العضوية'
-                    : 'اشتراك'}
+              {blocked ? 'لديك عضوية سارية' : isCurrent ? 'تجديد العضوية' : 'اشتراك'}
             </button>
 
             {blocked ? (

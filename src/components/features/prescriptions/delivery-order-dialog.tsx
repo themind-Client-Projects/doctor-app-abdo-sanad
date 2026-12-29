@@ -9,6 +9,7 @@ import { SearchableSelect } from "@/components/data/searchable-select";
 import { LoadError } from "@/components/shared/load-error";
 import { STALE_TIME } from "@/lib/request-cache";
 import { formatCurrency } from "@/lib/format";
+import { paperLapsed } from "@/lib/clinical-stages";
 import { localPhone } from "@/lib/phone";
 
 type Defaults = {
@@ -24,8 +25,13 @@ type Made = { orderNumber: string; totalAmount: number | null; pricingError: str
 export const needsDeliveryOrder = (r: {
   wantsDelivery: boolean;
   status: string;
+  expiresAt: string | null;
   order: { status: string } | null;
-}) => r.wantsDelivery && ["new", "preparing", "ready"].includes(r.status) && (!r.order || r.order.status === "CANCELLED");
+}) =>
+  !paperLapsed({ expiresAt: r.expiresAt, pharmacy: true, received: false }) &&
+  r.wantsDelivery &&
+  ["new", "preparing", "ready"].includes(r.status) &&
+  (!r.order || r.order.status === "CANCELLED");
 
 type Props = {
   prescription: { id: string; recipient: { name: string | null } | null };

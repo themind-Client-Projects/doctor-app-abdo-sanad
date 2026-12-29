@@ -143,6 +143,21 @@ export type GoogleUser = {
 };
 
 /**
+ * Forget a Google link that leads to a DELETED account.
+ *
+ * Deleting a person releases their email and phone so they can register again,
+ * but the link stayed, and Google is the patients' only door: they were refused
+ * for good. Dropped here as well as on deletion, so those deleted earlier are
+ * let back in, as a new patient, by signing in. A suspended account is not
+ * deleted: its link stays, and it is refused.
+ */
+export async function dropDeletedLink(googleId: string): Promise<void> {
+  await prisma.account.deleteMany({
+    where: { provider: "google", providerAccountId: googleId, user: { deletedAt: { not: null } } },
+  });
+}
+
+/**
  * Turn a verified Google identity into a user of ours, or refuse.
  *
  * Deliberately mirrors what the WEB Google provider does through NextAuth's
@@ -172,6 +187,7 @@ export async function resolveGoogleUser(identity: GoogleIdentity): Promise<Googl
     doctorProfile: { select: { id: true } },
   } as const;
 
+  await dropDeletedLink(identity.googleId);
   const linked = await prisma.account.findUnique({
     where: {
       provider_providerAccountId: {

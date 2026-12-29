@@ -20,6 +20,7 @@ import {
 import { logAction } from "@/server/services/audit";
 import { ClinicalError, sendRequestResult } from "@/server/services/clinical-results";
 import { dispensingNotice } from "@/server/services/prescription-flow";
+import { referralLapsed } from "@/server/services/referral";
 import {
   announceRefusal,
   announceRequestOrder,
@@ -31,7 +32,8 @@ import {
   type RequestOrder,
 } from "@/server/services/request-orders";
 import { patientHomeAddresses } from "@/server/services/patient-contacts";
-import { LAB_SENT, RADIOLOGY_SENT } from "@/lib/clinical-stages";
+import { alreadyDelivered } from "@/lib/medicine-delivery";
+import { LAB_SENT, ORDER_HELD, RADIOLOGY_SENT, paperLapsed } from "@/lib/clinical-stages";
 import { PRESCRIPTION_KIND_TITLES, readBody, summaryOf, type PrescriptionKind } from "@/server/services/prescription-docs";
 import {
   ACTION_FOR_STAGE,
@@ -161,9 +163,12 @@ export type IncomingRow = {
   note: string | null;
   /** What the patient or the call centre wrote on an order: which test, when. */
   request: { notes: string | null; intake: Prisma.JsonValue } | null;
-  /** Nothing may be pressed: held by the call centre, or a lapsed referral
-   *  (which may still be refused). */
+  /** Nothing may be pressed: held by the call centre, or on a paper past its
+   *  date (which may still be refused, even after «استلمت»). */
   blocked: "held" | "lapsed" | null;
+  /** The order was completed before this section sent its result: «مكتمل», not
+   *  «مُرسَل». */
+  resultMissing?: boolean;
   /** «أرسلت» dispenses a prescription: the pharmacist's name signs for it. */
   needsPharmacist: boolean;
   /** Whose hands a refusal puts it back in. */
@@ -190,6 +195,13 @@ type Candidate = Omit<
   /** Said by the candidate when its status alone does not tell. */
   sourceStage?: IncomingStage | null;
   touchedAt: Date;
+  /** A sample or a study is registered on the order: «استلمت» stays taken. */
+  worked?: boolean;
+  /** The driver handed the medicine over already: nothing left to refuse. */
+  delivered?: boolean;
+  /** The same work's other line — a delivery and the prescriptions in it —
+   *  whose presses are part of this one's record. */
+  alsoOn: { sourceType: IncomingSource; sourceId: string }[];
 };
 
 /* ------------------------------- loaders ---------------------------------- */
@@ -219,6 +231,8 @@ const ORDER_SELECT = {
   timeline: { where: { step: 1 }, select: { completedBy: true } },
   prescriptions: { where: { deletedAt: null }, select: { id: true, pharmacyId: true, kind: true, recipientId: true, status: true, expiresAt: true } },
   referrals: { select: { toPartnerId: true } },
+  labSamples: { where: { deletedAt: null }, select: { labId: true, status: true } },
+  radiologyRequests: { where: { deletedAt: null }, select: { centerId: true, status: true } },
 } satisfies Prisma.OrderSelect;
 
 type OrderRecord = Prisma.OrderGetPayload<{ select: typeof ORDER_SELECT }>;
@@ -231,6 +245,7 @@ const PRESCRIPTION_SELECT = {
   kind: true,
   orderId: true,
   status: true,
+  expiresAt: true,
   medications: true,
   details: true,
   createdAt: true,
@@ -238,7 +253,7 @@ const PRESCRIPTION_SELECT = {
   doctor: { select: { user: { select: { name: true } } } },
   routeVia: true,
   // What «استلمت» on a lab or radiology request opened: its amount to collect.
-  order: { select: { totalAmount: true, currency: true, status: true } },
+  order: { select: { totalAmount: true, currency: true, status: true, serviceType: true } },
 } satisfies Prisma.PrescriptionSelect;
 
 type PrescriptionRecord = Prisma.PrescriptionGetPayload<{ select: typeof PRESCRIPTION_SELECT }>;
@@ -265,6 +280,7 @@ const REFERRAL_SELECT = {
   updatedAt: true,
   expiresAt: true,
   fromPartner: { select: { name: true, type: true } },
+  toPartner: { select: { type: true } },
   // #28 — a lab, radiology or pharmacy referral carries the order «استلمت» opened.
   order: { select: { totalAmount: true, paymentStatus: true, status: true } },
 } satisfies Prisma.ComplexReferralSelect;
@@ -342,7 +358,50 @@ const orderNote = (status: string | undefined) =>
       ? "أُلغي طلب المريض — لا مبلغ يُحصَّل"
       : null;
 
-const lapsed = (expiresAt: Date | null) => expiresAt !== null && expiresAt.getTime() < Date.now();
+/** Not handed over, sent or closed yet. */
+const OPEN_PRESCRIPTION = ["new", "preparing", "ready"];
+const OPEN_REFERRAL = ["sent", "received", "in_progress"];
+
+/** Its delivery finished with nothing recorded here: only «أرسلت» is left, for
+ *  the pharmacist's name. */
+const handedOver = (p: Pick<PrescriptionRecord, "kind" | "status" | "order">) =>
+  p.kind === "PHARMACY" && OPEN_PRESCRIPTION.includes(p.status) && alreadyDelivered(p.order);
+
+const prescriptionLapsed = (p: { kind: string; status: string; expiresAt: Date | null }) =>
+  OPEN_PRESCRIPTION.includes(p.status) &&
+  paperLapsed({ expiresAt: p.expiresAt, pharmacy: p.kind === "PHARMACY", received: p.status !== "new" });
+
+/** An order is stopped by the oldest prescription it still has to hand over. */
+const orderLapsed = (o: OrderRecord, partnerId: string) =>
+  !["COMPLETED", "CANCELLED"].includes(o.status) &&
+  o.prescriptions.some((p) => p.pharmacyId === partnerId && prescriptionLapsed(p));
+
+const sourceLapsed = (source: Loaded, partnerId: string) =>
+  source.type === "order"
+    ? orderLapsed(source.record, partnerId)
+    : source.type === "prescription"
+      ? !handedOver(source.record) && prescriptionLapsed(source.record)
+      : OPEN_REFERRAL.includes(source.status) && referralLapsed(source.record);
+
+/** The samples and studies this section registered on an order: sent, or not yet. */
+const workOn = (o: OrderRecord, partnerId: string): boolean[] => [
+  ...o.labSamples.filter((s) => s.labId === partnerId).map((s) => LAB_SENT.includes(s.status)),
+  ...o.radiologyRequests.filter((r) => r.centerId === partnerId).map((r) => RADIOLOGY_SENT.includes(r.status)),
+];
+
+/** Does this order owe the patient a result? A home blood draw is sold as the draw itself. */
+const owesResult = (o: OrderRecord, partnerId: string) =>
+  (o.assignedLabId === partnerId && (o.serviceType === "LAB_TEST" || o.serviceType === "HOME_LAB_TEST")) ||
+  (o.assignedRadiologyId === partnerId && o.serviceType === "RADIOLOGY");
+
+/** Completed by the nurse or the call centre before this section sent all it owes. */
+const resultMissingNote = (o: OrderRecord, partnerId: string): string | null => {
+  const work = workOn(o, partnerId);
+  if (o.status !== "COMPLETED" || (work.length > 0 ? work.every(Boolean) : !owesResult(o, partnerId))) return null;
+  if (o.assignedLabId === partnerId) return "اكتمل الطلب قبل إرسال نتيجته — سجّل العينة ونتيجتها من شاشة «العينات»";
+  if (o.assignedRadiologyId === partnerId) return "اكتمل الطلب ولم يُرسل تقريره إلى المريض";
+  return null;
+};
 
 /** A source record as seen by one section — one table row's worth. */
 type Pair<R> = { record: R; partnerId: string };
@@ -351,11 +410,13 @@ type Pair<R> = { record: R; partnerId: string };
  * Where an order stands for one section. The order's own status says nothing of
  * the medicine it carries: a delivery opened for a prescription already prepared
  * came back to the pharmacy as «جديد» — to be received, prepared, or refused
- * again. The least advanced of its prescriptions says how far the work is.
+ * again. The least advanced of its prescriptions says how far the work is. And a
+ * lab with a sample of it registered has taken it up, whether or not it pressed.
  */
 function orderStage(o: OrderRecord, partnerId: string): IncomingStage | null {
   const own = stageFromSource("order", o.status);
   if (own !== "new") return own;
+  if (workOn(o, partnerId).length > 0) return "received";
   const carried = o.prescriptions
     .filter((p) => p.pharmacyId === partnerId)
     .map((p) => stageFromSource("prescription", p.status))
@@ -393,12 +454,17 @@ async function orderCandidates(pairs: Pair<OrderRecord>[]): Promise<Candidate[]>
       sourceStage: orderStage(o, partnerId),
       touchedAt: o.updatedAt,
       linkedPrescriptions: o.prescriptions.filter((p) => p.pharmacyId === partnerId).length,
-      note: orderNote(o.status),
+      worked: workOn(o, partnerId).length > 0,
+      alsoOn: o.prescriptions
+        .filter((p) => p.pharmacyId === partnerId)
+        .map((p) => ({ sourceType: "prescription" as const, sourceId: p.id })),
+      resultMissing: resultMissingNote(o, partnerId) !== null,
+      note: orderNote(o.status) ?? (orderLapsed(o, partnerId) ? "انتهت صلاحية الوصفة" : resultMissingNote(o, partnerId)),
       // Not for a section that refused it: the work is no longer theirs.
       request: [o.assignedLabId, o.assignedPharmacyId, o.assignedRadiologyId].includes(partnerId)
         ? { notes: o.notes, intake: o.intake }
         : null,
-      blocked: o.status === "DELAYED" ? ("held" as const) : null,
+      blocked: o.status === "DELAYED" ? ("held" as const) : orderLapsed(o, partnerId) ? ("lapsed" as const) : null,
       needsPharmacist: o.prescriptions.some((p) => p.pharmacyId === partnerId),
       refusalGoesTo: "call_centre" as const,
   }));
@@ -419,6 +485,10 @@ async function prescriptionCandidates(pairs: Pair<PrescriptionRecord>[]): Promis
     const person = byId.get(p.patientId);
     const body = readBody(p.kind, p.medications, p.details);
     const heading = PRESCRIPTION_KIND_TITLES[p.kind as PrescriptionKind] ?? "وصفة طبية";
+    // Neither is news to a section that no longer holds it.
+    const holds = holderOf(p) === partnerId;
+    const delivered = holds && handedOver(p);
+    const lapsed = holds && !delivered && prescriptionLapsed(p);
     return {
         sourceType: "prescription" as const,
         sourceId: p.id,
@@ -429,18 +499,34 @@ async function prescriptionCandidates(pairs: Pair<PrescriptionRecord>[]): Promis
         address: homes.get(p.patientId) ?? null,
         sender: { kind: "referrer" as const, label: "الطبيب المُحيل", name: p.doctor.user.name },
         arrivedAt: p.createdAt,
-        amount: p.order?.totalAmount && p.order.status !== "CANCELLED" ? Number(p.order.totalAmount) : null,
+        // Collected at the door already, for one the driver delivered.
+        amount: p.order?.totalAmount && p.order.status !== "CANCELLED" && !delivered ? Number(p.order.totalAmount) : null,
         currency: p.order?.currency ?? "IQD",
         status: p.status,
         touchedAt: p.updatedAt,
         linkedPrescriptions: 0,
         orderId: p.orderId,
         request: null,
-        note: p.status === "returned" ? "أُرجعت الوصفة بعد تسليمها" : isSectionRequest(p.kind) ? orderNote(p.order?.status) : null,
-        blocked: isSectionRequest(p.kind) && p.order?.status === "DELAYED" ? ("held" as const) : null,
+        delivered,
+        alsoOn: p.orderId ? [{ sourceType: "order" as const, sourceId: p.orderId }] : [],
+        note:
+          p.status === "returned"
+            ? "أُرجعت الوصفة بعد تسليمها"
+            : delivered
+              ? "سُلّم الدواء للمريض — سجّل الصرف باسم الصيدلي"
+              : ((isSectionRequest(p.kind) ? orderNote(p.order?.status) : null) ??
+                (lapsed ? (p.kind === "PHARMACY" ? "انتهت صلاحية الوصفة" : "انتهت صلاحية الطلب") : null)),
+        blocked:
+          isSectionRequest(p.kind) && p.order?.status === "DELAYED" ? ("held" as const) : lapsed ? ("lapsed" as const) : null,
         needsPharmacist: p.kind === "PHARMACY",
+        // On a paper past its date no pharmacy can be chosen: the doctor writes
+        // another.
         refusalGoesTo:
-          p.routeVia === "CALL_CENTRE" ? ("call_centre" as const) : p.kind === "PHARMACY" ? ("patient" as const) : ("doctor" as const),
+          p.routeVia === "CALL_CENTRE"
+            ? ("call_centre" as const)
+            : p.kind === "PHARMACY" && !lapsed
+              ? ("patient" as const)
+              : ("doctor" as const),
     };
   });
 }
@@ -464,16 +550,23 @@ async function referralCandidates(pairs: Pair<ReferralRecord>[]): Promise<Candid
     // A cancelled order collects nothing: the table went on asking for its
     // price in cash, which no debt or settlement then recorded.
     amount: r.order?.totalAmount && r.order.status !== "CANCELLED" ? Number(r.order.totalAmount) : null,
-    cashDue: Boolean(r.order && r.order.paymentStatus !== "PAID" && r.order.status !== "CANCELLED"),
+    // Nor does one a discount brought to 0: there is no cash to confirm.
+    cashDue: Boolean(
+      r.order && r.order.paymentStatus !== "PAID" && r.order.status !== "CANCELLED" && !r.order.totalAmount?.isZero()
+    ),
     currency: "IQD",
     status: r.status,
     touchedAt: r.updatedAt,
     linkedPrescriptions: 0,
     request: null,
-    note:
-      orderNote(r.order?.status) ??
-      (lapsed(r.expiresAt) && ["sent", "received", "in_progress"].includes(r.status) ? "انتهت صلاحية الإحالة" : null),
-    blocked: r.order?.status === "DELAYED" ? ("held" as const) : lapsed(r.expiresAt) ? ("lapsed" as const) : null,
+    alsoOn: [],
+    note: orderNote(r.order?.status) ?? (OPEN_REFERRAL.includes(r.status) && referralLapsed(r) ? "انتهت صلاحية الإحالة" : null),
+    blocked:
+      r.order?.status === "DELAYED"
+        ? ("held" as const)
+        : OPEN_REFERRAL.includes(r.status) && referralLapsed(r)
+          ? ("lapsed" as const)
+          : null,
     needsPharmacist: false,
     refusalGoesTo: "doctor" as const,
   }));
@@ -493,10 +586,16 @@ function stampsOf(work: IncomingWork | null): Stamps | null {
   };
 }
 
+/** The latest time a press was made on the work's other line, by this section. */
+function pressedElsewhere(c: Candidate, at: "receivedAt" | "preparedAt" | "sentAt", work: Map<string, IncomingWork>) {
+  const times = c.alsoOn.flatMap((s) => work.get(keyOf(c.partnerId, s.sourceType, s.sourceId))?.[at] ?? []);
+  return times.reduce<Date | null>((last, t) => (last && last > t ? last : t), null);
+}
+
 function toRow(
   c: Candidate,
   work: IncomingWork | null,
-  opts: { isAdmin: boolean; now: Date; partnerNames: Map<string, string> }
+  opts: { isAdmin: boolean; now: Date; partnerNames: Map<string, string>; work: Map<string, IncomingWork> }
 ): IncomingRow {
   const stamps = stampsOf(work);
   const sourceStage = c.sourceStage === undefined ? stageFromSource(c.sourceType, c.status) : c.sourceStage;
@@ -505,31 +604,52 @@ function toRow(
     stamps,
     source: c.sourceType,
     sourceStage,
+    worked: c.worked,
     isAdmin: opts.isAdmin,
     now: opts.now,
   });
+  // Shown only: the undo above reads this row's own presses, or it would offer
+  // to take back one this row does not hold.
+  const shownAt = (rung: "received" | "prepared" | "sent") =>
+    work?.[STAMP[rung].at] ??
+    (stage === "rejected" || isForward(stage, rung) ? null : pressedElsewhere(c, STAMP[rung].at, opts.work));
   // The admin may only undo. The presses are the section's own record of its
   // own work; the admin recording them on its behalf would put a name on a
   // step that person never took.
   const next = opts.isAdmin || c.blocked ? null : nextAction(stage);
 
-  const { status: _status, sourceStage: _sourceStage, touchedAt: _touchedAt, ...rest } = c;
+  const {
+    status: _status,
+    sourceStage: _sourceStage,
+    touchedAt: _touchedAt,
+    worked: _worked,
+    delivered: _delivered,
+    alsoOn: _alsoOn,
+    ...rest
+  } = c;
   void _status;
   void _sourceStage;
   void _touchedAt;
+  void _worked;
+  void _delivered;
+  void _alsoOn;
+  // Its own «أرسلت» or «رفض» says what became of it.
+  const resultMissing = Boolean(c.resultMissing && !work?.sentAt && !work?.rejectedAt);
   return {
     ...rest,
+    resultMissing,
+    note: c.resultMissing && !resultMissing ? null : c.note,
     key: work ? `${work.id}` : keyOf(c.partnerId, c.sourceType, c.sourceId),
     workId: work?.id ?? null,
     partnerName: opts.isAdmin ? (opts.partnerNames.get(c.partnerId) ?? null) : null,
     stage,
-    receivedAt: work?.receivedAt ?? null,
-    preparedAt: work?.preparedAt ?? null,
-    sentAt: work?.sentAt ?? null,
+    receivedAt: shownAt("received"),
+    preparedAt: shownAt("prepared"),
+    sentAt: shownAt("sent"),
     rejectedAt: work?.rejectedAt ?? null,
     rejectReason: work?.rejectReason ?? null,
     next,
-    canReject: !opts.isAdmin && c.blocked !== "held" && canReject(stage),
+    canReject: !opts.isAdmin && c.blocked !== "held" && !c.delivered && canReject(stage, c.blocked === "lapsed"),
     undo: verdict.allowed
       ? { allowed: true, until: verdict.until, reason: null }
       : { allowed: false, until: null, reason: verdict.reason },
@@ -562,6 +682,10 @@ async function partnerNames(ids: string[], isAdmin: boolean) {
   });
   return new Map(rows.map((p) => [p.id, p.name]));
 }
+
+/** Every line whose presses these rows show: their own, and their other half's. */
+const linesOf = (candidates: Candidate[]) =>
+  candidates.flatMap((c) => [c, ...c.alsoOn.map((s) => ({ ...s, partnerId: c.partnerId }))]);
 
 /** Platform-wide, a «section» is any partner of the three section types. */
 const SECTION_PARTNER = { type: { in: [...SECTION_ROLES] } } satisfies Prisma.PartnerWhereInput;
@@ -654,13 +778,13 @@ async function listCurrent(scope: Scope, now: Date): Promise<IncomingRow[]> {
 
   const candidates = [...orderRows, ...rxRows, ...refRows];
   const [work, names] = await Promise.all([
-    openWork(candidates),
+    openWork(linesOf(candidates)),
     partnerNames(
       candidates.map((c) => c.partnerId),
       scope.kind === "admin"
     ),
   ]);
-  const opts = { isAdmin: scope.kind === "admin", now, partnerNames: names };
+  const opts = { isAdmin: scope.kind === "admin", now, partnerNames: names, work };
 
   return candidates
     .map((c) => toRow(c, work.get(keyOf(c.partnerId, c.sourceType, c.sourceId)) ?? null, opts))
@@ -761,13 +885,13 @@ async function listArchive(scope: Scope, now: Date): Promise<IncomingRow[]> {
   ].filter((c) => !sentHere.has(keyOf(c.partnerId, c.sourceType, c.sourceId)));
 
   const [open, names] = await Promise.all([
-    openWork(finishedElsewhere),
+    openWork(linesOf([...fromWork, ...finishedElsewhere])),
     partnerNames(
       [...closedWork.map((w) => w.partnerId), ...finishedElsewhere.map((c) => c.partnerId)],
       scope.kind === "admin"
     ),
   ]);
-  const opts = { isAdmin: scope.kind === "admin", now, partnerNames: names };
+  const opts = { isAdmin: scope.kind === "admin", now, partnerNames: names, work: open };
 
   const rows: { row: IncomingRow; at: Date }[] = [];
   const seenRejectedReferral = new Set<string>();
@@ -814,7 +938,7 @@ type Loaded =
   | { type: "order"; record: OrderRecord; status: string; pointsHere: boolean }
   | {
       type: "prescription";
-      record: PrescriptionRecord & { expiresAt: Date | null; doctorUserId: string };
+      record: PrescriptionRecord & { doctorUserId: string };
       status: string;
       pointsHere: boolean;
     }
@@ -841,7 +965,7 @@ async function loadSource(
     case "prescription": {
       const p = await prisma.prescription.findFirst({
         where: { id, deletedAt: null },
-        select: { ...PRESCRIPTION_SELECT, expiresAt: true, doctor: { select: { userId: true, user: { select: { name: true } } } } },
+        select: { ...PRESCRIPTION_SELECT, doctor: { select: { userId: true, user: { select: { name: true } } } } },
       });
       if (!p) break;
       return {
@@ -1006,30 +1130,25 @@ async function press(
         : "لا توجد خطوة تالية لهذا الطلب"
     );
   }
-  if (heldBy(source)) throw new IncomingError(409, HELD);
-  // The referrals screen refuses one past its thirty days; so does this one.
-  if (source.type === "referral" && lapsed(source.record.expiresAt)) {
-    throw new IncomingError(422, "انتهت صلاحية هذا النموذج — اطلب إصداراً جديداً من المُحيل");
+  if (heldBy(source)) throw new IncomingError(409, ORDER_HELD);
+  // «صالحة لمدة 30 يوماً»: refused before the work starts, on every screen. A
+  // pharmacy's is refused at each step, in its own row or in the delivery order
+  // that carries it, and stays open to «رفض».
+  if (sourceLapsed(source, partnerId)) {
+    throw new IncomingError(
+      422,
+      source.type === "referral"
+        ? "انتهت صلاحية هذا النموذج — اطلب إصداراً جديداً من المُحيل"
+        : source.type === "prescription" && isSectionRequest(source.record.kind)
+          ? "انتهت صلاحية الطلب — يلزم طلب جديد من الطبيب"
+          : "انتهت صلاحية الوصفة — يلزم إصدار وصفة جديدة"
+    );
   }
 
   const target = (Object.keys(ACTION_FOR_STAGE) as (keyof typeof ACTION_FOR_STAGE)[]).find(
     (s) => ACTION_FOR_STAGE[s] === action
   )!;
 
-  // "صالحة لمدة 30 يوماً" — the PATCH route refuses to dispense an expired
-  // prescription, and «أرسلت» dispenses it: on its own row, or in the delivery
-  // order that carries it.
-  if (action === "send") {
-    const papers =
-      source.type === "prescription"
-        ? [source.record]
-        : source.type === "order"
-          ? source.record.prescriptions.filter((p) => p.pharmacyId === partnerId && !["delivered", "returned"].includes(p.status))
-          : [];
-    if (papers.some((p) => lapsed(p.expiresAt))) {
-      throw new IncomingError(422, "انتهت صلاحية الوصفة — يلزم إصدار وصفة جديدة");
-    }
-  }
   // The same signature the الوصفات screen asks for: dispensed from here, the
   // form came out with nobody's name on it.
   const pharmacistName = ctx.pharmacistName;
@@ -1099,8 +1218,9 @@ async function press(
   await announceRequestOrder(made);
 
   // The patient hears that the medicine is ready, and that it was handed over,
-  // whichever of the pharmacy's two screens recorded it.
-  if (target !== "received") {
+  // whichever of the pharmacy's two screens recorded it. Not «جاهزة» for one the
+  // driver brought them already.
+  if (target !== "received" && !(source.type === "prescription" && handedOver(source.record))) {
     const ids =
       source.type === "prescription"
         ? [source.record.id]
@@ -1141,7 +1261,12 @@ async function claimFirstPress(tx: Prisma.TransactionClient, source: Loaded, par
   const still =
     source.type === "order"
       ? await tx.order.count({
-          where: { id, OR: [{ assignedLabId: partnerId }, { assignedPharmacyId: partnerId }, { assignedRadiologyId: partnerId }] },
+          where: {
+            id,
+            // The patient may have cancelled while this press waited its turn.
+            status: { not: "CANCELLED" },
+            OR: [{ assignedLabId: partnerId }, { assignedPharmacyId: partnerId }, { assignedRadiologyId: partnerId }],
+          },
         })
       : source.type === "prescription"
         ? await tx.prescription.count({ where: { id, OR: [{ pharmacyId: partnerId }, { recipientId: partnerId }] } })
@@ -1156,7 +1281,6 @@ const dispenses = (source: Loaded, partnerId: string) =>
     : source.type === "order" &&
       source.record.prescriptions.some((p) => p.pharmacyId === partnerId && p.status !== PRESCRIPTION_STATUS_AT.sent);
 
-const HELD = "الطلب معلّق من مركز الاتصال — انتظر استئنافه";
 /**
  * A medicine is not the visit it was written at: that order on hold does not
  * stop the pharmacy. Its own delivery order does, and arrives as an «order».
@@ -1193,8 +1317,20 @@ async function assertResultSent(source: Loaded, partnerId: string) {
       ? source.record.id
       : ((await prisma.complexReferral.findUnique({ where: { id: source.record.id }, select: { orderId: true } }))?.orderId ??
         null);
-  const why = await unsentWorkReason(orderId, partnerId);
+  const why = (await unsentWorkReason(orderId, partnerId)) ?? (source.type === "order" ? noResultReason(source.record, partnerId) : null);
   if (why) throw new IncomingError(422, why);
+}
+
+/**
+ * A patient who booked a test is owed its result: with no sample registered,
+ * nothing was unsent and «أرسلت» closed the work empty. A home blood draw is
+ * sold as the draw itself, and a referral is answered by its written result.
+ */
+function noResultReason(o: OrderRecord, partnerId: string): string | null {
+  if (!owesResult(o, partnerId) || workOn(o, partnerId).some((sent) => sent)) return null;
+  return o.assignedLabId === partnerId
+    ? "سجّل العينة وأرسل نتيجتها من شاشة «العينات» قبل «أرسلت»"
+    : "سجّل الفحص وأرسل تقريره من شاشة «طلبات الأشعة» قبل «أرسلت»";
 }
 
 async function syncForward(
@@ -1287,6 +1423,10 @@ async function notifyReferralSender(
   });
 }
 
+/** Past its date it goes to nobody else: only the doctor can write another. */
+const lapsedBody = (kind: string) =>
+  kind === "PHARMACY" ? "انتهت صلاحيتها، وتلزم وصفة جديدة من طبيبك" : "انتهت صلاحيته، ويلزم طلب جديد من طبيبك";
+
 /** What the patient reads when a section turns their doctor's request down. */
 const PATIENT_REFUSAL_TITLES: Record<string, string> = {
   PHARMACY: "اعتذرت الصيدلية عن وصفتك",
@@ -1305,20 +1445,25 @@ async function reject(ctx: {
   role: SectionRole;
 }) {
   const { source, work, stage, partnerId, identity, now, input, role } = ctx;
-  if (!canReject(stage)) {
+  const lapsed = sourceLapsed(source, partnerId);
+  if (!canReject(stage, lapsed)) {
     throw new IncomingError(409, "الرفض متاح للطلب الجديد فقط — قبل «استلمت»");
   }
-  if (heldBy(source)) throw new IncomingError(409, HELD);
+  if (source.type === "prescription" && handedOver(source.record)) {
+    throw new IncomingError(409, "سُلّم دواء هذه الوصفة للمريض — سجّل صرفها بدل رفضها");
+  }
+  if (heldBy(source)) throw new IncomingError(409, ORDER_HELD);
   if (!input.reason) throw new IncomingError(400, "اختر سبب الرفض");
   const note = input.note?.trim() || null;
   if (input.reason === "other" && !note) throw new IncomingError(400, "اكتب سبب الرفض");
   const reasonText = [INCOMING_REJECT_REASON_LABELS[input.reason], note].filter(Boolean).join(" — ");
 
+  let withdrawn = null as string | null;
   const orderId = await prisma.$transaction(async (tx) => {
     const closing = { rejectedAt: now, rejectedById: identity.userId, rejectReason: reasonText };
     if (work) {
       const n = await tx.incomingWork.updateMany({
-        where: { id: work.id, rejectedAt: null, receivedAt: null },
+        where: { id: work.id, rejectedAt: null, receivedAt: work.receivedAt, preparedAt: work.preparedAt, sentAt: null },
         data: closing,
       });
       if (n.count === 0) raced();
@@ -1337,6 +1482,11 @@ async function reject(ctx: {
         // lie — it goes back to ACCEPTED, awaiting a provider. An order that
         // still has (say) its nurse keeps its status.
         const slot = SECTION_SLOT[role];
+        // A sample registered since the row was read is work taken up.
+        const on = { orderId: source.record.id, deletedAt: null };
+        const samples = await tx.labSample.count({ where: { ...on, labId: partnerId } });
+        const studies = await tx.radiologyRequest.count({ where: { ...on, centerId: partnerId } });
+        if (samples + studies > 0) raced();
         const n = await tx.order.updateMany({
           where: { id: source.record.id, [slot]: partnerId },
           data: { [slot]: null },
@@ -1344,10 +1494,32 @@ async function reject(ctx: {
         if (n.count === 0) raced();
         await backToDispatch(tx, source.record.id);
         // The prescription folded into this row goes back with it: left behind,
-        // the pharmacy that had just refused found it again as new work.
+        // the pharmacy that had just refused found it again as new work. Refused
+        // for its date, it goes back however far it had been prepared.
+        const carried = {
+          orderId: source.record.id,
+          pharmacyId: partnerId,
+          status: { in: lapsed ? OPEN_PRESCRIPTION : ["new"] },
+          routeVia: "CALL_CENTRE",
+        };
+        if (lapsed) {
+          const ids = (await tx.prescription.findMany({ where: carried, select: { id: true } })).map((p) => p.id);
+          await tx.incomingWork.deleteMany({
+            where: { partnerId, sourceType: "prescription", sourceId: { in: ids }, rejectedAt: null },
+          });
+          const me = await tx.partner.findUnique({ where: { id: partnerId }, select: { name: true } });
+          await tx.notification.create({
+            data: {
+              userId: source.record.patientId,
+              title: PATIENT_REFUSAL_TITLES.PHARMACY,
+              body: `${me?.name ?? "الصيدلية"} — ${lapsedBody("PHARMACY")}`,
+              type: "prescription_update",
+            },
+          });
+        }
         await tx.prescription.updateMany({
-          where: { orderId: source.record.id, pharmacyId: partnerId, status: "new", routeVia: "CALL_CENTRE" },
-          data: { pharmacyId: null, routedAt: null, routedById: null },
+          where: carried,
+          data: { status: "new", pharmacyId: null, routedAt: null, routedById: null },
         });
         return source.record.id;
       }
@@ -1356,15 +1528,15 @@ async function reject(ctx: {
         // The call centre placed it, so it goes back there to place elsewhere:
         // left with `routedAt` set, it was in nobody's queue at all.
         const ownWhere = isPharmacy
-          ? { id: source.record.id, pharmacyId: partnerId, status: "new" }
-          : { id: source.record.id, recipientId: partnerId, status: "new" };
+          ? { id: source.record.id, pharmacyId: partnerId, status: source.status }
+          : { id: source.record.id, recipientId: partnerId, status: source.status };
         // Its order cannot stay with a section that refused it.
         const released = await releaseOrderOf(tx, source.record, partnerId);
         const sentBy = (await tx.prescription.findUnique({ where: { id: source.record.id }, select: { routedById: true } }))
           ?.routedById;
         const back = await tx.prescription.updateMany({
           where: { ...ownWhere, routeVia: "CALL_CENTRE" },
-          data: { ...(isPharmacy ? { pharmacyId: null } : { recipientId: null }), routedAt: null, routedById: null },
+          data: { ...(isPharmacy ? { pharmacyId: null } : { recipientId: null }), status: "new", routedAt: null, routedById: null },
         });
         if (back.count > 0) {
           const me = await tx.partner.findUnique({ where: { id: partnerId }, select: { name: true } });
@@ -1374,7 +1546,7 @@ async function reject(ctx: {
             data: {
               userId: source.record.patientId,
               title: PATIENT_REFUSAL_TITLES[source.record.kind] ?? "اعتذر القسم عن طلبك",
-              body: `${me?.name ?? "القسم"} — يختار مركز الاتصال جهة أخرى`,
+              body: `${me?.name ?? "القسم"} — ${lapsed ? lapsedBody(source.record.kind) : "يختار مركز الاتصال جهة أخرى"}`,
               type: "prescription_update",
             },
           });
@@ -1383,7 +1555,7 @@ async function reject(ctx: {
             await tx.notification.create({
               data: {
                 userId: sentBy,
-                title: `رُفض ${PRESCRIPTION_KIND_TITLES[source.record.kind as PrescriptionKind] ?? "طلب"} — وجّهه لجهة أخرى`,
+                title: `رُفض ${PRESCRIPTION_KIND_TITLES[source.record.kind as PrescriptionKind] ?? "طلب"} — ${lapsed ? "انتهت صلاحيته" : "وجّهه لجهة أخرى"}`,
                 body: `${me?.name ?? "القسم"} — ${reasonText}`,
                 type: "prescription_update",
               },
@@ -1397,7 +1569,7 @@ async function reject(ctx: {
         // waits for the doctor, who can cancel it and send it elsewhere.
         const n = await tx.prescription.updateMany({
           where: ownWhere,
-          data: isPharmacy ? { pharmacyId: null, routeVia: "PATIENT" } : { recipientId: null },
+          data: { status: "new", ...(isPharmacy ? { pharmacyId: null, routeVia: "PATIENT" } : { recipientId: null }) },
         });
         if (n.count === 0) raced();
         const me = await tx.partner.findUnique({ where: { id: partnerId }, select: { name: true } });
@@ -1415,7 +1587,9 @@ async function reject(ctx: {
             data: {
               userId: source.record.patientId,
               title: PATIENT_REFUSAL_TITLES.PHARMACY,
-              body: "اختر صيدلية أخرى من «وصفاتي» أو اطلب التوصيل",
+              body: lapsed
+                ? `${me?.name ?? "الصيدلية"} — ${lapsedBody("PHARMACY")}`
+                : "اختر صيدلية أخرى من «وصفاتي» أو اطلب التوصيل",
               type: "prescription_update",
             },
           });
@@ -1425,7 +1599,7 @@ async function reject(ctx: {
             data: {
               userId: source.record.patientId,
               title: PATIENT_REFUSAL_TITLES[source.record.kind] ?? "اعتذر القسم عن طلبك",
-              body: `${me?.name ?? "القسم"} — أُبلغ طبيبك ليختار جهة أخرى`,
+              body: `${me?.name ?? "القسم"} — ${lapsed ? lapsedBody(source.record.kind) : "أُبلغ طبيبك ليختار جهة أخرى"}`,
               type: "prescription_update",
             },
           });
@@ -1433,8 +1607,12 @@ async function reject(ctx: {
         return released;
       }
       case "referral": {
+        // The order «استلمت» opened goes with it, as on an undo.
+        const taken = await withdrawReferralOrder(tx, source.record.id);
+        if (!taken.ok) throw new IncomingError(409, taken.reason);
+        withdrawn = taken.orderId;
         const n = await tx.complexReferral.updateMany({
-          where: { id: source.record.id, toPartnerId: partnerId, status: "sent" },
+          where: { id: source.record.id, toPartnerId: partnerId, status: source.status },
           data: { status: "rejected" },
         });
         if (n.count === 0) raced();
@@ -1446,7 +1624,8 @@ async function reject(ctx: {
       }
     }
   });
-  if (orderId) await announceRefusal(orderId, partnerId, reasonText);
+  if (orderId) await announceRefusal(orderId, partnerId, reasonText, lapsed);
+  await announceWithdrawal(withdrawn, "انتهت صلاحية الإحالة، وتلزم إحالة جديدة من طبيبك");
 }
 
 async function undo(ctx: {
@@ -1459,7 +1638,14 @@ async function undo(ctx: {
   identity: Identity;
 }) {
   const { source, work, sourceStage, partnerId, isAdmin, now, identity } = ctx;
-  const verdict = undoVerdict({ stamps: stampsOf(work), source: source.type, sourceStage, isAdmin, now });
+  const verdict = undoVerdict({
+    stamps: stampsOf(work),
+    source: source.type,
+    sourceStage,
+    worked: source.type === "order" && workOn(source.record, partnerId).length > 0,
+    isAdmin,
+    now,
+  });
   if (!verdict.allowed) throw new IncomingError(403, verdict.reason);
 
   const step = verdict.stage;

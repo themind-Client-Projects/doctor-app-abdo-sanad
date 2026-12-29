@@ -1,13 +1,15 @@
 'use client';
 
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { useUrlParams } from '@/components/initial-data';
-import { ChevronLeft, MapPin, Phone, Star, User } from 'lucide-react';
+import { CalendarPlus, ChevronLeft, MapPin, Phone, Star, User } from 'lucide-react';
 
 import { DoctorBookingDrawer } from '@/components/shared/doctor-booking-drawer';
+import { ProviderBookingDrawer } from '@/components/features/patient/provider-booking-drawer';
 import { useDoctors } from '@/hooks/use-doctors';
+import { useAuthGuard } from '@/hooks/use-auth-guard';
 import { useBookingDrawer } from '@/hooks/use-booking-drawer';
 import { useDashboardData } from '@/hooks/use-dashboard-data';
 import { SearchInput } from '@/components/shared/search-input';
@@ -15,6 +17,7 @@ import { LoadError, loadFailed } from '@/components/shared/load-error';
 import { useFilters } from '@/hooks/use-filters';
 import { matchesArabic } from '@/lib/arabic-search';
 import { channelPath } from '@/lib/channel-routes';
+import { bookableServices } from '@/lib/provider-services';
 import { BackButton } from '@/components/shared/back-button';
 import { formatCurrency } from '@/lib/format';
 
@@ -68,7 +71,13 @@ type Member = {
   location: string;
   address: string;
   rating: number;
+  services: string[];
 };
+
+/** What a member of each type sells on its own browse screen. A pharmacy sells
+ *  from its page, so it is not here. */
+const SOLD_AS: Record<string, string> = { LAB: 'LAB_TEST', RADIOLOGY: 'RADIOLOGY' };
+const servicesOf = (m: Member) => bookableServices(SOLD_AS[m.type] ?? '', m.services);
 
 export default function ComplexPage({ id, soldIn }: { id: string; soldIn: 'DIRECT' | 'SANAD' }) {
   const { searchQuery } = useFilters();
@@ -77,6 +86,8 @@ export default function ComplexPage({ id, soldIn }: { id: string; soldIn: 'DIREC
   // names no storefront gets the one that sells it.
   const storefront = useUrlParams().get('channel') === 'SANAD' ? 'SANAD' : soldIn;
   const { drawerOpen, setDrawerOpen, selectedDoctor, openBooking } = useBookingDrawer();
+  const { ensureSignedIn } = useAuthGuard();
+  const [booking, setBooking] = useState<Member | null>(null);
 
   // The complex's own identity, from the same endpoint the link came from.
   const {
@@ -270,6 +281,7 @@ export default function ComplexPage({ id, soldIn }: { id: string; soldIn: 'DIREC
               members={found.filter((m) => m.type === section.type)}
               isLoading={loadingMembers}
               emptyText={searching ? 'لا نتائج تطابق بحثك' : section.empty}
+              onBook={(m) => ensureSignedIn(() => setBooking(m))}
               hrefOf={(m) => (hasPage.has(m.id) ? channelPath(storefront, `/pharmacies/${m.id}`) : null)}
             />
           ))
@@ -284,6 +296,14 @@ export default function ComplexPage({ id, soldIn }: { id: string; soldIn: 'DIREC
         // reads `source` to decide which of the three it quotes.
         channel="COMPLEX"
       />
+      {booking ? (
+        <ProviderBookingDrawer
+          provider={booking}
+          services={servicesOf(booking)}
+          channel="COMPLEX"
+          onClose={() => setBooking(null)}
+        />
+      ) : null}
     </div>
   );
 }
@@ -297,8 +317,9 @@ function EmptySection({ text }: { text: string }) {
 }
 
 /**
- * One kind of member — real `Partner` rows. A pharmacy with a page opens it;
- * the rest are reached by phone, as labs are everywhere in the app.
+ * One kind of member — real `Partner` rows. A pharmacy with a page opens it; a
+ * lab or a radiology centre is booked here, at the complex's price, when it has
+ * a service switched on. Everyone else is reached by phone.
  *
  * No opening hours and no «مفتوح الآن» badge: `Partner` has no hours column,
  * and the invented version of this strip showed both.
@@ -309,12 +330,14 @@ function MemberSection({
   isLoading,
   emptyText,
   hrefOf,
+  onBook,
 }: {
   title: string;
   members: Member[];
   isLoading: boolean;
   emptyText: string;
   hrefOf: (member: Member) => string | null;
+  onBook: (member: Member) => void;
 }) {
   return (
     <section>
@@ -331,6 +354,7 @@ function MemberSection({
         <div className="-mx-5 flex snap-x gap-4 overflow-x-auto px-5 pb-2 hide-scrollbar">
           {members.map((m) => {
             const href = hrefOf(m);
+            const bookable = servicesOf(m).length > 0;
             return (
               <div
                 key={m.id}
@@ -353,15 +377,30 @@ function MemberSection({
                     عرض المنتجات
                     <ChevronLeft className="h-3.5 w-3.5" />
                   </Link>
-                ) : m.phone ? (
-                  <a
-                    href={`tel:${m.phone.replace(/\s+/g, '')}`}
-                    className="mt-3 flex min-h-11 items-center justify-center gap-1.5 rounded-xl bg-primary/10 py-2 text-xs font-bold text-primary"
-                  >
-                    <Phone className="h-3.5 w-3.5" />
-                    <span dir="ltr">{m.phone}</span>
-                  </a>
-                ) : null}
+                ) : (
+                  <div className="mt-3 flex gap-2">
+                    {bookable ? (
+                      <button
+                        type="button"
+                        onClick={() => onBook(m)}
+                        className="flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-primary py-2 text-xs font-bold text-primary-foreground transition-transform active:scale-95"
+                      >
+                        <CalendarPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                        احجز الآن
+                      </button>
+                    ) : null}
+                    {m.phone ? (
+                      <a
+                        href={`tel:${m.phone.replace(/\s+/g, '')}`}
+                        aria-label={`اتصال بـ ${m.name}`}
+                        className={`flex min-h-11 items-center justify-center gap-1.5 rounded-xl bg-primary/10 py-2 text-xs font-bold text-primary ${bookable ? 'w-11 shrink-0' : 'flex-1'}`}
+                      >
+                        <Phone className="h-3.5 w-3.5" aria-hidden="true" />
+                        {bookable ? null : <span dir="ltr">{m.phone}</span>}
+                      </a>
+                    ) : null}
+                  </div>
+                )}
               </div>
             );
           })}

@@ -41,7 +41,7 @@ export const GET = withAuth({}, async (req, _ctx, identity) => {
   // Booked by the patient, or asked for by their doctor.
   const mine = resultsOfPatient(identity.userId);
   const from = {
-    order: { select: { orderNumber: true } },
+    order: { select: { orderNumber: true, status: true } },
     prescription: { select: { doctor: { select: { user: { select: { name: true } } } } } },
   } as const;
 
@@ -59,7 +59,7 @@ export const GET = withAuth({}, async (req, _ctx, identity) => {
       orderBy: { updatedAt: "desc" },
       take: LIMIT,
       select: {
-        id: true, requestType: true, status: true, report: true, images: true, updatedAt: true, centerId: true, ...from,
+        id: true, requestType: true, status: true, report: true, images: true, appointmentDate: true, updatedAt: true, centerId: true, ...from,
       },
     }),
   ]);
@@ -85,6 +85,7 @@ export const GET = withAuth({}, async (req, _ctx, identity) => {
       results: s.status === "sent_to_patient" ? s.results : null,
       report: null,
       images: [],
+      appointmentDate: null,
       updatedAt: s.updatedAt,
     })),
     ...studies.map((r) => ({
@@ -99,6 +100,8 @@ export const GET = withAuth({}, async (req, _ctx, identity) => {
       results: null,
       report: RADIOLOGY_SENT.includes(r.status) ? r.report : null,
       images: RADIOLOGY_SENT.includes(r.status) ? imageLinks(r.images) : [],
+      // When to come in: nothing once the scan is taken, or its order cancelled.
+      appointmentDate: r.status === "scheduled" && r.order?.status !== "CANCELLED" ? r.appointmentDate : null,
       updatedAt: r.updatedAt,
     })),
   ].sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());

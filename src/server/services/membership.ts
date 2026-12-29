@@ -41,6 +41,8 @@ export class MembershipError extends Error {
       | "PLAN_COMING_SOON"
       | "PLAN_INACTIVE"
       | "ALREADY_MEMBER"
+      | "PRICE_CHANGED"
+      | "KEY_REUSED"
       | "REFUND_TOO_LARGE",
     message: string
   ) {
@@ -172,20 +174,15 @@ export async function purchaseMembership(params: {
    * and the owner's name goes in the audit log.
    */
   grantedBy?: string;
+  /** The price the patient was shown. Refused when the plan's has moved since. */
+  acceptedPrice?: number;
+  /**
+   * Made by the screen, once for each confirmation. It becomes the debit's id,
+   * so the same purchase sent again — the answer was lost on its way back —
+   * finds the first and takes nothing.
+   */
+  key?: string;
 }): Promise<PurchaseResult> {
-  const plan = await prisma.healthPlan.findUnique({
-    where: { id: params.planId },
-    include: PLAN_INCLUDE,
-  });
-
-  if (!plan) throw new MembershipError("PLAN_NOT_FOUND", "الباقة غير موجودة");
-  if (!plan.isActive) throw new MembershipError("PLAN_INACTIVE", "هذه الباقة غير متاحة حالياً");
-  if (plan.isComingSoon) {
-    // Refused here, not only hidden in the UI: the card is deliberately shown
-    // with "متوفر قريباً", so its id is public and any client can post it.
-    throw new MembershipError("PLAN_COMING_SOON", "هذه الباقة ستتوفر قريباً");
-  }
-
   return prisma.$transaction(async (tx) => {
     // One purchase per patient at a time. Re-reading inside the transaction
     // was not enough at READ COMMITTED: two taps both saw "no membership",
@@ -194,6 +191,24 @@ export async function purchaseMembership(params: {
     // period. The lock serialises them; the second then sees the first.
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`membership:${params.userId}`}))`;
     const now = new Date();
+
+    // Before anything about the plan: what was bought stays bought, whatever
+    // has happened to its price since.
+    const repeated = params.key ? await boughtWith(tx, params.key, params) : null;
+    if (repeated) return repeated;
+
+    // Read here, so the price compared is the price debited.
+    const plan = await tx.healthPlan.findUnique({ where: { id: params.planId }, include: PLAN_INCLUDE });
+    if (!plan) throw new MembershipError("PLAN_NOT_FOUND", "الباقة غير موجودة");
+    if (!plan.isActive) throw new MembershipError("PLAN_INACTIVE", "هذه الباقة غير متاحة حالياً");
+    if (plan.isComingSoon) {
+      // Refused here, not only hidden in the UI: the card is deliberately shown
+      // with "متوفر قريباً", so its id is public and any client can post it.
+      throw new MembershipError("PLAN_COMING_SOON", "هذه الباقة ستتوفر قريباً");
+    }
+    if (params.acceptedPrice !== undefined && !plan.price.equals(params.acceptedPrice)) {
+      throw new MembershipError("PRICE_CHANGED", "تغيّر سعر الباقة — راجع السعر الجديد ثم أكّد");
+    }
 
     // Re-read inside the transaction, after the lock.
     const existing = await tx.membership.findFirst({
@@ -233,6 +248,7 @@ export async function purchaseMembership(params: {
               userId: params.userId,
               amount: plan.price,
               description: `${MEMBERSHIP_PAYMENT_TEXT}${plan.name}`,
+              key: params.key,
             },
             tx
           );
@@ -326,6 +342,25 @@ export async function purchaseMembership(params: {
 
     return { membership, walletBalance: wallet?.balance ?? null, renewed: false };
   }, TX_OPTIONS);
+}
+
+/** The purchase this key already paid for, answered as it was the first time. */
+async function boughtWith(
+  tx: Prisma.TransactionClient,
+  key: string,
+  { userId, planId }: { userId: string; planId: string }
+): Promise<PurchaseResult | null> {
+  const paid = await tx.patientTransaction.findUnique({ where: { id: key }, include: { wallet: true } });
+  if (!paid) return null;
+  const membership =
+    paid.wallet.userId === userId && paid.type === "DEBIT" && paid.description?.startsWith(MEMBERSHIP_PAYMENT_TEXT)
+      ? await tx.membership.findFirst({ where: { userId, planId }, orderBy: { createdAt: "desc" }, include: MEMBERSHIP_INCLUDE })
+      : null;
+  if (!membership) {
+    throw new MembershipError("KEY_REUSED", "سُجّلت عملية مختلفة بهذا النموذج — أغلقه وافتحه من جديد");
+  }
+  // Only a first purchase leaves its debit on the membership.
+  return { membership, walletBalance: paid.wallet.balance, renewed: membership.transactionId !== key };
 }
 
 function notifyMembership(

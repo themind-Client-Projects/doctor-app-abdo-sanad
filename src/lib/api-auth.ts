@@ -400,6 +400,11 @@ function toErrorResponse(req: NextRequest, error: unknown, requestId: string): N
     return fail(ErrorCode.INVALID_REFERENCE, 409, "مرجع غير صالح", { requestId });
   }
 
+  // A NUL in an id or a hand-parsed body: the same bad input `parseBody` refuses.
+  if (error instanceof Error && error.message.includes('invalid byte sequence for encoding "UTF8"')) {
+    return fail(ErrorCode.VALIDATION_FAILED, 400, "نص غير صالح", { requestId });
+  }
+
   console.error(`[api] ${req.method} ${req.nextUrl.pathname} requestId=${requestId}`, error);
   recordServerError(req, error, requestId);
   return fail(ErrorCode.INTERNAL_ERROR, 500, "فشل", { requestId });

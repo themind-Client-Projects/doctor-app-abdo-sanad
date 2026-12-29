@@ -3,7 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { APPOINTMENT_ROLES, appointmentScope, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, keysetArgs, ok, okList, toPage } from "@/lib/api-response";
-import { nonEmpty, paginationSchema, parseBody, parseQuery } from "@/lib/validation";
+import { amount, nonEmpty, paginationSchema, parseBody, parseQuery } from "@/lib/validation";
 import { withPatients } from "@/server/services/patient-contacts";
 import { appointmentFee } from "@/server/services/appointment-quote";
 import { minutesOf, slotInstant } from "@/lib/doctor-slots";
@@ -67,7 +67,7 @@ const createAppointmentSchema = z
      * The fee the patient saw and accepted. When sent, the booking is refused
      * if the price has moved since, rather than recording a fee nobody agreed.
      */
-    acceptedPrice: z.number().nonnegative().optional(),
+    acceptedPrice: amount.optional(),
   })
   .strict();
 
@@ -166,6 +166,18 @@ export const POST = withAuth(
     });
     if (!doctor) return fail(ErrorCode.NOT_FOUND, 404, "الطبيب غير موجود", { requestId });
 
+    // A plain column with no foreign key: any text was stored as the complex.
+    if (input.complexId && identity.role !== "PATIENT") {
+      const complex = await prisma.medicalComplex.findFirst({ where: { id: input.complexId, deletedAt: null }, select: { id: true } });
+      if (!complex) {
+        const message = "المجمع غير موجود";
+        return fail(ErrorCode.INVALID_REFERENCE, 422, message, {
+          requestId,
+          details: [{ field: "complexId", code: "not_found", message }],
+        });
+      }
+    }
+
     // A patient books inside the doctor's hours, with a doctor who is live and
     // sells this here. None of that was checked: the drawer hides those slots,
     // but the request itself took a suspended doctor, or last Tuesday at 03:00.
@@ -215,7 +227,8 @@ export const POST = withAuth(
     }
 
     // #43 — the patient acknowledges the fee before booking.
-    if (patientBooking && price !== null && input.acceptFee !== true) {
+    // A visit an offer made free has no fee to agree to.
+    if (patientBooking && price?.gt(0) && input.acceptFee !== true) {
       return fail(ErrorCode.BUSINESS_RULE_VIOLATION, 422, "وافق على سعر الكشفية أولاً", { requestId });
     }
 
@@ -242,7 +255,7 @@ export const POST = withAuth(
           source: input.source ?? (patientBooking ? "DIRECT" : null),
           notes: input.notes ?? null,
           price,
-          feeAcceptedAt: patientBooking && price !== null ? new Date() : null,
+          feeAcceptedAt: patientBooking && price !== null && input.acceptFee === true ? new Date() : null,
         },
       });
     });

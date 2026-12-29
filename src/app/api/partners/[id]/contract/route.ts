@@ -3,7 +3,7 @@ import { z } from "zod";
 import { prisma, TX_OPTIONS } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
-import { parseBody, serviceTypeSchema } from "@/lib/validation";
+import { money, parseBody, serviceTypeSchema } from "@/lib/validation";
 import { sortedJson } from "@/lib/sorted-json";
 import { changesOf, logAction } from "@/server/services/audit";
 
@@ -33,7 +33,7 @@ const contractSchema = z
     minPrices: z
       .partialRecord(
         serviceTypeSchema,
-        z.number({ message: "الحد الأدنى رقم" }).positive({ message: "الحد الأدنى أكبر من صفر" }).max(1_000_000_000)
+        money(z.number({ message: "الحد الأدنى رقم" }).positive({ message: "الحد الأدنى أكبر من صفر" }))
       )
       .optional(),
     terms: z.string().trim().max(10_000).nullable().optional(),

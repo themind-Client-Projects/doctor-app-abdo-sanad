@@ -123,6 +123,10 @@ export default function UsersPage() {
   const [walletDirection, setWalletDirection] = useState<"CREDIT" | "DEBIT">("CREDIT");
   const [walletReason, setWalletReason] = useState<WalletReason>("TOPUP");
   const [walletNote, setWalletNote] = useState("");
+  // One per movement: pressed again after a lost answer, it is recognised. A
+  // different amount or direction is another movement, and gets its own.
+  const [walletKey, setWalletKey] = useState<string | undefined>();
+  const newWalletKey = () => setWalletKey(crypto.randomUUID?.());
 
   const close = useCallback(() => {
     setDialog(null);
@@ -237,6 +241,7 @@ export default function UsersPage() {
           // carries one of the three above.
           reason: walletDirection === "DEBIT" ? "PAYMENT" : walletReason,
           description: walletNote.trim() || undefined,
+          key: walletKey,
         }),
       }),
     {
@@ -277,9 +282,12 @@ export default function UsersPage() {
       render: (u) => (
         <div className="min-w-0">
           <p className="truncate font-medium text-foreground">{u.name || "بلا اسم"}</p>
-          <p className="truncate text-xs text-muted-foreground" dir="ltr">
-            {[u.email, u.phone].filter(Boolean).join(" · ") || "—"}
-          </p>
+          {/* One under the other: side by side they pushed «حذف» off the table. */}
+          {[u.email, u.phone].filter(Boolean).map((contact) => (
+            <p key={contact} className="truncate text-xs text-muted-foreground md:max-w-[15rem]" dir="ltr">
+              {contact}
+            </p>
+          ))}
         </div>
       ),
       sortValue: (u) => u.name ?? "",
@@ -402,7 +410,13 @@ export default function UsersPage() {
               </RowButton>
             ) : null}
             {hasWallet(u.role) ? (
-              <RowButton onClick={() => setDialog({ kind: "wallet", user: u })} disabled={busy}>
+              <RowButton
+                onClick={() => {
+                  newWalletKey();
+                  setDialog({ kind: "wallet", user: u });
+                }}
+                disabled={busy}
+              >
                 المحفظة
               </RowButton>
             ) : null}
@@ -589,7 +603,10 @@ export default function UsersPage() {
             id="wallet-direction"
             className={fieldClass}
             value={walletDirection}
-            onChange={(e) => setWalletDirection(e.target.value as "CREDIT" | "DEBIT")}
+            onChange={(e) => {
+              newWalletKey();
+              setWalletDirection(e.target.value as "CREDIT" | "DEBIT");
+            }}
           >
             <option value="CREDIT">إيداع — إضافة رصيد</option>
             <option value="DEBIT">خصم — سحب رصيد</option>
@@ -601,11 +618,13 @@ export default function UsersPage() {
             id="wallet-amount"
             type="number"
             min="1"
-            step="250"
             inputMode="numeric"
             className={fieldClass}
             value={walletAmount}
-            onChange={(e) => setWalletAmount(e.target.value)}
+            onChange={(e) => {
+              newWalletKey();
+              setWalletAmount(e.target.value);
+            }}
             placeholder="مثال: 25000"
           />
         </Field>
@@ -616,7 +635,10 @@ export default function UsersPage() {
               id="wallet-reason"
               className={fieldClass}
               value={walletReason}
-              onChange={(e) => setWalletReason(e.target.value as WalletReason)}
+              onChange={(e) => {
+                newWalletKey();
+                setWalletReason(e.target.value as WalletReason);
+              }}
             >
               {CREDIT_REASONS.map((r) => (
                 <option key={r.value} value={r.value}>

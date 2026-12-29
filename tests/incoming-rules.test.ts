@@ -69,6 +69,10 @@ describe("reject is for new work only (#15)", () => {
     expect(canReject("received")).toBe(false);
     expect(canReject("prepared")).toBe(false);
   });
+
+  it("stays open until «أرسلت» once the paper lapsed", () => {
+    expect((["new", "received", "prepared", "sent", "rejected"] as const).map((s) => canReject(s, true))).toEqual([true, true, true, false, false]);
+  });
 });
 
 describe("one step back, within five minutes, before the final notice (#11)", () => {

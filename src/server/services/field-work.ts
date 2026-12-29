@@ -553,6 +553,7 @@ export async function advanceFieldOrder(identity: Identity, orderId: string, ste
   }
 }
 
+/** `settled` — nothing of this order's money is left to distribute. */
 export type CompletionResult = { settled: boolean; settlementError: string | null; cashCollected: boolean };
 
 /**
@@ -591,16 +592,16 @@ export async function completeByProvider(
   now = new Date()
 ): Promise<CompletionResult> {
   const completedStep = TIMELINE_STEPS.find((s) => s.code === "COMPLETED")!;
-  const cash = await deciding(identity, orderId, async (tx, { order, partnerId, accepted }) => {
+  const { byCash: cash, free } = await deciding(identity, orderId, async (tx, { order, partnerId, accepted }) => {
     if (!accepted) fail(409, "اضغط «موافق» أولاً");
     const started = TIMELINE_STEPS.find((s) => s.code === "STARTED")!.step;
     if (!order.timeline.some((t) => t.step === started) || order.status !== "IN_PROGRESS") {
       fail(409, "اضغط «قيد التنفيذ» قبل «مكتمل»");
     }
-    if (!order.totalAmount || order.totalAmount.lessThanOrEqualTo(0)) {
-      fail(422, "الطلب غير مسعّر — اتصل بمركز الاتصال قبل الإكمال");
-    }
-    const byCash = order.paymentStatus !== "PAID";
+    if (order.totalAmount === null) fail(422, "الطلب غير مسعّر — اتصل بمركز الاتصال قبل الإكمال");
+    // A discount can bring the price to 0: no cash, no debt, nothing to settle.
+    const free = order.totalAmount!.lessThanOrEqualTo(0);
+    const byCash = order.paymentStatus !== "PAID" && !free;
     if (byCash && input.cashReceived !== true) fail(422, "أكّد استلام المبلغ النقدي من المريض");
 
     await tx.orderTimeline.create({
@@ -617,6 +618,7 @@ export async function completeByProvider(
       where: { id: orderId, status: "IN_PROGRESS", paymentStatus: order.paymentStatus },
       data: {
         status: "COMPLETED",
+        ...(free ? { paymentStatus: "PAID" } : {}),
         ...(byCash ? { paymentStatus: "PAID", cashCollectedById: identity.userId, cashCollectedAt: now } : {}),
       },
     });
@@ -635,10 +637,11 @@ export async function completeByProvider(
       await logged(tx, identity, order, "تسجيل تحصيل نقدي لطلب", { amount: order.totalAmount!.toString(), partnerId });
     }
     await logged(tx, identity, order, "إكمال طلب");
-    return byCash;
+    return { byCash, free };
   });
 
   await orderChanged(orderId, "COMPLETED");
+  if (free) return { settled: true, settlementError: null, cashCollected: false };
 
   try {
     await settleOrder(orderId, identity.userId);

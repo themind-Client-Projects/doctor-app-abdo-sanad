@@ -120,7 +120,7 @@ export default function MyPrescriptionsPage() {
                     onCancel={() => setChoosing(null)}
                   />
                 ) : (
-                  <AwaitingActions id={d.id} onChoose={() => setChoosing(d.id)} onDone={refresh} />
+                  <AwaitingActions id={d.id} again={d.state === 'choose_again'} onChoose={() => setChoosing(d.id)} onDone={refresh} />
                 )
               ) : null}
             </article>
@@ -199,19 +199,32 @@ function Body({ body }: { body: DocumentBody }) {
 }
 
 /** #24's two choices, shown on a prescription no pharmacy holds yet. */
-function AwaitingActions({ id, onChoose, onDone }: { id: string; onChoose: () => void; onDone: () => void }) {
+function AwaitingActions({
+  id,
+  again,
+  onChoose,
+  onDone,
+}: {
+  id: string;
+  /** A pharmacy turned it down; the doctor may well have named one. */
+  again: boolean;
+  onChoose: () => void;
+  onDone: () => void;
+}) {
   const { mutate: deliver, isPending } = useMutation(
     async () => apiFetch(`/api/v1/me/prescriptions/${id}/pharmacy`, { method: 'POST', body: JSON.stringify({ delivery: true }) }),
     { successMessage: 'أُرسل طلب التوصيل — سيتواصل معك مركز الاتصال', onSuccess: onDone }
   );
   return (
     <div className="mt-3 rounded-2xl bg-amber-50 p-3">
-      <p className="text-xs font-bold text-amber-800">لم يحدد الطبيب صيدلية — اختر أنت:</p>
+      <p className="text-xs font-bold text-amber-800">
+        {again ? 'اختر صيدلية أخرى أو اطلب التوصيل:' : 'لم يحدد الطبيب صيدلية — اختر أنت:'}
+      </p>
       <div className="mt-2 flex gap-2">
         <button
           type="button"
           onClick={onChoose}
-          className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-white px-2 py-2.5 text-xs font-bold text-gray-800 shadow-sm"
+          className="flex flex-1 min-h-11 items-center justify-center gap-1.5 rounded-xl bg-white px-2 py-2.5 text-xs font-bold text-gray-800 shadow-sm"
         >
           <Store className="h-4 w-4" /> اختر صيدلية
         </button>
@@ -219,7 +232,7 @@ function AwaitingActions({ id, onChoose, onDone }: { id: string; onChoose: () =>
           type="button"
           disabled={isPending}
           onClick={() => void deliver()}
-          className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-2 py-2.5 text-xs font-bold text-white disabled:opacity-60"
+          className="flex flex-1 min-h-11 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-2 py-2.5 text-xs font-bold text-white disabled:opacity-60"
         >
           <Truck className="h-4 w-4" /> اطلب التوصيل
         </button>

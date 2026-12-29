@@ -1,8 +1,8 @@
 import NextAuth from "next-auth";
 import Google from "next-auth/providers/google";
 import Credentials from "next-auth/providers/credentials";
-import { PrismaAdapter } from "@auth/prisma-adapter";
 import bcrypt from "bcryptjs";
+import { authAdapter } from "./auth-adapter";
 import { prisma } from "./prisma";
 import { normalizePhone } from "./phone";
 import {
@@ -37,7 +37,7 @@ export function hashPassword(password: string): Promise<string> {
 }
 
 export const { handlers, signIn, signOut, auth } = NextAuth({
-  adapter: PrismaAdapter(prisma),
+  adapter: authAdapter,
   // 8h beats the 30-day default: a JWT session cannot be revoked, so its
   // lifetime is the blast radius of a stolen token.
   session: { strategy: "jwt", maxAge: 60 * 60 * 8 },

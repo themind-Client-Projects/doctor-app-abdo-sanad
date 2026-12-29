@@ -3,7 +3,7 @@ import { Prisma, ServiceType } from "@prisma/client";
 import { TX_OPTIONS, prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
-import { parseBody } from "@/lib/validation";
+import { money, parseBody } from "@/lib/validation";
 import { SERVICE_TYPE_LABELS } from "@/lib/labels";
 import { logAction } from "@/server/services/audit";
 import { BENEFIT_STATES, PLAN_INCLUDE } from "@/server/services/membership";
@@ -42,7 +42,7 @@ export const planFields = z.object({
     .regex(/^[A-Z0-9_]+$/, { message: "الرمز بأحرف إنجليزية كبيرة وأرقام فقط" }),
   name: z.string().trim().min(2, { message: "اسم الباقة مطلوب" }).max(80),
   description: z.string().trim().max(240).nullable().optional(),
-  price: z.number().finite().nonnegative({ message: "السعر غير صالح" }),
+  price: money(z.number().nonnegative({ message: "السعر غير صالح" })),
   /** 1 = يومي, 7 = أسبوعي, 30 = شهري, 365 = سنوي. */
   durationDays: z.number().int().min(1, { message: "المدة يوم واحد على الأقل" }).max(3650),
   /** "نسبة الخصم الأساسية" — a percentage, so it cannot exceed 100. */

@@ -4,7 +4,7 @@ import { TX_OPTIONS, prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, keysetArgs, ok, okList, toPage } from "@/lib/api-response";
 import { paginationSchema, parseBody, parseQuery } from "@/lib/validation";
-import { normalizePhone } from "@/lib/phone";
+import { digitsOf, normalizePhone } from "@/lib/phone";
 import { USER_ROLE_LABELS } from "@/lib/labels";
 import { logAction } from "@/server/services/audit";
 import { PROVIDER_ROLES, canHavePassword, hashPassword, passwordSchema } from "@/server/services/user-admin";
@@ -49,7 +49,7 @@ const listQuerySchema = paginationSchema.extend({
  */
 function phoneDigits(q: string): string | null {
   if (/\p{L}/u.test(q)) return null;
-  const digits = q.replace(/\D/g, "").replace(/^00/, "");
+  const digits = digitsOf(q).replace(/^00/, "");
   const national = digits.replace(/^964/, "").replace(/^0/, "");
   return national.length >= 2 ? national : null;
 }

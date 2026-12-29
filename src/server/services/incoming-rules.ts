@@ -145,9 +145,13 @@ export function nextAction(stage: IncomingStage): "receive" | "prepare" | "send"
   }
 }
 
-/** «يُضاف زر (رفض) بجانب زر (استلمت) في حالة الطلب الجديد فقط» — answer #15. */
-export function canReject(stage: IncomingStage): boolean {
-  return stage === "new";
+/**
+ * «يُضاف زر (رفض) بجانب زر (استلمت) في حالة الطلب الجديد فقط» — answer #15.
+ * Work whose paper lapsed in the section's hands has no step left to take, so
+ * refusing it stays open until it is sent.
+ */
+export function canReject(stage: IncomingStage, lapsed = false): boolean {
+  return stage === "new" || (lapsed && OPEN_STAGES.includes(stage));
 }
 
 /** The most recent press, which is the only one an undo may take back. */
@@ -191,6 +195,8 @@ export function undoVerdict(params: {
   stamps: Stamps | null;
   source: IncomingSource;
   sourceStage: IncomingStage | null;
+  /** A sample or a study is registered on the order. */
+  worked?: boolean;
   isAdmin: boolean;
   now: Date;
 }): UndoVerdict {
@@ -210,6 +216,11 @@ export function undoVerdict(params: {
   // that is settled, and never leave the archive.
   if (params.source === "order" && params.sourceStage === "sent") {
     return { allowed: false, reason: "اكتمل الطلب وسُوّي مبلغه — لا يمكن التراجع عن خطواته" };
+  }
+
+  // It would be back to «جديد» with its sample in the lab.
+  if (params.worked && last.stage === "received") {
+    return { allowed: false, reason: "سُجّل عمل على هذا الطلب (عينة أو فحص) — لا يمكن التراجع عن استلامه" };
   }
 
   if (params.isAdmin) return { allowed: true, stage: last.stage, until: null };

@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { patientHomeAddresses, withPatients } from "@/server/services/patient-contacts";
 import { searchPrescriptionIds } from "@/server/services/worklist-search";
 import { prescriptionNext } from "@/lib/clinical-stages";
+import { alreadyDelivered } from "@/lib/medicine-delivery";
 import { AuthError, isPlatformRole, partnerScope, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, keysetArgs, ok, okList, toPage } from "@/lib/api-response";
 import { nonEmpty, parseBody, parseQuery } from "@/lib/validation";
@@ -55,7 +56,8 @@ const listQuerySchema = z.object({
 /**
  * The five-kind document (owner's answers #20–#24) — see `documentInputSchema`.
  * Kept under its old name: `scripts/generate-openapi.ts` publishes it, and
- * every body the old contract accepted is still accepted.
+ * every body the old contract accepted is still accepted but one with an
+ * `orderId`, which the server decides.
  */
 const createPrescriptionSchema = documentInputSchema;
 
@@ -120,7 +122,7 @@ export const GET = withAuth({ roles: PRESCRIPTION_ROLES }, async (req, _ctx, ide
   // name in from the account for exactly those.
   const include = {
     order: {
-      select: { id: true, orderNumber: true, status: true, patientName: true, patientPhone: true },
+      select: { id: true, orderNumber: true, status: true, serviceType: true, patientName: true, patientPhone: true },
     },
     doctor: { select: { user: { select: { name: true } } } },
   } as const;
@@ -162,6 +164,7 @@ async function decorate<
     routedAt: Date | null;
     orderId: string | null;
     expiresAt: Date | null;
+    order: { status: string; serviceType: string } | null;
   },
 >(rows: T[]) {
   const partnerIds = [
@@ -183,7 +186,7 @@ async function decorate<
       /** The next rung of dispensing, or why it must wait. */
       next: prescriptionNext(r.status, {
         pharmacy: r.pharmacyId !== null,
-        expired: r.expiresAt !== null && r.expiresAt.getTime() < Date.now(),
+        expired: r.expiresAt !== null && r.expiresAt.getTime() < Date.now() && !alreadyDelivered(r.order),
         onHold: onHold.has(r.id),
       }),
     };

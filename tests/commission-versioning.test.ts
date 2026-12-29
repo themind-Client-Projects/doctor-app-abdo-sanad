@@ -1,4 +1,4 @@
-import { Prisma } from "@prisma/client";
+import { Prisma, ServiceType } from "@prisma/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { resolveCommissionRule } from "@/server/services/commission";
@@ -139,10 +139,15 @@ describe("resolveCommissionRule picks the version in force at a given instant", 
     expect(Number(rule.partnerShare)).toBe(expected);
   });
 
-  it("refuses an instant before any version existed, rather than guessing", async () => {
-    await expect(
-      resolveCommissionRule(partnerId, SERVICE, new Date("2098-06-01"))
-    ).rejects.toThrow();
+  it("settles an order placed while there was no rule by the first one added after", async () => {
+    const rule = await resolveCommissionRule(partnerId, SERVICE, new Date("2098-06-01"));
+    expect(Number(rule.partnerShare)).toBe(60);
+  });
+
+  it("refuses a service that never had a rule", async () => {
+    const ruled = await prisma.commissionRule.findMany({ where: { contractId }, select: { serviceType: true } });
+    const never = Object.values(ServiceType).find((s) => !ruled.some((r) => r.serviceType === s))!;
+    await expect(resolveCommissionRule(partnerId, never, new Date("2098-06-01"))).rejects.toMatchObject({ code: "NO_RULE" });
   });
 
   it("keeps an old order on its original rate after a later change", async () => {

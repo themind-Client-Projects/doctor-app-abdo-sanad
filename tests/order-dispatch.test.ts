@@ -291,9 +291,12 @@ describe("assigning (findings 4–8)", () => {
     await prisma.incomingWork.create({ data: { partnerId: nurse.id, sourceType: "order", sourceId: o.id, receivedAt: new Date() } });
     await assignProvider({ orderId: o.id, role: "NURSE", partnerId: nurse2.id, ...by(), confirmMismatch: true });
     const after = await read(o.id);
-    expect(after).toMatchObject({ status: "ASSIGNED", assignedNurseId: nurse2.id });
+    // Still on hold: «استئناف» lifts it, and puts it with the new nurse.
+    expect(after).toMatchObject({ status: "DELAYED", assignedNurseId: nurse2.id });
     expect(after.timeline.map((t) => t.step)).toEqual([1, 2, 3]);
     expect(await prisma.incomingWork.count({ where: { sourceId: o.id } })).toBe(0);
+    await resumeOrder({ orderId: o.id, ...by() });
+    expect((await read(o.id)).status).toBe("ASSIGNED");
   });
 
   it("does not change the payer of a paid order at another price", async () => {

@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { TX_OPTIONS, prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
-import { keysetArgs, ok, okList, toPage } from "@/lib/api-response";
+import { ErrorCode, fail, keysetArgs, ok, okList, toPage } from "@/lib/api-response";
 import { nonEmpty, parseBody, parseQuery } from "@/lib/validation";
 import { logAction } from "@/server/services/audit";
 import { searchBloodIds } from "@/server/services/worklist-search";
@@ -10,6 +10,7 @@ import { donorCode } from "@/lib/blood-donor";
 import {
   bloodType,
   createBloodBankRequestSchema,
+  donorRefusal,
   requestStatus,
   requestType,
 } from "@/server/services/blood-bank";
@@ -108,6 +109,9 @@ export const GET = withAuth({ roles: ROLES.OPERATIONS }, async (req) => {
 export const POST = withAuth({ roles: ROLES.OPERATIONS }, async (req, _ctx, identity) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
   const input = await parseBody(req, createBloodBankRequestSchema);
+
+  const refusal = input.donorId ? await donorRefusal(input.donorId, input.bloodType) : null;
+  if (refusal) return fail(ErrorCode.BUSINESS_RULE_VIOLATION, 422, refusal, { requestId });
 
   const data = await prisma.$transaction(async (tx) => {
     const row = await tx.bloodBankRequest.create({

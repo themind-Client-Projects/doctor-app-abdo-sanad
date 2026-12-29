@@ -2,7 +2,7 @@ import { z } from "zod";
 import { withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { formatCurrency } from "@/lib/format";
-import { nonEmpty, parseBody } from "@/lib/validation";
+import { amount, nonEmpty, parseBody } from "@/lib/validation";
 import {
   InsufficientBalance,
   MembershipError,
@@ -20,7 +20,23 @@ import {
  * is a different instruction from "that did not work".
  */
 
-const purchaseSchema = z.object({ planId: nonEmpty }).strict();
+const purchaseSchema = z
+  .object({
+    planId: nonEmpty,
+    /** The price the patient saw. 409 when it has changed. */
+    acceptedPrice: amount.optional(),
+    /** One new id for each confirmation, sent again as it is on a retry: the
+     *  second answer is the first one, and nothing more is charged. */
+    key: z.string().uuid().optional(),
+  })
+  .strict();
+
+/** What a refusal is, when it is not a plain broken rule. */
+const REFUSAL = {
+  PLAN_NOT_FOUND: [ErrorCode.NOT_FOUND, 404],
+  PRICE_CHANGED: [ErrorCode.BUSINESS_RULE_VIOLATION, 409],
+  KEY_REUSED: [ErrorCode.DUPLICATE_RESOURCE, 409],
+} as const;
 
 // GET /api/v1/me/membership — null when the patient holds none.
 export const GET = withAuth({}, async (req, _ctx, identity) => {
@@ -53,10 +69,10 @@ export const GET = withAuth({}, async (req, _ctx, identity) => {
 // POST /api/v1/me/membership — buy or renew.
 export const POST = withAuth({}, async (req, _ctx, identity) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
-  const { planId } = await parseBody(req, purchaseSchema);
+  const input = await parseBody(req, purchaseSchema);
 
   try {
-    const result = await purchaseMembership({ userId: identity.userId, planId });
+    const result = await purchaseMembership({ userId: identity.userId, ...input });
 
     return ok(
       {
@@ -89,14 +105,11 @@ export const POST = withAuth({}, async (req, _ctx, identity) => {
     }
 
     if (error instanceof MembershipError) {
-      return fail(
-        error.code === "PLAN_NOT_FOUND"
-          ? ErrorCode.NOT_FOUND
-          : ErrorCode.BUSINESS_RULE_VIOLATION,
-        error.code === "PLAN_NOT_FOUND" ? 404 : 422,
-        error.message,
-        { requestId }
-      );
+      const [code, status] =
+        error.code in REFUSAL
+          ? REFUSAL[error.code as keyof typeof REFUSAL]
+          : ([ErrorCode.BUSINESS_RULE_VIOLATION, 422] as const);
+      return fail(code, status, error.message, { requestId });
     }
 
     throw error;

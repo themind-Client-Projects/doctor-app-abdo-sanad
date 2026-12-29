@@ -15,8 +15,10 @@ import { SearchableSelect } from "@/components/data/searchable-select";
 import { ServerFilterBar } from "@/components/data/server-filter-bar";
 import { MedicalFileLink, PhoneLink } from "@/components/features/clinical/patient-cell";
 import { DeliveryOrderDialog, needsDeliveryOrder } from "@/components/features/prescriptions/delivery-order-dialog";
+import { paperLapsed } from "@/lib/clinical-stages";
 import { INCOMING_STAGE_LABELS, ORDER_STATUS_LABELS, labelOf } from "@/lib/labels";
 import { formatDateTime } from "@/lib/format";
+import { alreadyDelivered } from "@/lib/medicine-delivery";
 import {
   FIELD_SERVICE_REQUEST_LABELS,
   PRESCRIPTION_KINDS,
@@ -53,10 +55,11 @@ type Row = {
   address: string | null;
   sentAt: string | null;
   routedAt: string | null;
+  expiresAt: string | null;
   createdAt: string;
   patient: { id: string; name: string | null; phone: string | null } | null;
   doctor: { user: { name: string | null } } | null;
-  order: { orderNumber: string; status: string } | null;
+  order: { orderNumber: string; status: string; serviceType: string } | null;
   recipient: { id: string; name: string | null } | null;
   progress: { state: string; rejectReason: string | null } | null;
 };
@@ -99,6 +102,13 @@ const serviceOf = (r: Row) => {
   const service = r.kind === "OTHER" ? (r.details as { service?: string } | null)?.service : undefined;
   return service ? FIELD_SERVICE_REQUEST_LABELS[service as keyof typeof FIELD_SERVICE_REQUEST_LABELS] : undefined;
 };
+
+/** Too old for any section to start on: the patient needs a new one. */
+const isLapsed = (r: Row) =>
+  Boolean(RECIPIENT_TYPE[r.kind]) &&
+  ["awaiting", "new"].includes(r.progress?.state ?? "") &&
+  !alreadyDelivered(r.order) &&
+  paperLapsed({ expiresAt: r.expiresAt, pharmacy: r.kind === "PHARMACY", received: false });
 
 type Act = { row: Row; what: "route" | "handled" | "order" | "reopen" };
 
@@ -169,6 +179,10 @@ export default function DoctorRequestsPage() {
           return (
             <div className="space-y-1 text-xs text-muted-foreground">
               {state ? <Pill tone={state.tone}>{state.label}</Pill> : null}
+              {isLapsed(r) ? <Pill tone="danger">منتهية الصلاحية</Pill> : null}
+              {alreadyDelivered(r.order) && ["new", "received", "prepared"].includes(r.progress?.state ?? "") ? (
+                <p>سلّم السائق الدواء — بقي تسجيل الصرف</p>
+              ) : null}
               {r.recipient?.name ? <p>{r.recipient.name}</p> : null}
               {r.order ? (
                 <Link
@@ -239,15 +253,18 @@ export default function DoctorRequestsPage() {
           filters.isActive ? "لا نتائج مطابقة" : tab === "routing" ? "لا طلبات بانتظار التوجيه" : "لا طلبات مُوجَّهة بعد"
         }
         actions={(r) => {
+          // No other section can take it: too old, or the patient has it.
+          const stopped = isLapsed(r) || alreadyDelivered(r.order);
           const route = () => {
             if (tab === "routed") {
               const state = r.progress?.state;
+              if (stopped) return null;
               if (state === "new") return button("تغيير الجهة", () => setAct({ row: r, what: "route" }), false);
               if (state === "handled") return button("إعادة إلى القائمة", () => setAct({ row: r, what: "reopen" }), false);
               return null;
             }
             if (serviceOf(r)) return button("تحويل إلى طلب خدمة", () => setAct({ row: r, what: "order" }));
-            if (!RECIPIENT_TYPE[r.kind]) return button("تمت المعالجة", () => setAct({ row: r, what: "handled" }));
+            if (!RECIPIENT_TYPE[r.kind] || stopped) return button("تمت المعالجة", () => setAct({ row: r, what: "handled" }));
             return button("توجيه إلى جهة", () => setAct({ row: r, what: "route" }));
           };
           return (

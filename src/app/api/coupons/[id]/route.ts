@@ -2,7 +2,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
-import { dateish, parseBody } from "@/lib/validation";
+import { MAX_INT, dateish, money, parseBody } from "@/lib/validation";
 import { changesOf, logAction } from "@/server/services/audit";
 import { couponCode, discountType, discountValue, percentageCap } from "@/server/services/coupon-rules";
 
@@ -14,8 +14,8 @@ const updateCouponSchema = z
   .object({
     code: couponCode.optional(),
     discountType: discountType.optional(),
-    discountValue: discountValue.optional(),
-    maxUses: z.number().int().nonnegative().optional(),
+    discountValue: money(discountValue).optional(),
+    maxUses: z.number().int().nonnegative().max(MAX_INT).optional(),
     expiresAt: dateish.optional(),
     isActive: z.boolean().optional(),
   })

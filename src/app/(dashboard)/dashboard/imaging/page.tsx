@@ -16,8 +16,8 @@ import { NextStageButton } from "@/components/features/clinical/next-stage-butto
 import { PatientCell } from "@/components/features/clinical/patient-cell";
 import { useServerFilters } from "@/hooks/use-server-filters";
 import { useWorklist } from "@/hooks/use-worklist";
-import { RADIOLOGY_SENT, RADIOLOGY_STAGES, imageLinks, radiologyStagesFor, sendReportText, type NextRung } from "@/lib/clinical-stages";
-import { formatDateTime, withRefs } from "@/lib/format";
+import { ORDER_HELD, RADIOLOGY_SENT, RADIOLOGY_STAGES, imageLinks, radiologyStagesFor, sendReportText, type NextRung } from "@/lib/clinical-stages";
+import { formatDateTime, toDateTimeInput, withRefs } from "@/lib/format";
 import { localPhone } from "@/lib/phone";
 
 // ─────────────────────────────────────────────────────────────
@@ -78,6 +78,7 @@ export default function ImagingPage() {
 
   const [booking, setBooking] = useState(false);
   const [reporting, setReporting] = useState<Study | null>(null);
+  const [dating, setDating] = useState<Study | null>(null);
 
   const refresh = useCallback(() => void refetch(), [refetch]);
   const { setStage: advance, isPending } = useStageMutation("/api/radiology-requests", refresh);
@@ -187,6 +188,15 @@ export default function ImagingPage() {
         emptyMessage={filters.isActive ? "لا نتائج مطابقة" : "لا طلبات أشعة بعد"}
         actions={(r) => (
           <div className="flex items-center justify-end gap-1.5">
+            {r.status === "scheduled" && !r.order?.cancelled ? (
+              <button
+                type="button"
+                onClick={() => setDating(r)}
+                className="whitespace-nowrap rounded-lg border border-border px-2.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-accent"
+              >
+                {r.appointmentDate ? "تغيير الموعد" : "تحديد الموعد"}
+              </button>
+            ) : null}
             <button
               type="button"
               onClick={() => setReporting(r)}
@@ -210,6 +220,18 @@ export default function ImagingPage() {
           onClose={() => setBooking(false)}
           onDone={() => {
             setBooking(false);
+            refresh();
+          }}
+        />
+      ) : null}
+
+      {dating ? (
+        <AppointmentDialog
+          key={dating.id}
+          study={dating}
+          onClose={() => setDating(null)}
+          onDone={() => {
+            setDating(null);
             refresh();
           }}
         />
@@ -375,6 +397,47 @@ function BookDialog({
   );
 }
 
+/* --------------------------------- الموعد --------------------------------- */
+
+function AppointmentDialog({ study, onClose, onDone }: { study: Study; onClose: () => void; onDone: () => void }) {
+  const before = toDateTimeInput(study.appointmentDate);
+  const [at, setAt] = useState(before);
+  // A past day tells the patient nothing, so a wrong month would go unnoticed.
+  const [openedAt] = useState(() => Date.now());
+  const past = at !== "" && new Date(at).getTime() < openedAt;
+  const { mutate: save, isPending } = useMutation(
+    async () =>
+      apiFetch(`/api/radiology-requests/${study.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ appointmentDate: new Date(at).toISOString() }),
+      }),
+    { successMessage: "تم حفظ الموعد", onSuccess: onDone }
+  );
+
+  return (
+    <FormDialog
+      open
+      title={before ? "تغيير الموعد" : "تحديد الموعد"}
+      description={[study.patient?.name, study.requestType].filter(Boolean).join(" — ")}
+      onClose={onClose}
+      onSubmit={() => void save()}
+      isPending={isPending}
+      submitDisabled={at === "" || at === before || past}
+      submitLabel="حفظ الموعد"
+    >
+      <Field label="الموعد" htmlFor="rq-new-date" hint={past ? "اختر وقتاً قادماً" : study.patient ? "يصل المريضَ إشعار به، ويظهر في «نتائجي»" : undefined}>
+        <input
+          id="rq-new-date"
+          type="datetime-local"
+          className={fieldClass}
+          value={at}
+          onChange={(e) => setAt(e.target.value)}
+        />
+      </Field>
+    </FormDialog>
+  );
+}
+
 /* ------------------------------ تقرير الأشعة ------------------------------ */
 
 function ReportDialog({
@@ -391,7 +454,7 @@ function ReportDialog({
   // the column stores once split.
   const [imagesText, setImagesText] = useState(imageLinks(request.images).join("\n"));
   /** Offered from «تم التصوير» only: that is where the next rung is the report. */
-  const canPublish = request.status === "imaged";
+  const canPublish = request.status === "imaged" && request.next?.blocked !== ORDER_HELD;
   const [markReady, setMarkReady] = useState(true);
   /** Already sent: a change is a correction. */
   const correcting = RADIOLOGY_SENT.includes(request.status);

@@ -23,7 +23,7 @@ import { NextStageButton } from "@/components/features/clinical/next-stage-butto
 import { PatientCell } from "@/components/features/clinical/patient-cell";
 import { useServerFilters } from "@/hooks/use-server-filters";
 import { useWorklist } from "@/hooks/use-worklist";
-import { LAB_SENT, LAB_STAGES, type NextRung } from "@/lib/clinical-stages";
+import { LAB_SENT, LAB_STAGES, ORDER_HELD, type NextRung } from "@/lib/clinical-stages";
 import { formatDateTime, withRefs } from "@/lib/format";
 import { localPhone } from "@/lib/phone";
 
@@ -377,7 +377,7 @@ function ResultDialog({
     existing.length > 0 ? existing : [{ name: "", value: "" }]
   );
   /** Offered from «قيد الفحص» only: that is where the next rung is «جاهزة». */
-  const canPublish = sample.status === "testing";
+  const canPublish = sample.status === "testing" && sample.next?.blocked !== ORDER_HELD;
   const [markReady, setMarkReady] = useState(true);
   /** Already with the doctor or the patient: a change is a correction. */
   const correcting = LAB_SENT.includes(sample.status);

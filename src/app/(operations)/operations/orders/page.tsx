@@ -202,10 +202,15 @@ function OrdersScreen() {
         render: (r) => (
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 md:block md:space-y-0.5">
             <p className="whitespace-nowrap text-xs text-foreground max-md:text-sm">
-              {r.totalAmount === null ? "لم يُسعّر" : formatCurrency(r.totalAmount)}
+              {r.totalAmount === null ? "لم يُسعّر" : Number(r.totalAmount) === 0 ? "مجاناً" : formatCurrency(r.totalAmount)}
             </p>
-            <p className="text-xs text-muted-foreground">{labelOf(PAYMENT_METHOD_LABELS, r.paymentMethod)}</p>
-            <PaymentPill status={r.paymentStatus} />
+            {/* Nothing to collect on a free one, by any method. */}
+            {r.totalAmount !== null && Number(r.totalAmount) === 0 ? null : (
+              <>
+                <p className="text-xs text-muted-foreground">{labelOf(PAYMENT_METHOD_LABELS, r.paymentMethod)}</p>
+                <PaymentPill status={r.paymentStatus} />
+              </>
+            )}
           </div>
         ),
         // Coerced: the Decimal is a string, and sorting strings would put

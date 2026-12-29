@@ -4,7 +4,7 @@ import { ROLES, isPlatformRole, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { nonEmpty, parseBody } from "@/lib/validation";
 import { orderScopeFor } from "@/lib/order-slots";
-import { normalizePhone } from "@/lib/phone";
+import { PHONE_INVALID, editedPhone } from "@/lib/phone";
 import { tripColumns, tripFieldsSchema } from "@/lib/trip-fields";
 import { changesOf, logAction } from "@/server/services/audit";
 import { asProviderSees, isKnownGovernorate } from "@/server/services/field-work";
@@ -84,11 +84,23 @@ export const PATCH = withAuth<Ctx>(
     const { id } = await params;
     const input = await parseBody(req, updateOrderSchema);
 
+    const before = await prisma.order.findFirst({ where: { id, deletedAt: null } });
+    if (!before) return fail(ErrorCode.NOT_FOUND, 404, "الطلب غير موجود", { requestId });
+
+    // One spelling of a number, so a search by it finds the order — and always a
+    // number: it is what the nurse or driver is shown to call.
+    const patientPhone = input.patientPhone === undefined ? undefined : editedPhone(input.patientPhone, before.patientPhone);
+    if (patientPhone === null) {
+      return fail(ErrorCode.VALIDATION_FAILED, 422, PHONE_INVALID, {
+        requestId,
+        details: [{ field: "patientPhone", code: "custom", message: PHONE_INVALID }],
+      });
+    }
+
     // `undefined` leaves a column untouched in Prisma.
     const data = {
       patientName: input.patientName,
-      // One spelling of a number, so a search by it finds the order.
-      patientPhone: input.patientPhone && (normalizePhone(input.patientPhone) ?? input.patientPhone),
+      patientPhone,
       governorateId: input.governorateId,
       area: input.area,
       address: input.address,
@@ -111,8 +123,6 @@ export const PATCH = withAuth<Ctx>(
     // `updateTrip`, not a plain update: turning a priced trip into «ذهاب وعودة»
     // doubles its fare, and the price has to move with it.
     try {
-      const before = await prisma.order.findFirst({ where: { id, deletedAt: null } });
-      if (!before) return fail(ErrorCode.NOT_FOUND, 404, "الطلب غير موجود", { requestId });
       const updated = await updateTrip(id, data);
       const changes = changesOf(before as Record<string, unknown>, data);
       if (Object.keys(changes).length > 0) {

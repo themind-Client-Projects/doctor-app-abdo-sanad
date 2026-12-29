@@ -22,11 +22,18 @@ export function ForceLight() {
     const hadDark = el.classList.contains("dark");
     const previousScheme = el.style.colorScheme;
 
-    el.classList.remove("dark");
-    // Without this, the browser still paints form controls and scrollbars dark.
-    el.style.colorScheme = "light";
+    // The theme provider's own effect runs after this one and put `dark` back.
+    const light = () => {
+      if (el.classList.contains("dark")) el.classList.remove("dark");
+      // Without this, the browser still paints form controls and scrollbars dark.
+      if (el.style.colorScheme !== "light") el.style.colorScheme = "light";
+    };
+    light();
+    const watch = new MutationObserver(light);
+    watch.observe(el, { attributes: true, attributeFilter: ["class", "style"] });
 
     return () => {
+      watch.disconnect();
       if (hadDark) el.classList.add("dark");
       el.style.colorScheme = previousScheme;
     };

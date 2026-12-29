@@ -220,6 +220,26 @@ export const DELETE = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params
     throw error;
   }
 
+  // The same rule partners have. Past this point the patient cannot sign in to
+  // attend a visit or follow an order, and nobody else is told.
+  if (target.role === "PATIENT") {
+    const [orders, visits] = await Promise.all([
+      prisma.order.count({ where: { patientId: id, deletedAt: null, status: { notIn: ["COMPLETED", "CANCELLED"] } } }),
+      // A visit with an order is counted under it.
+      prisma.appointment.count({
+        where: { patientId: id, orderId: null, deletedAt: null, status: "scheduled", date: { gte: new Date() } },
+      }),
+    ]);
+    if (orders + visits > 0) {
+      return fail(
+        ErrorCode.BUSINESS_RULE_VIOLATION,
+        422,
+        `للمريض طلبات أو مواعيد مفتوحة: ${orders + visits} — ألغها أولاً`,
+        { requestId }
+      );
+    }
+  }
+
   await prisma.$transaction(async (tx) => {
     await tx.user.update({
       where: { id },
@@ -233,6 +253,8 @@ export const DELETE = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params
         phone: null,
       },
     });
+    // Google is a way in too: left linked, it led to this closed account.
+    await tx.account.deleteMany({ where: { userId: id } });
     await logAction(
       {
         userId: identity.userId,

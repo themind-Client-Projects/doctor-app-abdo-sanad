@@ -11,6 +11,7 @@ import { SearchableSelect, type SelectOption } from "@/components/data/searchabl
 import { LoadError } from "@/components/shared/load-error";
 import { invalidate } from "@/lib/request-cache";
 import { formatDate } from "@/lib/format";
+import { changedFields, draftOf, rebaseDraft, type RecordDraft } from "./record-draft";
 
 // ─────────────────────────────────────────────────────────────
 // الملف الطبي المختصر — the writer the file never had.
@@ -46,15 +47,6 @@ export type MedicalRecord = {
   updatedAt: string | null;
 };
 
-/** The Json columns hold arrays of strings; anything else is shown as text. */
-function asLines(value: unknown): string[] {
-  if (Array.isArray(value)) {
-    return value.filter((v): v is string => typeof v === "string" && v.trim() !== "");
-  }
-  if (typeof value === "string" && value.trim()) return [value];
-  return [];
-}
-
 export function MedicalRecordDrawer({
   patientId,
   patientName,
@@ -89,11 +81,12 @@ export function MedicalRecordDrawer({
   }, [doctors, data?.treatingDoctorId, data?.treatingDoctorName]);
 
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
-  const [history, setHistory] = useState("");
-  const [chronic, setChronic] = useState<string[]>([]);
-  const [allergies, setAllergies] = useState<string[]>([]);
-  const [medications, setMedications] = useState<string[]>([]);
-  const [doctorId, setDoctorId] = useState("");
+  const [draft, setDraft] = useState<RecordDraft | null>(null);
+  /** The file as the draft was started from, and when it was last saved then. */
+  const [base, setBase] = useState<{ fields: RecordDraft; updatedAt: string | null } | null>(null);
+  const edit = (change: Partial<RecordDraft>) => setDraft((d) => (d ? { ...d, ...change } : d));
+  /** Somebody saved the file while this form was open: their copy, then ours on it. */
+  const [clash, setClash] = useState<"stale" | "loading" | "merged" | null>(null);
 
   // The form is filled from an answer asked for NOW. Filled from the copy kept
   // in memory, it held the file as it was before the last save, and saving again
@@ -108,34 +101,40 @@ export function MedicalRecordDrawer({
   if (!open && (loadedFor !== null || freshFor !== null)) {
     setLoadedFor(null);
     setFreshFor(null);
+    setClash(null);
   }
 
   if (open && patientId && loadedFor !== patientId && freshFor === patientId && data && !error) {
+    const fields = draftOf(data);
     setLoadedFor(patientId);
-    setHistory(data.medicalHistory ?? "");
-    setChronic(asLines(data.chronicDiseases));
-    setAllergies(asLines(data.allergies));
-    setMedications(asLines(data.currentMedications));
-    setDoctorId(data.treatingDoctorId ?? "");
+    setDraft(fields);
+    setBase({ fields, updatedAt: data.updatedAt });
   }
+
+  // The newer copy has arrived: what was typed is put back on it.
+  if (clash === "loading" && draft && base && data && data.updatedAt !== base.updatedAt) {
+    const fields = draftOf(data);
+    setDraft(rebaseDraft(draft, base.fields, fields));
+    setBase({ fields, updatedAt: data.updatedAt });
+    setClash("merged");
+  }
+
+  const changes = draft && base ? changedFields(draft, base.fields) : {};
 
   const { mutate: save, isPending } = useMutation(
     async (id: string) =>
       apiFetch(`/api/medical-records/${id}`, {
         method: "PUT",
-        body: JSON.stringify({
-          medicalHistory: history,
-          chronicDiseases: chronic,
-          allergies,
-          currentMedications: medications,
-          treatingDoctorId: doctorId || null,
-        }),
+        body: JSON.stringify({ ...changes, expectedUpdatedAt: base?.updatedAt ?? null }),
       }),
     {
       successMessage: "تم حفظ الملف الطبي",
       onSuccess: () => {
         if (patientId) invalidate(`/api/medical-records/${patientId}`);
         onClose();
+      },
+      onError: (e) => {
+        if (e.status === 409) setClash("stale");
       },
     }
   );
@@ -149,7 +148,7 @@ export function MedicalRecordDrawer({
     (data?.latestLabResults?.length ?? 0) +
     (data?.latestRadiology?.length ?? 0);
 
-  if (open && loadedFor !== patientId) {
+  if (open && (loadedFor !== patientId || !draft)) {
     return (
       <FormDialog open readOnly title="الملف الطبي المختصر" description={patientName} onClose={onClose} onSubmit={onClose}>
         {error ? (
@@ -170,49 +169,80 @@ export function MedicalRecordDrawer({
       onSubmit={submit}
       isPending={isPending}
       submitLabel="حفظ"
+      submitDisabled={clash === "stale" || clash === "loading" || Object.keys(changes).length === 0}
     >
+      {clash ? (
+        <div
+          role="alert"
+          className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2.5 text-sm text-foreground"
+        >
+          {clash === "merged" ? (
+            <p>هذه أحدث نسخة من الملف، وعليها ما كتبته. راجعها ثم احفظ.</p>
+          ) : (
+            <>
+              <p>عُدّل هذا الملف أثناء كتابتك، فلم يُحفظ. ما كتبته باقٍ هنا.</p>
+              <button
+                type="button"
+                disabled={clash === "loading" && !error}
+                onClick={() => {
+                  setClash("loading");
+                  void refetch();
+                }}
+                className="mt-1 min-h-11 font-bold text-primary hover:underline disabled:opacity-50 md:min-h-0"
+              >
+                {error ? "تعذّر التحميل — أعد المحاولة" : clash === "loading" ? "جاري التحميل..." : "تحميل أحدث نسخة"}
+              </button>
+            </>
+          )}
+        </div>
+      ) : null}
+
       <Field label="التاريخ المرضي" htmlFor="mr-history" hint="اختياري">
         <textarea
           id="mr-history"
           className={`${fieldClass} h-24 py-2.5`}
-          value={history}
-          onChange={(e) => setHistory(e.target.value)}
+          value={draft?.medicalHistory ?? ""}
+          onChange={(e) => edit({ medicalHistory: e.target.value })}
           maxLength={2000}
         />
       </Field>
 
+      {/* The lists keep their own text once shown, so a newer copy starts them again. */}
       <LineListField
+        key={`chronic-${base?.updatedAt}`}
         id="mr-chronic"
         label="الأمراض المزمنة"
         hint="مرض في كل سطر"
-        items={chronic}
-        onChange={setChronic}
+        items={draft?.chronicDiseases ?? []}
+        onChange={(chronicDiseases) => edit({ chronicDiseases })}
         rows="h-20"
       />
 
       <LineListField
+        key={`allergies-${base?.updatedAt}`}
         id="mr-allergies"
         label="الحساسية"
         hint="حساسية في كل سطر — اكتب «لا توجد» إن لم تكن هناك"
-        items={allergies}
-        onChange={setAllergies}
+        items={draft?.allergies ?? []}
+        onChange={(allergies) => edit({ allergies })}
         rows="h-20"
       />
 
       <LineListField
+        key={`medications-${base?.updatedAt}`}
         id="mr-medications"
         label="الأدوية الحالية"
         hint="دواء في كل سطر"
-        items={medications}
-        onChange={setMedications}
+        items={draft?.currentMedications ?? []}
+        onChange={(currentMedications) => edit({ currentMedications })}
         rows="h-20"
       />
 
       <Field label="الطبيب المعالج" htmlFor="mr-doctor" hint="اختياري">
         <SearchableSelect
           id="mr-doctor"
-          value={doctorId}
-          onChange={setDoctorId}
+          value={draft?.treatingDoctorId ?? ""}
+          onChange={(treatingDoctorId) => edit({ treatingDoctorId })}
           options={doctorOptions}
           placeholder="اختر الطبيب"
           emptyMessage={doctorsError ? "تعذّر تحميل قائمة الأطباء" : "لا أطباء"}

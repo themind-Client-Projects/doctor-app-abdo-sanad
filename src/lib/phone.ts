@@ -1,3 +1,17 @@
+/** Arabic and Persian digits as Latin ones: an Iraqi keyboard types `٠٧٧٠`. */
+export function latinDigits(text: string): string {
+  // Both sets start at a multiple of sixteen, so the low four bits ARE the digit.
+  return text.replace(/[٠-٩۰-۹]/g, (d) => String(d.charCodeAt(0) & 15));
+}
+
+/** Only the digits of a typed text, whichever keyboard typed them. */
+export function digitsOf(text: string): string {
+  return latinDigits(text).replace(/\D/g, "");
+}
+
+/** What every form says of a number that is not an Iraqi mobile. */
+export const PHONE_INVALID = "رقم الهاتف غير صالح — مثال: 07701234567";
+
 /**
  * Normalise an Iraqi mobile number to a single canonical form.
  *
@@ -11,7 +25,7 @@
  * @returns the canonical number, or null if it isn't a valid Iraqi mobile.
  */
 export function normalizePhone(input: string): string | null {
-  const digits = input.replace(/\D/g, "");
+  const digits = digitsOf(input);
   if (!digits) return null;
 
   let national: string;
@@ -24,6 +38,15 @@ export function normalizePhone(input: string): string | null {
   if (!/^7\d{9}$/.test(national)) return null;
 
   return `964${national}`;
+}
+
+/**
+ * The number an edit saves: canonical, or the stored one when it came back
+ * untouched — an old row may hold a landline, and must stay editable. Null when
+ * something new was typed that is not a mobile.
+ */
+export function editedPhone(typed: string, stored: string | null): string | null {
+  return normalizePhone(typed) ?? (stored !== null && typed.trim() === stored.trim() ? stored : null);
 }
 
 /**

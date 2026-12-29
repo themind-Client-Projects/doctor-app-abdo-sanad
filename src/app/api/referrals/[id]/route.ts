@@ -12,19 +12,21 @@ import { stampStep } from "@/server/services/incoming-stamps";
 import { isSectionRole, unsentWorkReason } from "@/server/services/incoming-work";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { ROLES, isPlatformRole, withAuth } from "@/lib/api-auth";
+import { ROLES, type Identity, isPlatformRole, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
+import { ORDER_HELD } from "@/lib/clinical-stages";
 import { parseBody } from "@/lib/validation";
 import {
   REFERRAL_INCLUDE,
   type ReferralStatus,
   attachmentsSchema,
   canTransition,
-  complexContextFor,
   isClosed,
   decorateReferral,
   directionFor,
   parseAttachments,
+  referralLapsed,
+  referralPartyOf,
   referralStatusSchema,
 } from "@/server/services/referral";
 
@@ -70,27 +72,26 @@ const respondSchema = z
   );
 
 /** Load a referral the caller is party to, or explain why they cannot have it. */
-async function loadForCaller(id: string, identity: Parameters<typeof complexContextFor>[0]) {
+async function loadForCaller(id: string, identity: Identity) {
   const referral = await prisma.complexReferral.findUnique({
     where: { id },
     include: REFERRAL_INCLUDE,
   });
-  if (!referral) return { referral: null, ctx: null, actor: null } as const;
-
-  const ctx = await complexContextFor(identity);
+  const party = referralPartyOf(identity);
+  if (!referral) return { referral: null, party, actor: null } as const;
 
   if (isPlatformRole(identity.role)) {
-    return { referral, ctx, actor: "observer" as const };
+    return { referral, party, actor: "observer" as const };
   }
-  if (ctx && referral.toPartnerId === ctx.partnerId) {
-    return { referral, ctx, actor: "recipient" as const };
+  if (party && referral.toPartnerId === party) {
+    return { referral, party, actor: "recipient" as const };
   }
-  if (ctx && referral.fromPartnerId === ctx.partnerId) {
-    return { referral, ctx, actor: "sender" as const };
+  if (party && referral.fromPartnerId === party) {
+    return { referral, party, actor: "sender" as const };
   }
   // A member of the same complex who is neither party still gets nothing: the
   // referral carries another provider's clinical note about a patient.
-  return { referral, ctx, actor: null } as const;
+  return { referral, party, actor: null } as const;
 }
 
 // GET /api/referrals/[id]
@@ -98,7 +99,7 @@ export const GET = withAuth<Ctx>({ roles: ROLES.CLINICAL /* was STAFF: a DRIVER 
   const requestId = req.headers.get("x-request-id") ?? undefined;
   const { id } = await params;
 
-  const { referral, actor, ctx } = await loadForCaller(id, identity);
+  const { referral, actor, party } = await loadForCaller(id, identity);
   // Same 404 for "does not exist" and "not yours", so the endpoint cannot be
   // used to probe which referral ids are real.
   if (!referral || !actor) {
@@ -107,7 +108,7 @@ export const GET = withAuth<Ctx>({ roles: ROLES.CLINICAL /* was STAFF: a DRIVER 
 
   return ok(
     {
-      ...decorateReferral(referral, ctx?.partnerId ?? null),
+      ...decorateReferral(referral, party),
       attachments: parseAttachments(referral.attachments),
       direction: directionFor(actor),
     },
@@ -121,7 +122,7 @@ export const PATCH = withAuth<Ctx>({ roles: ROLES.CLINICAL }, async (req, { para
   const { id } = await params;
   const input = await parseBody(req, respondSchema);
 
-  const { referral, actor, ctx } = await loadForCaller(id, identity);
+  const { referral, actor, party } = await loadForCaller(id, identity);
   if (!referral || !actor) {
     return fail(ErrorCode.NOT_FOUND, 404, "الإحالة غير موجودة", { requestId });
   }
@@ -135,9 +136,10 @@ export const PATCH = withAuth<Ctx>({ roles: ROLES.CLINICAL }, async (req, { para
 
   // "صالحة لمدة 30 يوماً" is on the printed form, so it has to mean something.
   // A pharmacy dispensing against a two-month-old prescription is the case this
-  // stops. Withdrawing an expired one stays allowed — closing it is housekeeping.
-  const expired = referral.expiresAt !== null && referral.expiresAt.getTime() < Date.now();
-  if (expired && input.status !== "cancelled") {
+  // stops, and starting on any other. A lab that received one in time finishes
+  // it: a culture taken on day 29 could never send its result. Withdrawing an
+  // expired one stays allowed — closing it is housekeeping.
+  if (referralLapsed(referral) && input.status !== "cancelled") {
     return fail(
       ErrorCode.BUSINESS_RULE_VIOLATION,
       422,
@@ -162,6 +164,12 @@ export const PATCH = withAuth<Ctx>({ roles: ROLES.CLINICAL }, async (req, { para
         : "لا يمكن نقل الإحالة إلى هذه الحالة",
       { requestId }
     );
+  }
+
+  // The call centre's hold stops the work here as it does in the incoming
+  // table. What was found may still be written down.
+  if (actor === "recipient" && next !== undefined && next !== current && referral.order?.status === "DELAYED") {
+    return fail(ErrorCode.INVALID_STATE_TRANSITION, 409, ORDER_HELD, { requestId });
   }
 
   // TERMINAL MEANS TERMINAL — for the whole payload, not just `status`.
@@ -344,7 +352,7 @@ export const PATCH = withAuth<Ctx>({ roles: ROLES.CLINICAL }, async (req, { para
 
   return ok(
     {
-      ...decorateReferral(updated, ctx?.partnerId ?? null),
+      ...decorateReferral(updated, party),
       billing: { pricingError, settled: billing?.settled ?? null, settlementError: billing?.settlementError ?? null },
       attachments: parseAttachments(updated.attachments),
       direction: directionFor(actor),

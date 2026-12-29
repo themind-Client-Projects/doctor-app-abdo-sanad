@@ -1,6 +1,9 @@
 import { afterAll, describe, expect, it } from "vitest";
+import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { signAccessToken } from "@/lib/tokens";
 import { resolveGoogleUser, type GoogleIdentity } from "@/server/services/google-identity";
+import { authAdapter } from "@/lib/auth-adapter";
 
 /**
  * Who a verified Google identity is allowed to become.
@@ -152,5 +155,65 @@ describe("only patients come through this door", () => {
         identity({ googleId: `${TAG}sub-disabled`, email: `${TAG}disabled@example.test` })
       )
     ).toBeNull();
+  });
+});
+
+/**
+ * Deleting a person released their email but left their Google link on the closed
+ * account, and Google is the patients' only door: they could never come back.
+ */
+describe("a deleted person signing in with Google (security-2)", () => {
+  const close = (id: string) =>
+    prisma.user.update({ where: { id }, data: { isActive: false, deletedAt: new Date(), email: null, phone: null } });
+  const linkOf = (googleId: string) =>
+    prisma.account.findFirst({ where: { provider: "google", providerAccountId: googleId }, select: { userId: true } });
+
+  it("starts again as a new patient, through /api/auth/token", async () => {
+    const who = identity({ googleId: `${TAG}sub-gone`, email: `${TAG}gone@example.test` });
+    const first = await resolveGoogleUser(who);
+    track(first?.id);
+    await close(first!.id);
+    const again = await resolveGoogleUser(who);
+    track(again?.id);
+    expect(again?.role).toBe("PATIENT");
+    expect(again?.id).not.toBe(first!.id);
+    expect((await linkOf(who.googleId))?.userId).toBe(again!.id);
+  });
+
+  it("and on the web, where NextAuth is told the link leads to nobody", async () => {
+    const who = identity({ googleId: `${TAG}sub-gone-web`, email: `${TAG}gone-web@example.test` });
+    const first = await resolveGoogleUser(who);
+    track(first?.id);
+    const ask = () => authAdapter.getUserByAccount!({ provider: "google", providerAccountId: who.googleId });
+    expect((await ask())?.id).toBe(first!.id);
+    await close(first!.id);
+    expect(await ask()).toBeNull();
+    expect(await linkOf(who.googleId)).toBeNull();
+  });
+
+  it("while a suspended one keeps the link, and is still refused", async () => {
+    const who = identity({ googleId: `${TAG}sub-held`, email: `${TAG}held@example.test` });
+    const first = await resolveGoogleUser(who);
+    track(first?.id);
+    await prisma.user.update({ where: { id: first!.id }, data: { isActive: false } });
+    expect(await resolveGoogleUser(who)).toBeNull();
+    expect((await authAdapter.getUserByAccount!({ provider: "google", providerAccountId: who.googleId }))?.id).toBe(first!.id);
+    expect((await linkOf(who.googleId))?.userId).toBe(first!.id);
+  });
+
+  it("and the owner's delete drops the link itself", async () => {
+    const who = identity({ googleId: `${TAG}sub-delete`, email: `${TAG}delete@example.test` });
+    const user = await resolveGoogleUser(who);
+    track(user?.id);
+    const boss = await prisma.user.findFirstOrThrow({ where: { role: "SUPER_ADMIN", isActive: true, deletedAt: null } });
+    const token = await signAccessToken({ sub: boss.id, role: "SUPER_ADMIN", partnerId: null, doctorProfileId: null });
+    const { DELETE } = await import("@/app/api/users/[id]/route");
+    const res = await DELETE(
+      new NextRequest(`http://localhost/api/users/${user!.id}`, { method: "DELETE", headers: { authorization: `Bearer ${token}` } }),
+      { params: Promise.resolve({ id: user!.id }) } as never
+    );
+    expect(res.status).toBe(200);
+    expect(await linkOf(who.googleId)).toBeNull();
+    await prisma.activityLog.deleteMany({ where: { entityId: user!.id } });
   });
 });

@@ -2,11 +2,20 @@ import { TX_OPTIONS, prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { OPEN_BLOOD_STATUSES } from "@/lib/blood-donor";
+import { PHONE_INVALID, editedPhone } from "@/lib/phone";
 import { parseBody } from "@/lib/validation";
 import { changesOf, logAction } from "@/server/services/audit";
-import { REQUESTER_FIELDS_MESSAGE, bloodNotices, updateBloodBankRequestSchema } from "@/server/services/blood-bank";
+import {
+  GROUP_MISMATCH,
+  REQUESTER_FIELDS_MESSAGE,
+  bloodNotices,
+  donorRefusal,
+  updateBloodBankRequestSchema,
+} from "@/server/services/blood-bank";
 
 type Ctx = { params: Promise<{ id: string }> };
+
+const DONOR_WANTED = "هذا المتبرع مطلوب في طلب دم مفتوح — أغلق الطلب أو غيّر متبرعه أولاً";
 
 // PATCH /api/blood-bank/[id] — Update a request (req L433-443).
 export const PATCH = withAuth<Ctx>(
@@ -19,6 +28,15 @@ export const PATCH = withAuth<Ctx>(
     const existing = await prisma.bloodBankRequest.findUnique({ where: { id } });
     if (!existing) {
       return fail(ErrorCode.NOT_FOUND, 404, "غير موجود", { requestId });
+    }
+
+    // The call centre has nothing but this number, so a new one must be a mobile.
+    const phone = input.phone === undefined ? undefined : editedPhone(input.phone, existing.phone);
+    if (phone === null) {
+      return fail(ErrorCode.VALIDATION_FAILED, 422, PHONE_INVALID, {
+        requestId,
+        details: [{ field: "phone", code: "custom", message: PHONE_INVALID }],
+      });
     }
 
     // The same rule POST enforces, applied to the row as it WILL be.
@@ -55,17 +73,39 @@ export const PATCH = withAuth<Ctx>(
       return fail(ErrorCode.VALIDATION_FAILED, 400, REQUESTER_FIELDS_MESSAGE, { requestId });
     }
 
-    // A match names a donor from the approved list, not any id a client sends.
-    if (input.donorId && input.donorId !== existing.donorId) {
-      const donor = await prisma.bloodBankRequest.findFirst({
-        where: { id: input.donorId, requestType: "DONOR", approvedAt: { not: null }, available: true, status: { not: "cancelled" } },
-        select: { bloodType: true },
-      });
-      if (!donor) return fail(ErrorCode.INVALID_REFERENCE, 422, "المتبرع غير معتمد أو غير متاح الآن", { requestId });
-      // The same group only. Which others would do is a doctor's call, never
-      // the app's: such a donor is written in by name.
-      if (donor.bloodType !== (input.bloodType ?? existing.bloodType)) {
-        return fail(ErrorCode.BUSINESS_RULE_VIOLATION, 422, "فصيلة المتبرع ليست الفصيلة المطلوبة", { requestId });
+    const donorId = input.donorId === undefined ? existing.donorId : input.donorId;
+    const status = input.status ?? existing.status;
+    const bloodType = input.bloodType ?? existing.bloodType;
+    const groupChanged = bloodType !== existing.bloodType;
+    if (donorId && donorId !== existing.donorId) {
+      const refusal = await donorRefusal(donorId, bloodType);
+      if (refusal) return fail(ErrorCode.BUSINESS_RULE_VIOLATION, 422, refusal, { requestId });
+    } else if (
+      donorId &&
+      merged.requestType === "REQUESTER" &&
+      // The donor stays while the group moves, or the match is being acted on.
+      // He was available when he was chosen, so only his group is asked again.
+      ((groupChanged && OPEN_BLOOD_STATUSES.some((s) => s === status)) ||
+        (status !== existing.status && ["matched", "fulfilled"].includes(status)))
+    ) {
+      const donor = await prisma.bloodBankRequest.findUnique({ where: { id: donorId }, select: { bloodType: true } });
+      if (donor && donor.bloodType !== bloodType) {
+        return fail(ErrorCode.BUSINESS_RULE_VIOLATION, 422, GROUP_MISMATCH, { requestId });
+      }
+    }
+
+    // The other side of the same match: a donor's own form. His group and his
+    // being a donor hold for every open request that names him; withdrawing him
+    // is refused only once he was matched and told when to come.
+    if (existing.requestType === "DONOR") {
+      const regrouped = groupChanged || merged.requestType !== "DONOR";
+      const withdrawn =
+        (status === "cancelled" && existing.status !== "cancelled") || (input.approved === false && existing.approvedAt !== null);
+      if (regrouped || withdrawn) {
+        const wanted = await prisma.bloodBankRequest.count({
+          where: { donorId: id, status: regrouped ? { in: [...OPEN_BLOOD_STATUSES] } : "matched" },
+        });
+        if (wanted > 0) return fail(ErrorCode.BUSINESS_RULE_VIOLATION, 422, DONOR_WANTED, { requestId });
       }
     }
 
@@ -75,7 +115,6 @@ export const PATCH = withAuth<Ctx>(
       return fail(ErrorCode.BUSINESS_RULE_VIOLATION, 422, "استمارة المتبرع تُعتمد أو تُلغى فقط", { requestId });
     }
     // «تم إيجاد متبرع» is what the patient reads, so there has to be one.
-    const donorId = input.donorId === undefined ? existing.donorId : input.donorId;
     const donorName = input.donorName === undefined ? existing.donorName : input.donorName;
     if (
       merged.requestType === "REQUESTER" &&
@@ -100,7 +139,7 @@ export const PATCH = withAuth<Ctx>(
           broadcastAt,
           requestType: input.requestType,
           fullName: input.fullName,
-          phone: input.phone,
+          phone,
           photoUrl: input.photoUrl,
           age: input.age,
           gender: input.gender,
@@ -133,7 +172,7 @@ export const PATCH = withAuth<Ctx>(
       const { approved, donorId: _donor, ...fields } = input;
       const changes = changesOf<Record<string, unknown>>(
         { ...existing, approved: existing.approvedAt !== null },
-        { ...fields, ...(merged.requestType === "DONOR" ? { approved } : {}) }
+        { ...fields, phone, ...(merged.requestType === "DONOR" ? { approved } : {}) }
       );
       if (Object.keys(changes).length > 0) {
         await logAction(
@@ -205,7 +244,7 @@ export const DELETE = withAuth<Ctx>({ roles: ROLES.OPERATIONS }, async (req, { p
     return fail(
       ErrorCode.BUSINESS_RULE_VIOLATION,
       422,
-      "هذا المتبرع مطلوب في طلب دم مفتوح — أغلق الطلب أو غيّر متبرعه أولاً",
+      DONOR_WANTED,
       { requestId }
     );
   }

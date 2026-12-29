@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, keysetArgs, ok, okList, toPage } from "@/lib/api-response";
 import { movementText } from "@/lib/ledger";
-import { parseBody, parseQuery } from "@/lib/validation";
+import { money, parseBody, parseQuery } from "@/lib/validation";
 import { PartnerWalletError, recordPartnerTransfer } from "@/server/services/partner-wallet";
 
 type Ctx = { params: Promise<{ partnerId: string }> };
@@ -21,7 +21,7 @@ const listQuerySchema = z.object({
 // it reach Prisma.
 const createTransferSchema = z
   .object({
-    amount: z.number().finite().positive({ message: "المبلغ أكبر من صفر" }),
+    amount: money(z.number().positive({ message: "المبلغ أكبر من صفر" })),
     type: z.enum(["CREDIT", "DEBIT"], { message: "نوع العملية غير صالح" }),
     description: z.string().trim().max(200).optional(),
     orderId: z.string().optional(),

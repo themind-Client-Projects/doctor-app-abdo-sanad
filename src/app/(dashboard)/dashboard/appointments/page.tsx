@@ -10,6 +10,7 @@ import { DataTable, type Column } from "@/components/data/data-table";
 import { Field, FormDialog, fieldClass } from "@/components/data/form-dialog";
 import { PageHeader, Pill, Tabs } from "@/components/data/crud-kit";
 import { formatCurrency, formatDate } from "@/lib/format";
+import { APPOINTMENT_STATUS_LABELS, labelOf, optionsOf } from "@/lib/labels";
 import { baghdadDayKey, startOfBaghdadDay } from "@/lib/time";
 
 // ─────────────────────────────────────────────────────────────
@@ -33,13 +34,6 @@ import { baghdadDayKey, startOfBaghdadDay } from "@/lib/time";
 // The statuses here are the API's own vocabulary — `scheduled | completed |
 // cancelled | no_show`.
 // ─────────────────────────────────────────────────────────────
-
-const STATUS_LABELS: Record<string, string> = {
-  scheduled: "مجدول",
-  completed: "مكتمل",
-  cancelled: "ملغي",
-  no_show: "لم يحضر",
-};
 
 const TONE: Record<string, "positive" | "warning" | "danger" | "neutral"> = {
   scheduled: "warning",
@@ -176,7 +170,7 @@ export default function AppointmentsPage() {
         phone: (r) => (awaitsCentre(r) ? "line" : "badge"),
         render: (r) => (
           <div className="space-y-1">
-            <Pill tone={TONE[r.status] ?? "neutral"}>{STATUS_LABELS[r.status] ?? r.status}</Pill>
+            <Pill tone={TONE[r.status] ?? "neutral"}>{labelOf(APPOINTMENT_STATUS_LABELS, r.status)}</Pill>
             {awaitsCentre(r) ? (
               <p className="max-w-[14rem] text-xs text-muted-foreground">
                 يُغلق مركز الاتصال طلبها، ثم تُضاف حصتك
@@ -224,9 +218,10 @@ export default function AppointmentsPage() {
         error={error}
         onRetry={refetch}
         searchable={(r) =>
-          `${r.patient?.name ?? ""} ${r.patient?.phone ?? ""} ${r.time} ${
-            STATUS_LABELS[r.status] ?? r.status
-          }`
+          `${r.patient?.name ?? ""} ${r.patient?.phone ?? ""} ${r.time} ${labelOf(
+            APPOINTMENT_STATUS_LABELS,
+            r.status
+          )}`
         }
         searchPlaceholder="بحث بالمريض أو الوقت أو الحالة..."
         isPartial={!isLoading && !complete}
@@ -238,7 +233,7 @@ export default function AppointmentsPage() {
                 {
                   key: "status",
                   label: "كل الحالات",
-                  options: Object.entries(STATUS_LABELS).map(([value, label]) => ({ value, label })),
+                  options: optionsOf(APPOINTMENT_STATUS_LABELS),
                   match: (r, v) => r.status === v,
                 },
               ]
@@ -362,7 +357,7 @@ function ManageForm({
   // Cancelled is final — the patient was told and refunded; a finished visit is
   // corrected, not cancelled. The server refuses the same.
   const closed = appointment.status === "cancelled";
-  const choices = Object.entries(STATUS_LABELS).filter(
+  const choices = Object.entries(APPOINTMENT_STATUS_LABELS).filter(
     ([value]) =>
       value === appointment.status ||
       (!closed &&

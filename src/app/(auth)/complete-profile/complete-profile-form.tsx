@@ -6,7 +6,7 @@ import { signOut } from "next-auth/react";
 import { AlertCircle, Loader2, MapPin, Phone, User } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import { ApiError, apiFetch } from "@/hooks/use-mutation";
-import { localPhone } from "@/lib/phone";
+import { PHONE_INVALID, localPhone, normalizePhone } from "@/lib/phone";
 
 /**
  * The form itself. `page.tsx` has already decided, on the server, that this
@@ -53,7 +53,7 @@ export function CompleteProfileForm({
     setPhoneTaken(false);
 
     if (name.trim().length < 3) return setError("أدخل الاسم الكامل");
-    if (phone.replace(/\D/g, "").length < 10) return setError("أدخل رقم هاتف صحيح");
+    if (normalizePhone(phone) === null) return setError(PHONE_INVALID);
     if (!governorateId) return setError("اختر المحافظة");
     if (areas.length > 0 && !area) return setError(`اختر المنطقة داخل ${selected?.name}`);
 

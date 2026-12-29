@@ -41,6 +41,14 @@ export async function stampStep(tx: Tx, sourceType: IncomingSource, sourceId: st
 }
 
 /**
+ * «استلمت» on an order, taken by registering its sample or study. An order's
+ * status never says so: its ladder is the nurse's and the call centre's.
+ */
+export async function stampReceived(tx: Tx, orderId: string, press: Press) {
+  await stamp(tx, "order", orderId, "received", press);
+}
+
+/**
  * The same for a pharmacy's prescription. One that came inside an order the
  * pharmacy holds is part of that order's line, and the line stands where the
  * slowest of its prescriptions does.

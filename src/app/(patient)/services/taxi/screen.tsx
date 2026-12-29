@@ -8,6 +8,7 @@ import { FlexibleHeader } from '@/components/shared/flexible-header';
 import { useAuthGuard } from '@/hooks/use-auth-guard';
 import { useMe } from '@/hooks/use-me';
 import { LoadError } from '@/components/shared/load-error';
+import { CouponField, useCoupon } from '@/components/features/patient/coupon-field';
 import { useFeatureFlags } from '@/hooks/use-feature-flags';
 import { formatNumber } from '@/lib/format';
 import { clearDraft, readDraft, saveDraft } from '@/lib/form-draft';
@@ -114,7 +115,8 @@ export default function TaxiServicePage() {
     params: { service: 'TAXI', channel: 'DIRECT', tripType: tripDirection, partnerId: driver?.id },
     enabled: !driversLoading,
   });
-  const tripFare = priceRow?.price ?? null;
+  const coupon = useCoupon({ service: 'TAXI', channel: 'DIRECT', tripType: tripDirection, partnerId: driver?.id });
+  const tripFare = coupon.quote?.price ?? priceRow?.price ?? null;
   // No driver, or the admin switched the service off in الأسعار.
   const unavailable = !driversLoading && (!driver || priceRow?.available === false);
   // "زر تفعيل الخدمة التمريضية ضمن اجرائات تحديد نوع الرحلة" — part of choosing
@@ -177,6 +179,7 @@ export default function TaxiServicePage() {
   // invented `priceNum`.
   // Null while the fare is unknown: a sum without it is not the total.
   const total = tripFare === null ? null : tripFare + (nurseEnabled && withNurse ? nursePrice : 0);
+  const free = total === 0;
 
   const handleRequestRide = () => {
     // The next screen takes payment, so the gate belongs here — not after
@@ -196,6 +199,7 @@ export default function TaxiServicePage() {
     total: number | null;
     paid: boolean;
     paymentError: string | null;
+    pricingError: string | null;
   } | null>(null);
 
   // THE RIDE. `confirmPayment` used to be `setBookingConfirmed(true)` and a
@@ -210,6 +214,7 @@ export default function TaxiServicePage() {
     totalAmount: number | null;
     paid: boolean;
     paymentError: string | null;
+    pricingError: string | null;
   }>(
     async () => {
       if (!driver) throw new Error('لا يوجد سائق متاح حالياً');
@@ -231,6 +236,8 @@ export default function TaxiServicePage() {
           destinationLandmark: destLandmark || undefined,
           tripType: tripDirection,
           companionServices: nurseEnabled && withNurse ? 'مرافقة تمريضية' : undefined,
+          couponCode: coupon.code,
+          acceptedPrice: total ?? undefined,
           // The car, the riders and the plan were asked for and dropped. They
           // reach the call centre and the driver; none of them moves the price.
           intake: {
@@ -249,10 +256,18 @@ export default function TaxiServicePage() {
           total: r.totalAmount,
           paid: r.paid,
           paymentError: r.paymentError,
+          pricingError: r.pricingError,
         });
         setBookingConfirmed(true);
         clearDraft(DRAFT);
         invalidate('/api/v1/me');
+      },
+      // «تغيّر السعر», the code ended or the nurse was switched off meanwhile:
+      // show what stands now.
+      onError: () => {
+        void retryFare();
+        if (coupon.code) void coupon.recheck();
+        invalidate('/api/public/feature-flags');
       },
     }
   );
@@ -273,6 +288,7 @@ export default function TaxiServicePage() {
     setWithNurse(false);
     setPassengers('');
     setVehicleType('taxi');
+    coupon.type('');
   };
 
   return (
@@ -576,7 +592,7 @@ export default function TaxiServicePage() {
         <DrawerContent className="max-h-[90vh]">
           <div className="mx-auto w-full max-w-md flex flex-col h-full">
             <DrawerHeader className="text-right px-5">
-              <DrawerTitle className="text-2xl font-extrabold">{fromWallet ? 'تأكيد الطلب والدفع' : 'تأكيد الطلب'}</DrawerTitle>
+              <DrawerTitle className="text-2xl font-extrabold">{fromWallet && !free ? 'تأكيد الطلب والدفع' : 'تأكيد الطلب'}</DrawerTitle>
             </DrawerHeader>
 
             <div className="px-5 py-2">
@@ -595,14 +611,17 @@ export default function TaxiServicePage() {
                   <p className="text-sm text-gray-500 mb-1">سيتم إسناد سائق والتواصل معك لتأكيد الرحلة.</p>
                   {outcome?.total !== null && outcome?.total !== undefined ? (
                     <p className="text-sm text-gray-600 mt-1">
-                      المبلغ: <span className="font-extrabold text-primary">{formatNumber(outcome.total)} د.ع</span>
+                      المبلغ: <span className="font-extrabold text-primary">{outcome.total === 0 ? 'مجاني' : `${formatNumber(outcome.total)} د.ع`}</span>
                     </p>
+                  ) : null}
+                  {outcome?.pricingError && outcome.total !== null && !outcome.paymentError ? (
+                    <p className="text-xs font-bold text-amber-600 mt-2">سُجّل الطلب بدون كود الخصم: {outcome.pricingError}</p>
                   ) : null}
                   {outcome?.paymentError ? (
                     <p className="text-xs font-bold text-amber-600 mt-2">
                       لم يتم الدفع من المحفظة: {outcome.paymentError}. ادفع للسائق نقداً.
                     </p>
-                  ) : outcome && !outcome.paid ? (
+                  ) : outcome && !outcome.paid && outcome.total !== 0 ? (
                     <p className="text-sm text-gray-500 mt-1">الدفع نقداً للسائق.</p>
                   ) : null}
                   {outcome?.orderNumber ? (
@@ -638,22 +657,26 @@ export default function TaxiServicePage() {
                     ) : null}
                     <div className="flex justify-between items-center pt-3">
                       <span className="text-gray-500 font-bold">الإجمالي</span>
-                      <span className="font-extrabold text-xl text-primary">{total === null ? '—' : formatNumber(total)} د.ع</span>
+                      <span className="font-extrabold text-xl text-primary">{free ? 'مجاني' : `${total === null ? '—' : formatNumber(total)} د.ع`}</span>
                     </div>
                   </div>
 
-                  <div className="bg-blue-50/50 border border-blue-100 rounded-2xl p-4">
-                    <div className="flex items-center justify-between mb-2">
-                      <div className="flex items-center gap-2">
-                        {fromWallet ? <Wallet className="w-5 h-5 text-blue-600" /> : <Banknote className="w-5 h-5 text-blue-600" />}
-                        <span className="font-bold text-gray-800">{fromWallet ? 'الدفع عبر المحفظة' : 'الدفع نقداً للسائق'}</span>
+                  {free ? null : (
+                    <div className="bg-blue-50/50 border border-blue-100 rounded-2xl p-4">
+                      <div className="flex items-center justify-between mb-2">
+                        <div className="flex items-center gap-2">
+                          {fromWallet ? <Wallet className="w-5 h-5 text-blue-600" /> : <Banknote className="w-5 h-5 text-blue-600" />}
+                          <span className="font-bold text-gray-800">{fromWallet ? 'الدفع عبر المحفظة' : 'الدفع نقداً للسائق'}</span>
+                        </div>
                       </div>
+                      <p className="text-xs text-gray-500 text-right leading-relaxed">
+                        {fromWallet ? 'سيتم استقطاع مبلغ' : 'تدفع'} <span className="font-bold text-gray-800">{total === null ? '—' : formatNumber(total)} د.ع</span>{' '}
+                        {fromWallet ? 'من محفظتك.' : 'للسائق عند الرحلة.'}
+                      </p>
                     </div>
-                    <p className="text-xs text-gray-500 text-right leading-relaxed">
-                      {fromWallet ? 'سيتم استقطاع مبلغ' : 'تدفع'} <span className="font-bold text-gray-800">{total === null ? '—' : formatNumber(total)} د.ع</span>{' '}
-                      {fromWallet ? 'من محفظتك.' : 'للسائق عند الرحلة.'}
-                    </p>
-                  </div>
+                  )}
+
+                  <CouponField coupon={coupon} />
                 </div>
               )}
             </div>
@@ -662,10 +685,10 @@ export default function TaxiServicePage() {
               <DrawerFooter className="px-5 pb-8 pt-4">
                 <Button
                   className="w-full py-6 rounded-xl font-bold text-base shadow-lg shadow-primary/20"
-                  disabled={booking}
+                  disabled={booking || !coupon.settled}
                   onClick={() => void confirmPayment()}
                 >
-                  {booking ? 'جاري التأكيد...' : fromWallet ? 'تأكيد واستقطاع من المحفظة' : 'تأكيد الطلب'}
+                  {booking ? 'جاري التأكيد...' : fromWallet && !free ? 'تأكيد واستقطاع من المحفظة' : 'تأكيد الطلب'}
                 </Button>
                 <DrawerClose asChild>
                   <Button variant="outline" className="w-full py-6 rounded-xl font-bold mt-2">

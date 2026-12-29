@@ -156,7 +156,7 @@ async function sendReferral(from: Party, to: Party) {
 }
 
 const resolveFor = async (party: Party, id: string) =>
-  resolveReferablePatient(party.identity, id, await complexContextFor(party.identity));
+  resolveReferablePatient(party.identity, id);
 
 describe("an order or appointment makes the patient yours", () => {
   it("the doctor who took the consultation may refer them", async () => {
@@ -200,9 +200,8 @@ describe("the widening did not open a door", () => {
   });
 
   it("a partner in NO complex gets nothing, even for a referred patient", async () => {
-    // `complexContextFor` returns null outside a complex, so the referral
-    // source is never consulted — it cannot be used to borrow someone else's
-    // patient list.
+    // They are party to no referral about this patient, so the referral source
+    // finds nothing — it cannot be used to borrow someone else's patient list.
     expect(await complexContextFor(outsider.identity)).toBeNull();
     expect(await resolveFor(outsider, patientId)).toBeNull();
   });
@@ -222,6 +221,6 @@ describe("the widening did not open a door", () => {
     };
     const ctx = await complexContextFor(bystander.identity);
     expect(ctx).not.toBeNull();
-    expect(await resolveReferablePatient(bystander.identity, patientId, ctx)).toBeNull();
+    expect(await resolveReferablePatient(bystander.identity, patientId)).toBeNull();
   });
 });

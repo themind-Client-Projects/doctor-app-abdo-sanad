@@ -5,7 +5,7 @@ import { ROLES, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, keysetArgs, ok, okList, toPage } from "@/lib/api-response";
 import { startOfBaghdadMonth } from "@/lib/time";
 import { nonEmpty, parseBody, parseQuery } from "@/lib/validation";
-import { normalizePhone } from "@/lib/phone";
+import { digitsOf, latinDigits, normalizePhone } from "@/lib/phone";
 import {
   MEMBERSHIP_INCLUDE,
   MembershipError,
@@ -72,7 +72,7 @@ export const GET = withAuth({ roles: ROLES.ADMIN }, async (req) => {
     const canonical = normalizePhone(q);
     // Stored as 9647…, typed as 07…: without the 0 a part of the number matches
     // too. Only when the search IS a number — «a7» matched every 7 there is.
-    const digits = /^[\d\s+()-]+$/.test(q) ? q.replace(/\D/g, "").replace(/^(00964|964|0)/, "") : "";
+    const digits = /^[\d\s+()-]+$/.test(latinDigits(q)) ? digitsOf(q).replace(/^(00964|964|0)/, "") : "";
     filters.push({
       user: {
         OR: [

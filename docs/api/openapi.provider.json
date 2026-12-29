@@ -773,17 +773,17 @@
                 },
                 "example": {
                   "data": {
-                    "id": "cmy8cci0j00taeeu7ni0x6jh6",
-                    "doctorId": "cmy5sdnp8002pz0u7hlyjmcti",
+                    "id": "cmy8f2z6v0492psu728ckawa8",
+                    "doctorId": "cmy8d4ug002iypsu74fxm58xd",
                     "patientId": "cmy5sdevi000uw2u7b4n8yy1w",
                     "complexId": null,
                     "type": "IN_PERSON",
-                    "date": "2026-12-29T07:00:00.000Z",
-                    "time": "10:00",
+                    "date": "2026-12-29T08:30:00.000Z",
+                    "time": "11:30",
                     "status": "scheduled",
-                    "price": 25000,
-                    "feeAcceptedAt": "2026-12-29T06:44:37.554Z",
-                    "seq": 79,
+                    "price": 30000,
+                    "feeAcceptedAt": "2026-12-29T08:01:12.102Z",
+                    "seq": 131,
                     "orderId": null,
                     "source": "DIRECT",
                     "callStage": null,
@@ -791,21 +791,21 @@
                     "callEndedAt": null,
                     "entitlementId": null,
                     "notes": null,
-                    "createdAt": "2026-12-29T06:44:37.555Z",
-                    "updatedAt": "2026-12-29T06:44:37.555Z",
+                    "createdAt": "2026-12-29T08:01:12.103Z",
+                    "updatedAt": "2026-12-29T08:01:12.103Z",
                     "deletedAt": null,
                     "doctor": {
-                      "id": "cmy5sdnp8002pz0u7hlyjmcti",
-                      "userId": "cmy5sdnp6002mz0u792yj4s0x",
-                      "specialtyId": "cmy5sdf5e0044w2u75ijo29gj",
+                      "id": "cmy8d4ug002iypsu74fxm58xd",
+                      "userId": "cmy8d4ufo02iupsu7fb3o7lnr",
+                      "specialtyId": "cmy5sdf56003qw2u7090orvc2",
                       "licenseNumber": null,
-                      "complexId": null,
-                      "experience": 16,
+                      "complexId": "cmy8d4tiq02iopsu7ujwrgrx2",
+                      "experience": 3,
                       "gender": "MALE",
-                      "inPersonPrice": null,
+                      "inPersonPrice": 30000,
                       "onlinePrice": null,
-                      "createdAt": "2026-12-27T11:50:06.908Z",
-                      "updatedAt": "2026-12-27T11:50:06.908Z"
+                      "createdAt": "2026-12-29T07:06:40.032Z",
+                      "updatedAt": "2026-12-29T07:07:23.856Z"
                     }
                   },
                   "meta": {}
@@ -914,15 +914,6 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "type": {
-                    "type": "string",
-                    "enum": [
-                      "IN_PERSON",
-                      "ONLINE",
-                      "HOME_VISIT",
-                      "SURGERY"
-                    ]
-                  },
                   "date": {
                     "type": [
                       "string",
@@ -944,10 +935,6 @@
                   },
                   "notes": {
                     "type": "string"
-                  },
-                  "complexId": {
-                    "type": "string",
-                    "minLength": 1
                   }
                 },
                 "additionalProperties": false
@@ -1122,17 +1109,17 @@
                 },
                 "example": {
                   "data": {
-                    "id": "cmy8cclrm00u7eeu7j1wxvgqh",
+                    "id": "cmy8f328q04a1psu7edq2w5zt",
                     "doctorId": "cmy5sdexk001ow2u7g4qcapfp",
                     "patientId": "cmy5sdevi000uw2u7b4n8yy1w",
                     "complexId": null,
                     "type": "IN_PERSON",
-                    "date": "2026-12-29T07:30:00.000Z",
-                    "time": "10:30",
+                    "date": "2026-12-29T09:00:00.000Z",
+                    "time": "12:00",
                     "status": "cancelled",
                     "price": 25000,
-                    "feeAcceptedAt": "2026-12-29T06:44:42.418Z",
-                    "seq": 81,
+                    "feeAcceptedAt": "2026-12-29T08:01:16.058Z",
+                    "seq": 133,
                     "orderId": null,
                     "source": "DIRECT",
                     "callStage": null,
@@ -1140,8 +1127,8 @@
                     "callEndedAt": null,
                     "entitlementId": null,
                     "notes": "تأجيل بطلب المريض",
-                    "createdAt": "2026-12-29T06:44:42.418Z",
-                    "updatedAt": "2026-12-29T06:44:42.501Z",
+                    "createdAt": "2026-12-29T08:01:16.058Z",
+                    "updatedAt": "2026-12-29T08:01:16.111Z",
                     "deletedAt": null
                   },
                   "meta": {}
@@ -1246,28 +1233,6 @@
           }
         ],
         "parameters": [
-          {
-            "name": "page",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "default": 1,
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 9007199254740991
-            }
-          },
-          {
-            "name": "pageSize",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "default": 20,
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 100
-            }
-          },
           {
             "name": "doctorId",
             "in": "query",
@@ -1615,73 +1580,73 @@
                 "example": {
                   "data": [
                     {
-                      "id": "cmy8bzlki00l9eeu7bnupxts2",
+                      "id": "v1a62ab42af76df",
                       "doctorId": "cmy5sdexk001ow2u7g4qcapfp",
-                      "patientId": "cmy5sdevi000uw2u7b4n8yy1w",
+                      "patientId": "v1-pvzwmaes",
                       "complexId": null,
                       "type": "IN_PERSON",
-                      "date": "2026-12-29T07:30:00.000Z",
-                      "time": "10:30",
-                      "status": "cancelled",
-                      "price": 25000,
-                      "feeAcceptedAt": "2026-12-29T06:34:35.634Z",
-                      "seq": 78,
+                      "date": "2026-12-28T10:26:17.804Z",
+                      "time": "10:00",
+                      "status": "completed",
+                      "price": null,
+                      "feeAcceptedAt": null,
+                      "seq": 126,
                       "orderId": null,
-                      "source": "DIRECT",
+                      "source": null,
                       "callStage": null,
                       "callStartedAt": null,
                       "callEndedAt": null,
                       "entitlementId": null,
-                      "notes": "تأجيل بطلب المريض",
-                      "createdAt": "2026-12-29T06:34:35.634Z",
-                      "updatedAt": "2026-12-29T06:34:35.686Z",
+                      "notes": null,
+                      "createdAt": "2026-12-29T10:26:17.804Z",
+                      "updatedAt": "2026-12-29T10:26:17.804Z",
                       "deletedAt": null,
                       "doctor": {
                         "userId": "cmy5sdeuz000lw2u7j2xt2104"
                       },
                       "order": null,
                       "patient": {
-                        "id": "cmy5sdevi000uw2u7b4n8yy1w",
-                        "name": "أحمد كاظم",
-                        "phone": "9647801000001"
+                        "id": "v1-pvzwmaes",
+                        "name": "فاحص ثامن اختبار",
+                        "phone": "9647604244953"
                       }
                     },
                     {
-                      "id": "cmy8by2vx00ceeeu7lljo112g",
+                      "id": "v1ac75f652ca0e9",
                       "doctorId": "cmy5sdexk001ow2u7g4qcapfp",
-                      "patientId": "cmy5sdevi000uw2u7b4n8yy1w",
+                      "patientId": "v1-n2txv6xu",
                       "complexId": null,
                       "type": "IN_PERSON",
-                      "date": "2026-12-29T07:30:00.000Z",
-                      "time": "10:30",
-                      "status": "cancelled",
-                      "price": 25000,
-                      "feeAcceptedAt": "2026-12-29T06:33:24.765Z",
-                      "seq": 75,
+                      "date": "2026-12-28T10:24:39.015Z",
+                      "time": "10:00",
+                      "status": "completed",
+                      "price": null,
+                      "feeAcceptedAt": null,
+                      "seq": 120,
                       "orderId": null,
-                      "source": "DIRECT",
+                      "source": null,
                       "callStage": null,
                       "callStartedAt": null,
                       "callEndedAt": null,
                       "entitlementId": null,
-                      "notes": "تأجيل بطلب المريض",
-                      "createdAt": "2026-12-29T06:33:24.765Z",
-                      "updatedAt": "2026-12-29T06:33:24.823Z",
+                      "notes": null,
+                      "createdAt": "2026-12-29T10:24:39.015Z",
+                      "updatedAt": "2026-12-29T10:24:39.015Z",
                       "deletedAt": null,
                       "doctor": {
                         "userId": "cmy5sdeuz000lw2u7j2xt2104"
                       },
                       "order": null,
                       "patient": {
-                        "id": "cmy5sdevi000uw2u7b4n8yy1w",
-                        "name": "أحمد كاظم",
-                        "phone": "9647801000001"
+                        "id": "v1-n2txv6xu",
+                        "name": "فاحص اثنان اختبار",
+                        "phone": "9647571247777"
                       }
                     }
                   ],
                   "meta": {
                     "page": {
-                      "nextCursor": "MjAyNi0xMi0yN1QxMTo0OTo1NS43NTBafHBoYV82",
+                      "nextCursor": "MjAyNi0xMi0yN1QxMzoyNTozMi40NTFafGNteTV2c2RrMzAyMHlpaHU3ZGowMW1tOTQ",
                       "hasMore": true,
                       "limit": 20
                     }
@@ -1985,26 +1950,26 @@
                       }
                     },
                     {
-                      "id": "cmy8am7sp005lynu7iw1kh8a7",
+                      "id": "cmy8d3ffj02aqpsu70ajsj452",
                       "doctorId": "cmy5sdexk001ow2u7g4qcapfp",
-                      "patientId": "cmy5sdevi000uw2u7b4n8yy1w",
+                      "patientId": "cmy5sdevl000yw2u7lx97sir1",
                       "complexId": null,
                       "type": "IN_PERSON",
-                      "date": "2026-12-29T07:00:00.000Z",
-                      "time": "10:00",
-                      "status": "cancelled",
-                      "price": 25000,
-                      "feeAcceptedAt": "2026-12-29T05:56:11.641Z",
-                      "seq": 69,
-                      "orderId": null,
+                      "date": "2026-12-29T09:05:34.938Z",
+                      "time": "09:05",
+                      "status": "completed",
+                      "price": 0,
+                      "feeAcceptedAt": "2026-12-29T07:05:33.971Z",
+                      "seq": 102,
+                      "orderId": "cmy8d3f9i02aopsu74ag4vjs9",
                       "source": "DIRECT",
                       "callStage": null,
                       "callStartedAt": null,
                       "callEndedAt": null,
                       "entitlementId": null,
-                      "notes": "تأجيل بطلب المريض",
-                      "createdAt": "2026-12-29T05:56:11.641Z",
-                      "updatedAt": "2026-12-29T05:56:11.731Z",
+                      "notes": null,
+                      "createdAt": "2026-12-29T07:05:33.919Z",
+                      "updatedAt": "2026-12-29T07:05:35.138Z",
                       "deletedAt": null,
                       "doctor": {
                         "userId": "cmy5sdeuz000lw2u7j2xt2104"
@@ -2899,11 +2864,11 @@
                       "status": "scheduled"
                     },
                     {
-                      "id": "cmy8am7sp005lynu7iw1kh8a7",
-                      "patientName": "أحمد كاظم",
-                      "time": "10:00",
+                      "id": "cmy8d3ffj02aqpsu70ajsj452",
+                      "patientName": "محمد الخفاجي",
+                      "time": "09:05",
                       "type": "IN_PERSON",
-                      "status": "cancelled"
+                      "status": "completed"
                     }
                   ],
                   "meta": {}
@@ -3531,11 +3496,11 @@
                 },
                 "example": {
                   "data": {
-                    "today": 42000,
-                    "month": 175950,
-                    "upcoming": 0,
-                    "balance": 355950,
-                    "owedToApp": 176812.5,
+                    "today": 73180,
+                    "month": 207130,
+                    "upcoming": 12375,
+                    "balance": 387130,
+                    "owedToApp": 233937.5,
                     "owedOther": 0,
                     "debts": [
                       {
@@ -4098,7 +4063,7 @@
                 },
                 "example": {
                   "data": {
-                    "id": "cmy8ccr7t011ieeu7hzlwpm4k"
+                    "id": "cmy8f35uw04hepsu7oqn253rm"
                   },
                   "meta": {}
                 }
@@ -4364,13 +4329,13 @@
                   "data": {
                     "offers": [
                       {
-                        "id": "cmy8ccr7t011ieeu7hzlwpm4k",
+                        "id": "cmy8f35uw04hepsu7oqn253rm",
                         "name": "خصم الشتاء",
                         "description": null,
                         "discountType": "PERCENTAGE",
                         "discountValue": 15,
-                        "startDate": "2026-12-29T06:44:49.465Z",
-                        "endDate": "2027-01-28T06:44:49.465Z",
+                        "startDate": "2026-12-29T08:01:20.736Z",
+                        "endDate": "2027-01-28T08:01:20.736Z",
                         "targetServices": [
                           "IN_PERSON_CONSULT"
                         ],
@@ -4380,8 +4345,8 @@
                         "isActive": true,
                         "status": "PENDING",
                         "reviewNote": null,
-                        "createdAt": "2026-12-29T06:44:49.481Z",
-                        "updatedAt": "2026-12-29T06:44:49.481Z"
+                        "createdAt": "2026-12-29T08:01:20.744Z",
+                        "updatedAt": "2026-12-29T08:01:20.744Z"
                       }
                     ],
                     "services": [
@@ -4503,7 +4468,8 @@
                   },
                   "discountValue": {
                     "type": "number",
-                    "exclusiveMinimum": 0
+                    "exclusiveMinimum": 0,
+                    "maximum": 1000000000
                   },
                   "serviceType": {
                     "type": "string"
@@ -4668,13 +4634,13 @@
                 },
                 "example": {
                   "data": {
-                    "id": "cmy8ccr7t011ieeu7hzlwpm4k",
+                    "id": "cmy8f35uw04hepsu7oqn253rm",
                     "name": "خصم الشتاء",
                     "description": null,
                     "discountType": "PERCENTAGE",
                     "discountValue": 15,
-                    "startDate": "2026-12-29T06:44:49.465Z",
-                    "endDate": "2027-01-28T06:44:49.465Z",
+                    "startDate": "2026-12-29T08:01:20.736Z",
+                    "endDate": "2027-01-28T08:01:20.736Z",
                     "targetServices": [
                       "IN_PERSON_CONSULT"
                     ],
@@ -4684,8 +4650,8 @@
                     "isActive": true,
                     "status": "PENDING",
                     "reviewNote": null,
-                    "createdAt": "2026-12-29T06:44:49.481Z",
-                    "updatedAt": "2026-12-29T06:44:49.481Z"
+                    "createdAt": "2026-12-29T08:01:20.744Z",
+                    "updatedAt": "2026-12-29T08:01:20.744Z"
                   },
                   "meta": {}
                 }
@@ -4880,25 +4846,25 @@
                 "example": {
                   "data": [
                     {
-                      "id": "cmy5sdevi000uw2u7b4n8yy1w",
-                      "name": "أحمد كاظم",
-                      "phone": "9647801000001",
-                      "address": "أربيل · الكرادة · شارع 62، قرب جامع الرحمن",
-                      "lastVisit": "2026-12-29T06:34:40.492Z",
-                      "lastOrderAt": "2026-12-29T06:34:41.887Z",
+                      "id": "cmy5sdevl000yw2u7lx97sir1",
+                      "name": "زبون هاتف FO",
+                      "phone": "9647805550101",
+                      "address": "بغداد · الكرادة · ش1",
+                      "lastVisit": "2026-12-29T07:07:50.628Z",
+                      "lastOrderAt": "2026-12-29T07:09:09.468Z",
                       "nextAppointment": null,
-                      "totalVisits": 123,
+                      "totalVisits": 19,
                       "status": "past"
                     },
                     {
-                      "id": "cmy5sdevl000yw2u7lx97sir1",
-                      "name": "مريض 100",
-                      "phone": "9647710000099",
+                      "id": "cmy5sdevi000uw2u7b4n8yy1w",
+                      "name": "أحمد كاظم",
+                      "phone": "9647801000001",
                       "address": "بغداد",
-                      "lastVisit": "2026-12-26T15:50:00.000Z",
-                      "lastOrderAt": "2026-12-27T10:09:00.000Z",
+                      "lastVisit": "2026-12-29T06:44:45.579Z",
+                      "lastOrderAt": "2026-12-29T07:08:21.718Z",
                       "nextAppointment": null,
-                      "totalVisits": 6,
+                      "totalVisits": 120,
                       "status": "past"
                     }
                   ],
@@ -5103,7 +5069,7 @@
                 },
                 "example": {
                   "data": {
-                    "id": "cmy8ccr38011eeeu7xhb2pibr"
+                    "id": "cmy8f35sg04hapsu73w0qt4b9"
                   },
                   "meta": {}
                 }
@@ -5330,7 +5296,7 @@
                     },
                     "products": [
                       {
-                        "id": "cmy8ccr38011eeeu7xhb2pibr",
+                        "id": "cmy8f35sg04hapsu73w0qt4b9",
                         "name": "ميزان حرارة رقمي",
                         "category": "أجهزة",
                         "description": null,
@@ -5338,11 +5304,11 @@
                         "imageUrl": null,
                         "inStock": true,
                         "requiresRx": false,
-                        "updatedAt": "2026-12-29T06:44:49.420Z",
+                        "updatedAt": "2026-12-29T08:01:20.708Z",
                         "hidden": true
                       },
                       {
-                        "id": "cmy5v58vs00xiihu7ylatdl25",
+                        "id": "cmy5v2mwq0063ihu7n7oyntrc",
                         "name": "ميزان حرارة رقمي",
                         "category": "أجهزة",
                         "description": null,
@@ -5350,7 +5316,7 @@
                         "imageUrl": null,
                         "inStock": true,
                         "requiresRx": false,
-                        "updatedAt": "2026-12-27T13:07:33.346Z",
+                        "updatedAt": "2026-12-27T13:05:32.302Z",
                         "hidden": true
                       }
                     ]
@@ -5557,7 +5523,7 @@
                 },
                 "example": {
                   "data": {
-                    "id": "cmy8ccr38011eeeu7xhb2pibr"
+                    "id": "cmy8f35sg04hapsu73w0qt4b9"
                   },
                   "meta": {}
                 }
@@ -5723,17 +5689,16 @@
                 "example": {
                   "data": [
                     {
-                      "id": "cmy8bzu8a00sjeeu7pcvtrmsv",
-                      "action": "تعديل منتج",
-                      "subject": "ميزان حرارة رقمي — صيدلية الرازي",
-                      "timestamp": "2026-12-29T06:34:46.858Z"
+                      "id": "cmy8f2x13048zpsu7wd3oyput",
+                      "action": "إرسال وصفة أو طلب",
+                      "subject": "وصفة طبية",
+                      "timestamp": "2026-12-29T08:01:09.303Z"
                     },
                     {
-                      "id": "cmy8bzu7i00sieeu7cxpkotl3",
-                      "action": "تعديل منتج",
-                      "subject": "ميزان حرارة رقمي — صيدلية الرازي",
-                      "details": "السعر: 7,500 ← 7,000",
-                      "timestamp": "2026-12-29T06:34:46.830Z"
+                      "id": "cmy8du3mt042mpsu78pov2m63",
+                      "action": "إرسال وصفة أو طلب",
+                      "subject": "وصفة طبية",
+                      "timestamp": "2026-12-29T07:26:18.341Z"
                     }
                   ],
                   "meta": {}
@@ -6278,7 +6243,7 @@
                       {
                         "key": "inPreparation",
                         "label": "قيد التجهيز",
-                        "value": 15,
+                        "value": 18,
                         "change": null,
                         "color": "yellow",
                         "icon": "loader",
@@ -6459,14 +6424,14 @@
                 "example": {
                   "data": [
                     {
-                      "id": "cmy8bzr9800pxeeu7knm3f3ps",
-                      "patientName": "أحمد كاظم",
-                      "requestType": "أشعة صدر",
-                      "appointmentDate": "بلا موعد",
-                      "status": "report_ready"
+                      "id": "cmy8dsxw103v9psu74m62mbm8",
+                      "patientName": "فاحص رابع",
+                      "requestType": "X-ray صدر",
+                      "appointmentDate": "30 كانون الأول 2026",
+                      "status": "scheduled"
                     },
                     {
-                      "id": "cmy8by7nn00h2eeu745yqsixa",
+                      "id": "cmy8ccop600yveeu7ujkgw202",
                       "patientName": "أحمد كاظم",
                       "requestType": "أشعة صدر",
                       "appointmentDate": "بلا موعد",
@@ -6927,7 +6892,7 @@
                               },
                               "contactPhone": {
                                 "type": "string",
-                                "maxLength": 20
+                                "maxLength": 32
                               },
                               "additionalServices": {
                                 "maxItems": 10,
@@ -7131,14 +7096,14 @@
                 "example": {
                   "data": [
                     {
-                      "id": "cmy8ccpky0108eeu7x6peu968",
-                      "orderNumber": "WR-0407",
+                      "id": "cmy8f35ep04g4psu7rj3j1j0e",
+                      "orderNumber": "WR-0719",
                       "patientName": "أحمد كاظم",
                       "patientPhone": "9647801000001",
                       "service": "نقل",
                       "serviceType": "TAXI",
-                      "address": "أربيل · الكرادة · شارع 62، قرب جامع الرحمن",
-                      "destination": "أربيل · المنصور · مستشفى اليرموك",
+                      "address": "OWN محافظة جديدة 086698 · الكرادة · شارع 62، قرب جامع الرحمن",
+                      "destination": "OWN محافظة جديدة 086698 · المنصور · مستشفى اليرموك",
                       "tripType": "ذهاب فقط",
                       "companionServices": null,
                       "notes": null,
@@ -7151,11 +7116,11 @@
                       "amount": 7500,
                       "currency": "IQD",
                       "prepaid": true,
-                      "requestedAt": "2026-12-29T06:44:47.362Z",
-                      "acceptedAt": "2026-12-29T06:44:47.791Z",
-                      "arrivedAt": "2026-12-29T06:44:48.362Z",
-                      "completedAt": "2026-12-29T06:44:48.644Z",
-                      "cashCollectedAt": "2026-12-29T06:44:48.644Z",
+                      "requestedAt": "2026-12-29T08:01:20.161Z",
+                      "acceptedAt": "2026-12-29T08:01:20.417Z",
+                      "arrivedAt": "2026-12-29T08:01:20.505Z",
+                      "completedAt": "2026-12-29T08:01:20.540Z",
+                      "cashCollectedAt": "2026-12-29T08:01:20.540Z",
                       "sender": {
                         "kind": "call_centre",
                         "label": "مركز الاتصال",
@@ -7166,35 +7131,35 @@
                       "next": null
                     },
                     {
-                      "id": "cmy8bzsnu00raeeu7l6uad5ne",
-                      "orderNumber": "WR-0395",
-                      "patientName": "أحمد كاظم",
-                      "patientPhone": "9647801000001",
-                      "service": "نقل",
-                      "serviceType": "TAXI",
-                      "address": "أربيل · الكرادة · شارع 62، قرب جامع الرحمن",
-                      "destination": "أربيل · المنصور · مستشفى اليرموك",
-                      "tripType": "ذهاب فقط",
+                      "id": "cmy8drzoh03pepsu7ul445wlk",
+                      "orderNumber": "WR-0660",
+                      "patientName": "فاحص اثنان اختبار",
+                      "patientPhone": "9647701234567",
+                      "service": "دواء مع توصيل",
+                      "serviceType": "MEDICINE_DELIVERY",
+                      "address": "بغداد · الكرخ · زقاق 9",
+                      "destination": null,
+                      "tripType": null,
                       "companionServices": null,
-                      "notes": null,
+                      "notes": "توصيل أدوية وصفة طبية بطلب المريض",
                       "intake": null,
                       "trip": {
                         "vehicleType": null,
                         "passengerCount": null,
                         "tripPlan": null
                       },
-                      "amount": 7500,
+                      "amount": 5000,
                       "currency": "IQD",
                       "prepaid": true,
-                      "requestedAt": "2026-12-29T06:34:44.826Z",
-                      "acceptedAt": "2026-12-29T06:34:45.534Z",
-                      "arrivedAt": "2026-12-29T06:34:46.031Z",
-                      "completedAt": "2026-12-29T06:34:46.206Z",
-                      "cashCollectedAt": "2026-12-29T06:34:46.206Z",
+                      "requestedAt": "2026-12-29T07:24:39.905Z",
+                      "acceptedAt": "2026-12-29T07:24:40.094Z",
+                      "arrivedAt": "2026-12-29T07:24:40.143Z",
+                      "completedAt": "2026-12-29T07:24:40.186Z",
+                      "cashCollectedAt": "2026-12-29T07:24:40.186Z",
                       "sender": {
                         "kind": "call_centre",
                         "label": "مركز الاتصال",
-                        "name": "حسام الراوي"
+                        "name": "زينب العبيدي"
                       },
                       "status": "COMPLETED",
                       "held": false,
@@ -7637,25 +7602,6 @@
                     "data": {
                       "type": "object",
                       "properties": {
-                        "_count": {
-                          "type": "object",
-                          "properties": {
-                            "users": {
-                              "type": "number"
-                            },
-                            "partners": {
-                              "type": "number"
-                            },
-                            "orders": {
-                              "type": "number"
-                            }
-                          },
-                          "required": [
-                            "users",
-                            "partners",
-                            "orders"
-                          ]
-                        },
                         "id": {
                           "type": "string"
                         },
@@ -7680,7 +7626,6 @@
                         }
                       },
                       "required": [
-                        "_count",
                         "id",
                         "updatedAt",
                         "name",
@@ -7704,16 +7649,13 @@
                 },
                 "example": {
                   "data": {
-                    "id": "cmy5sdeu30002w2u7c6nmlhqm",
-                    "name": "أربيل",
-                    "isActive": true,
-                    "areas": [],
-                    "updatedAt": "2026-12-27T11:49:55.419Z",
-                    "_count": {
-                      "partners": 0,
-                      "orders": 140,
-                      "users": 0
-                    }
+                    "id": "cmy8d6rtq02vwpsu7ganhildx",
+                    "name": "OWN محافظة جديدة 086698",
+                    "isActive": false,
+                    "areas": [
+                      "حي أ"
+                    ],
+                    "updatedAt": "2026-12-29T07:08:11.236Z"
                   },
                   "meta": {}
                 }
@@ -7897,6 +7839,20 @@
                 "example": {
                   "data": [
                     {
+                      "id": "cmy8d6rtq02vwpsu7ganhildx",
+                      "name": "OWN محافظة جديدة 086698",
+                      "isActive": false,
+                      "areas": [
+                        "حي أ"
+                      ],
+                      "updatedAt": "2026-12-29T07:08:11.236Z",
+                      "_count": {
+                        "partners": 0,
+                        "orders": 2,
+                        "users": 0
+                      }
+                    },
+                    {
                       "id": "cmy5sdeu30002w2u7c6nmlhqm",
                       "name": "أربيل",
                       "isActive": true,
@@ -7904,19 +7860,7 @@
                       "updatedAt": "2026-12-27T11:49:55.419Z",
                       "_count": {
                         "partners": 0,
-                        "orders": 140,
-                        "users": 0
-                      }
-                    },
-                    {
-                      "id": "cmy5sdeug000bw2u7hpgg3zvn",
-                      "name": "الأنبار",
-                      "isActive": true,
-                      "areas": [],
-                      "updatedAt": "2026-12-27T11:49:55.432Z",
-                      "_count": {
-                        "partners": 0,
-                        "orders": 24,
+                        "orders": 150,
                         "users": 0
                       }
                     }
@@ -8505,7 +8449,7 @@
                                   },
                                   "contactPhone": {
                                     "type": "string",
-                                    "maxLength": 20
+                                    "maxLength": 32
                                   },
                                   "additionalServices": {
                                     "maxItems": 10,
@@ -8552,6 +8496,9 @@
                               "lapsed",
                               null
                             ]
+                          },
+                          "resultMissing": {
+                            "type": "boolean"
                           },
                           "needsPharmacist": {
                             "type": "boolean"
@@ -8645,25 +8592,26 @@
                   "data": [
                     {
                       "sourceType": "order",
-                      "sourceId": "cmy8ccnje00vqeeu72zqwrlef",
+                      "sourceId": "cmy8f33c304bkpsu7sja2gtk0",
                       "partnerId": "cmy5sdewb0017w2u7duyj9tm2",
-                      "reference": "#WR-0399",
+                      "reference": "#WR-0711",
                       "title": "تحاليل مختبرية",
                       "patient": {
                         "id": "cmy5sdevi000uw2u7b4n8yy1w",
                         "name": "أحمد كاظم",
                         "phone": "9647801000001"
                       },
-                      "address": "أربيل · الكرادة · شارع 62، قرب جامع الرحمن",
+                      "address": "OWN محافظة جديدة 086698 · الكرادة · شارع 62، قرب جامع الرحمن",
                       "sender": {
                         "kind": "call_centre",
                         "label": "مركز الاتصال",
                         "name": "حسام الراوي"
                       },
-                      "arrivedAt": "2026-12-29T06:44:44.714Z",
+                      "arrivedAt": "2026-12-29T08:01:17.475Z",
                       "amount": 10000,
                       "currency": "IQD",
                       "linkedPrescriptions": 0,
+                      "resultMissing": false,
                       "note": null,
                       "request": {
                         "notes": null,
@@ -8672,11 +8620,11 @@
                       "blocked": null,
                       "needsPharmacist": false,
                       "refusalGoesTo": "call_centre",
-                      "key": "cmy8ccnn400vzeeu795c2lwmn",
-                      "workId": "cmy8ccnn400vzeeu795c2lwmn",
+                      "key": "cmy8f33h904btpsu7b0osng89",
+                      "workId": "cmy8f33h904btpsu7b0osng89",
                       "partnerName": null,
                       "stage": "received",
-                      "receivedAt": "2026-12-29T06:44:44.839Z",
+                      "receivedAt": "2026-12-29T08:01:17.652Z",
                       "preparedAt": null,
                       "sentAt": null,
                       "rejectedAt": null,
@@ -8685,31 +8633,32 @@
                       "canReject": false,
                       "undo": {
                         "allowed": true,
-                        "until": "2026-12-29T06:49:44.839Z",
+                        "until": "2026-12-29T08:06:17.652Z",
                         "reason": null
                       }
                     },
                     {
                       "sourceType": "order",
-                      "sourceId": "cmy8bzqe700p4eeu7jq6ca55u",
+                      "sourceId": "cmy8drz4r03oepsu7f703jfjk",
                       "partnerId": "cmy5sdewb0017w2u7duyj9tm2",
-                      "reference": "#WR-0391",
-                      "title": "تحاليل مختبرية",
+                      "reference": "#WR-0658",
+                      "title": "تحليل منزلي",
                       "patient": {
-                        "id": "cmy5sdevi000uw2u7b4n8yy1w",
-                        "name": "أحمد كاظم",
-                        "phone": "9647801000001"
+                        "id": "v1-3jopi7ar",
+                        "name": "غريب ثلاثة اختبار",
+                        "phone": "9647936058705"
                       },
-                      "address": "أربيل · الكرادة · شارع 62، قرب جامع الرحمن",
+                      "address": "بغداد · الكرخ · زقاق 9",
                       "sender": {
-                        "kind": "call_centre",
-                        "label": "مركز الاتصال",
-                        "name": "حسام الراوي"
+                        "kind": "patient",
+                        "label": "طلب مباشر من المريض",
+                        "name": null
                       },
-                      "arrivedAt": "2026-12-29T06:34:41.887Z",
-                      "amount": 10000,
+                      "arrivedAt": "2026-12-29T07:24:39.195Z",
+                      "amount": 20000,
                       "currency": "IQD",
                       "linkedPrescriptions": 0,
+                      "resultMissing": false,
                       "note": null,
                       "request": {
                         "notes": null,
@@ -8718,7 +8667,7 @@
                       "blocked": null,
                       "needsPharmacist": false,
                       "refusalGoesTo": "call_centre",
-                      "key": "cmy5sdewb0017w2u7duyj9tm2:order:cmy8bzqe700p4eeu7jq6ca55u",
+                      "key": "cmy5sdewb0017w2u7duyj9tm2:order:cmy8drz4r03oepsu7f703jfjk",
                       "workId": null,
                       "partnerName": null,
                       "stage": "new",
@@ -9118,8 +9067,8 @@
                 },
                 "example": {
                   "data": {
-                    "id": "cmy8ccoic00ybeeu7blkzzv1b",
-                    "orderId": "cmy8ccog200y2eeu7yb9zyktn",
+                    "id": "cmy8f34gi04e6psu7ozq0e4o8",
+                    "orderId": "cmy8f34cw04dwpsu7epkmzd42",
                     "labId": "cmy5sdewb0017w2u7duyj9tm2",
                     "nurseId": null,
                     "sampleType": "دم",
@@ -9128,8 +9077,8 @@
                       "CBC": "طبيعي",
                       "HbA1c": "5.4%"
                     },
-                    "createdAt": "2026-12-29T06:44:45.972Z",
-                    "updatedAt": "2026-12-29T06:44:46.052Z",
+                    "createdAt": "2026-12-29T08:01:18.930Z",
+                    "updatedAt": "2026-12-29T08:01:19.043Z",
                     "deletedAt": null,
                     "prescriptionId": null,
                     "order": {
@@ -9612,8 +9561,8 @@
                 "example": {
                   "data": [
                     {
-                      "id": "cmy8ccoic00ybeeu7blkzzv1b",
-                      "orderId": "cmy8ccog200y2eeu7yb9zyktn",
+                      "id": "cmy8f34gi04e6psu7ozq0e4o8",
+                      "orderId": "cmy8f34cw04dwpsu7epkmzd42",
                       "labId": "cmy5sdewb0017w2u7duyj9tm2",
                       "nurseId": null,
                       "sampleType": "دم",
@@ -9622,13 +9571,13 @@
                         "CBC": "طبيعي",
                         "HbA1c": "5.4%"
                       },
-                      "createdAt": "2026-12-29T06:44:45.972Z",
-                      "updatedAt": "2026-12-29T06:44:46.081Z",
+                      "createdAt": "2026-12-29T08:01:18.930Z",
+                      "updatedAt": "2026-12-29T08:01:19.080Z",
                       "deletedAt": null,
                       "prescriptionId": null,
                       "order": {
-                        "id": "cmy8ccog200y2eeu7yb9zyktn",
-                        "orderNumber": "WR-0403",
+                        "id": "cmy8f34cw04dwpsu7epkmzd42",
+                        "orderNumber": "WR-0715",
                         "patientName": "أحمد كاظم",
                         "patientPhone": "9647801000001",
                         "cancelled": false
@@ -9647,39 +9596,40 @@
                       "next": null
                     },
                     {
-                      "id": "cmy8bzqpa00pdeeu7m3ngse2w",
-                      "orderId": "cmy8bzqe700p4eeu7jq6ca55u",
+                      "id": "cmy8dvdbz0445psu7ydp3aj3b",
+                      "orderId": "cmy8dvd850441psu78b39bdy2",
                       "labId": "cmy5sdewb0017w2u7duyj9tm2",
                       "nurseId": null,
-                      "sampleType": "دم",
-                      "status": "sent_to_patient",
-                      "results": {
-                        "CBC": "طبيعي",
-                        "HbA1c": "5.4%"
-                      },
-                      "createdAt": "2026-12-29T06:34:42.286Z",
-                      "updatedAt": "2026-12-29T06:34:42.626Z",
+                      "sampleType": "CBC v1",
+                      "status": "received",
+                      "results": null,
+                      "createdAt": "2026-12-29T07:27:17.567Z",
+                      "updatedAt": "2026-12-29T07:27:17.567Z",
                       "deletedAt": null,
                       "prescriptionId": null,
                       "order": {
-                        "id": "cmy8bzqe700p4eeu7jq6ca55u",
-                        "orderNumber": "WR-0391",
-                        "patientName": "أحمد كاظم",
-                        "patientPhone": "9647801000001",
-                        "cancelled": false
+                        "id": "cmy8dvd850441psu78b39bdy2",
+                        "orderNumber": "WR-0686",
+                        "patientName": "فاحص تاسع اختبار",
+                        "patientPhone": "9647891762834",
+                        "cancelled": true
                       },
                       "request": null,
                       "patient": {
-                        "id": "cmy5sdevi000uw2u7b4n8yy1w",
-                        "name": "أحمد كاظم",
-                        "phone": "9647801000001"
+                        "id": "v1-uyi61pg0",
+                        "name": "فاحص تاسع اختبار",
+                        "phone": "9647891762834"
                       },
                       "provider": {
                         "id": "cmy5sdewb0017w2u7duyj9tm2",
                         "name": "مختبرات بغداد المركزية"
                       },
                       "doctorName": null,
-                      "next": null
+                      "next": {
+                        "key": "in_lab",
+                        "label": "وصلت المختبر",
+                        "blocked": null
+                      }
                     }
                   ],
                   "meta": {
@@ -9690,8 +9640,9 @@
                     },
                     "summary": {
                       "counts": {
-                        "received": 1,
-                        "sent_to_patient": 15,
+                        "received": 4,
+                        "sent_to_patient": 21,
+                        "in_lab": 1,
                         "ready": 1
                       }
                     }
@@ -9935,15 +9886,15 @@
                 },
                 "example": {
                   "data": {
-                    "id": "cmy8ccoic00ybeeu7blkzzv1b",
-                    "orderId": "cmy8ccog200y2eeu7yb9zyktn",
+                    "id": "cmy8f34gi04e6psu7ozq0e4o8",
+                    "orderId": "cmy8f34cw04dwpsu7epkmzd42",
                     "labId": "cmy5sdewb0017w2u7duyj9tm2",
                     "nurseId": null,
                     "sampleType": "دم",
                     "status": "received",
                     "results": null,
-                    "createdAt": "2026-12-29T06:44:45.972Z",
-                    "updatedAt": "2026-12-29T06:44:45.972Z",
+                    "createdAt": "2026-12-29T08:01:18.930Z",
+                    "updatedAt": "2026-12-29T08:01:18.930Z",
                     "deletedAt": null,
                     "prescriptionId": null
                   },
@@ -10367,6 +10318,16 @@
                     ],
                     "latestLabResults": [
                       {
+                        "id": "cmy8ccoic00ybeeu7blkzzv1b",
+                        "sampleType": "دم",
+                        "results": {
+                          "CBC": "طبيعي",
+                          "HbA1c": "5.4%"
+                        },
+                        "status": "sent_to_patient",
+                        "createdAt": "2026-12-29T06:44:45.972Z"
+                      },
+                      {
                         "id": "cmy8bzqpa00pdeeu7m3ngse2w",
                         "sampleType": "دم",
                         "results": {
@@ -10375,19 +10336,17 @@
                         },
                         "status": "sent_to_patient",
                         "createdAt": "2026-12-29T06:34:42.286Z"
-                      },
-                      {
-                        "id": "cmy8by7f500gieeu71irt3gvq",
-                        "sampleType": "دم",
-                        "results": {
-                          "CBC": "طبيعي",
-                          "HbA1c": "5.4%"
-                        },
-                        "status": "sent_to_patient",
-                        "createdAt": "2026-12-29T06:33:30.641Z"
                       }
                     ],
                     "latestRadiology": [
+                      {
+                        "id": "cmy8ccop600yveeu7ujkgw202",
+                        "requestType": "أشعة صدر",
+                        "report": "لا توجد آفة رئوية ظاهرة.",
+                        "images": [],
+                        "status": "report_ready",
+                        "createdAt": "2026-12-29T06:44:46.218Z"
+                      },
                       {
                         "id": "cmy8bzr9800pxeeu7knm3f3ps",
                         "requestType": "أشعة صدر",
@@ -10395,51 +10354,37 @@
                         "images": [],
                         "status": "report_ready",
                         "createdAt": "2026-12-29T06:34:43.004Z"
-                      },
-                      {
-                        "id": "cmy8by7nn00h2eeu745yqsixa",
-                        "requestType": "أشعة صدر",
-                        "report": "لا توجد آفة رئوية ظاهرة.",
-                        "images": [],
-                        "status": "report_ready",
-                        "createdAt": "2026-12-29T06:33:30.947Z"
                       }
                     ],
                     "previousPrescriptions": [
                       {
-                        "id": "cmy8ccg1o00t6eeu78cd5vfb5",
+                        "id": "cmy8d70yh02xwpsu7127fbm3g",
                         "medications": [
                           {
-                            "dose": "قرص",
-                            "form": "tablet",
-                            "name": "باراسيتامول 500 ملغ",
-                            "route": "كل 8 ساعات",
-                            "duration": "3 أيام"
-                          }
-                        ],
-                        "notes": null,
-                        "status": "new",
-                        "createdAt": "2026-12-29T06:44:35.004Z",
-                        "doctorName": "د. نور الشمري"
-                      },
-                      {
-                        "id": "cmy8bzn0s00mmeeu7g2qk5e14",
-                        "medications": [
-                          {
-                            "dose": "كبسولة أسبوعياً",
-                            "form": "capsule",
-                            "name": "فيتامين د 50000"
+                            "name": "Amoxil"
                           }
                         ],
                         "notes": null,
                         "status": "preparing",
-                        "createdAt": "2026-12-29T06:34:37.516Z",
+                        "createdAt": "2026-12-29T07:08:21.785Z",
+                        "doctorName": "د. نور الشمري"
+                      },
+                      {
+                        "id": "cmy8d6qrg02vbpsu7bwk26m5m",
+                        "medications": [
+                          {
+                            "name": "Amoxil"
+                          }
+                        ],
+                        "notes": null,
+                        "status": "preparing",
+                        "createdAt": "2026-12-29T07:08:08.593Z",
                         "doctorName": "د. نور الشمري"
                       }
                     ],
                     "treatingDoctorId": null,
                     "treatingDoctorName": null,
-                    "updatedAt": "2026-12-29T06:44:42.541Z"
+                    "updatedAt": "2026-12-29T08:01:16.167Z"
                   },
                   "meta": {}
                 }
@@ -10585,6 +10530,18 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "expectedUpdatedAt": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 },
                 "additionalProperties": false
@@ -10688,7 +10645,7 @@
                       "أملوديبين 5 ملغ"
                     ],
                     "treatingDoctorId": null,
-                    "updatedAt": "2026-12-29T06:44:42.541Z"
+                    "updatedAt": "2026-12-29T08:01:16.167Z"
                   },
                   "meta": {}
                 }
@@ -10875,15 +10832,15 @@
                 },
                 "example": {
                   "data": {
-                    "id": "cmy8ccibf00tseeu7j2crvjvr",
+                    "id": "cmy8f2zjf049kpsu7e9fw93gk",
                     "userId": "cmy5sdevi000uw2u7b4n8yy1w",
                     "title": "تم تسجيل طلبك",
-                    "body": "تمريض — #WR-0398",
+                    "body": "تمريض — #WR-0710",
                     "type": "order_update",
                     "channel": "IN_APP",
                     "isRead": true,
-                    "createdAt": "2026-12-29T06:44:37.947Z",
-                    "updatedAt": "2026-12-29T06:44:38.318Z"
+                    "createdAt": "2026-12-29T08:01:12.555Z",
+                    "updatedAt": "2026-12-29T08:01:12.951Z"
                   },
                   "meta": {}
                 }
@@ -11074,26 +11031,26 @@
                 "example": {
                   "data": [
                     {
-                      "id": "cmy8bzr8700pweeu772dkym16",
+                      "id": "cmy8dsxuv03v8psu7hzwuh30m",
                       "userId": "cmy5sdevf000sw2u703kmwvu3",
                       "title": "طلب جديد مسند إليك",
-                      "body": "أشعة — أحمد كاظم — #WR-0392",
+                      "body": "أشعة — فاحص رابع — #WR-0669",
                       "type": "order_update",
                       "channel": "IN_APP",
                       "isRead": false,
-                      "createdAt": "2026-12-29T06:34:42.967Z",
-                      "updatedAt": "2026-12-29T06:34:42.967Z"
+                      "createdAt": "2026-12-29T07:25:24.199Z",
+                      "updatedAt": "2026-12-29T07:25:24.199Z"
                     },
                     {
-                      "id": "cmy8bzplw00omeeu7olnu2niq",
+                      "id": "cmy8dsxsz03uzpsu7d7z4k6gr",
                       "userId": "cmy5sdevf000sw2u703kmwvu3",
-                      "title": "تحديث على إحالة",
-                      "body": "مختبرات بغداد المركزية — أحمد كاظم: مكتملة",
-                      "type": "referral_update",
+                      "title": "أُلغي طلب كان مسنداً إليك",
+                      "body": "أشعة — فاحص رابع — #WR-0668",
+                      "type": "order_update",
                       "channel": "IN_APP",
                       "isRead": false,
-                      "createdAt": "2026-12-29T06:34:40.868Z",
-                      "updatedAt": "2026-12-29T06:34:40.868Z"
+                      "createdAt": "2026-12-29T07:25:24.131Z",
+                      "updatedAt": "2026-12-29T07:25:24.131Z"
                     }
                   ],
                   "meta": {}
@@ -11304,7 +11261,7 @@
                       "code": "CREATED",
                       "title": "تم إنشاء الطلب",
                       "completed": true,
-                      "completedAt": "2026-12-29T06:44:46.385Z",
+                      "completedAt": "2026-12-29T08:01:19.512Z",
                       "completedBy": "cmy5sdeus000iw2u7x8tudhbq",
                       "description": null,
                       "applies": true
@@ -11314,7 +11271,7 @@
                       "code": "ACCEPTED",
                       "title": "تم قبول الطلب",
                       "completed": true,
-                      "completedAt": "2026-12-29T06:44:46.446Z",
+                      "completedAt": "2026-12-29T08:01:19.534Z",
                       "completedBy": "cmy5sdeus000iw2u7x8tudhbq",
                       "description": null,
                       "applies": true
@@ -12092,7 +12049,7 @@
                             },
                             "contactPhone": {
                               "type": "string",
-                              "maxLength": 20
+                              "maxLength": 32
                             },
                             "additionalServices": {
                               "maxItems": 10,
@@ -12570,8 +12527,8 @@
                 },
                 "example": {
                   "data": {
-                    "id": "cmy8ccpky0108eeu7x6peu968",
-                    "orderNumber": "WR-0407",
+                    "id": "cmy8f35ep04g4psu7rj3j1j0e",
+                    "orderNumber": "WR-0719",
                     "patientId": "cmy5sdevi000uw2u7b4n8yy1w",
                     "patientName": "أحمد كاظم",
                     "patientPhone": "9647801000001",
@@ -12579,12 +12536,12 @@
                     "status": "ASSIGNED",
                     "priority": "NORMAL",
                     "source": "DIRECT",
-                    "governorateId": "cmy5sdeu30002w2u7c6nmlhqm",
+                    "governorateId": "cmy8d6rtq02vwpsu7ganhildx",
                     "area": "الكرادة",
                     "address": "شارع 62، قرب جامع الرحمن",
                     "latitude": null,
                     "longitude": null,
-                    "destinationGovernorateId": "cmy5sdeu30002w2u7c6nmlhqm",
+                    "destinationGovernorateId": "cmy8d6rtq02vwpsu7ganhildx",
                     "destinationArea": "المنصور",
                     "destinationLandmark": "مستشفى اليرموك",
                     "tripType": "ONE_WAY",
@@ -12608,36 +12565,38 @@
                     "assignedDoctorId": null,
                     "referringPartnerId": null,
                     "operationsEmployeeId": null,
-                    "createdAt": "2026-12-29T06:44:47.362Z",
-                    "updatedAt": "2026-12-29T06:44:47.563Z",
+                    "createdAt": "2026-12-29T08:01:20.161Z",
+                    "updatedAt": "2026-12-29T08:01:20.233Z",
                     "deletedAt": null,
                     "governorate": {
-                      "id": "cmy5sdeu30002w2u7c6nmlhqm",
-                      "name": "أربيل",
-                      "isActive": true,
-                      "areas": [],
-                      "updatedAt": "2026-12-27T11:49:55.419Z"
+                      "id": "cmy8d6rtq02vwpsu7ganhildx",
+                      "name": "OWN محافظة جديدة 086698",
+                      "isActive": false,
+                      "areas": [
+                        "حي أ"
+                      ],
+                      "updatedAt": "2026-12-29T07:08:11.236Z"
                     },
                     "timeline": [
                       {
-                        "id": "cmy8ccpl20109eeu797zzgljy",
-                        "orderId": "cmy8ccpky0108eeu7x6peu968",
+                        "id": "cmy8f35eq04g5psu7vkhyvn8v",
+                        "orderId": "cmy8f35ep04g4psu7rj3j1j0e",
                         "step": 1,
                         "title": "تم إنشاء الطلب",
                         "description": null,
-                        "completedAt": "2026-12-29T06:44:47.361Z",
+                        "completedAt": "2026-12-29T08:01:20.160Z",
                         "completedBy": "cmy5sdeus000iw2u7x8tudhbq",
-                        "updatedAt": "2026-12-29T06:44:47.362Z"
+                        "updatedAt": "2026-12-29T08:01:20.161Z"
                       },
                       {
-                        "id": "cmy8ccpn6010beeu71eikil89",
-                        "orderId": "cmy8ccpky0108eeu7x6peu968",
+                        "id": "cmy8f35fc04g7psu75j8uun37",
+                        "orderId": "cmy8f35ep04g4psu7rj3j1j0e",
                         "step": 2,
                         "title": "تم قبول الطلب",
                         "description": null,
-                        "completedAt": "2026-12-29T06:44:47.442Z",
+                        "completedAt": "2026-12-29T08:01:20.184Z",
                         "completedBy": "cmy5sdeus000iw2u7x8tudhbq",
-                        "updatedAt": "2026-12-29T06:44:47.443Z"
+                        "updatedAt": "2026-12-29T08:01:20.184Z"
                       }
                     ],
                     "labSamples": [],
@@ -12735,28 +12694,6 @@
           }
         ],
         "parameters": [
-          {
-            "name": "page",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "default": 1,
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 9007199254740991
-            }
-          },
-          {
-            "name": "pageSize",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "default": 20,
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 100
-            }
-          },
           {
             "name": "status",
             "in": "query",
@@ -13119,7 +13056,7 @@
                               },
                               "contactPhone": {
                                 "type": "string",
-                                "maxLength": 20
+                                "maxLength": 32
                               },
                               "additionalServices": {
                                 "maxItems": 10,
@@ -13458,18 +13395,18 @@
                 "example": {
                   "data": [
                     {
-                      "id": "cmy5sdf2u003jw2u7cko423ws",
-                      "orderNumber": "ORD-2025-004",
-                      "patientId": "cmy5sdevk000xw2u777j7qaqr",
-                      "patientName": "زهراء حسين",
-                      "patientPhone": "07801000004",
-                      "serviceType": "MEDICINE_DELIVERY",
-                      "status": "IN_TRANSIT",
+                      "id": "cmy8d30rl024gpsu728v4sdnt",
+                      "orderNumber": "WR-0574",
+                      "patientId": "audpat-c",
+                      "patientName": "سارة عبد الحسين",
+                      "patientPhone": "9647811110003",
+                      "serviceType": "HOME_VISIT",
+                      "status": "CANCELLED",
                       "priority": "NORMAL",
-                      "source": "DIRECT",
-                      "governorateId": "cmy5sdetv0000w2u7z8gdx052",
-                      "area": "الأعظمية",
-                      "address": "قرب جامع أبي حنيفة",
+                      "source": "SANAD",
+                      "governorateId": "cmy5sdeu10001w2u7foxegslf",
+                      "area": "العشار",
+                      "address": "دار 1",
                       "latitude": null,
                       "longitude": null,
                       "destinationGovernorateId": null,
@@ -13481,41 +13418,52 @@
                       "entitlementId": null,
                       "cashCollectedById": null,
                       "cashCollectedAt": null,
-                      "subtotal": null,
-                      "discountTotal": null,
-                      "totalAmount": null,
+                      "subtotal": 40000,
+                      "discountTotal": 4000,
+                      "totalAmount": 36000,
                       "currency": "IQD",
                       "paymentMethod": "CASH",
-                      "paymentStatus": "PAID",
+                      "paymentStatus": "PENDING",
                       "notes": null,
                       "assignedNurseId": null,
                       "assignedDriverId": null,
                       "assignedLabId": null,
-                      "assignedPharmacyId": "cmy5sdewf001aw2u72mc44xvl",
+                      "assignedPharmacyId": null,
                       "assignedRadiologyId": null,
-                      "assignedDoctorId": null,
+                      "assignedDoctorId": "cmy5sdew50011w2u7n1incy5t",
                       "referringPartnerId": null,
                       "operationsEmployeeId": null,
-                      "createdAt": "2026-12-27T11:49:55.734Z",
-                      "updatedAt": "2026-12-27T11:49:55.734Z",
+                      "createdAt": "2026-12-29T07:05:14.913Z",
+                      "updatedAt": "2026-12-29T07:05:15.118Z",
                       "deletedAt": null,
                       "governorate": {
-                        "id": "cmy5sdetv0000w2u7z8gdx052",
-                        "name": "بغداد"
+                        "id": "cmy5sdeu10001w2u7foxegslf",
+                        "name": "البصرة"
                       },
-                      "timeline": [],
+                      "timeline": [
+                        {
+                          "id": "cmy8d30ro024hpsu76fn6a7f9",
+                          "orderId": "cmy8d30rl024gpsu728v4sdnt",
+                          "step": 1,
+                          "title": "تم إنشاء الطلب",
+                          "description": null,
+                          "completedAt": "2026-12-29T07:05:14.913Z",
+                          "completedBy": "audpat-c",
+                          "updatedAt": "2026-12-29T07:05:14.913Z"
+                        }
+                      ],
                       "appointment": null
                     },
                     {
-                      "id": "seed-ord-0094",
-                      "orderNumber": "WR-0094",
-                      "patientId": "cmy5sdevk000xw2u777j7qaqr",
-                      "patientName": "مريض 94",
-                      "patientPhone": "9647710000093",
-                      "serviceType": "MEDICINE_DELIVERY",
-                      "status": "ASSIGNED",
+                      "id": "cmy8d22u801m0psu7u9syj3ti",
+                      "orderNumber": "WR-0516",
+                      "patientId": "cmy5sdevl000yw2u7lx97sir1",
+                      "patientName": "محمد الخفاجي",
+                      "patientPhone": "9647805550101",
+                      "serviceType": "ONLINE_CONSULT",
+                      "status": "CANCELLED",
                       "priority": "NORMAL",
-                      "source": "SANAD",
+                      "source": "DIRECT",
                       "governorateId": "cmy5sdetv0000w2u7z8gdx052",
                       "area": null,
                       "address": null,
@@ -13530,23 +13478,23 @@
                       "entitlementId": null,
                       "cashCollectedById": null,
                       "cashCollectedAt": null,
-                      "subtotal": 4800,
+                      "subtotal": 15000,
                       "discountTotal": 0,
-                      "totalAmount": 4800,
+                      "totalAmount": 15000,
                       "currency": "IQD",
-                      "paymentMethod": "WALLET",
+                      "paymentMethod": "CASH",
                       "paymentStatus": "PENDING",
-                      "notes": null,
+                      "notes": "موعد مطلوب: 2027-01-11 16:30",
                       "assignedNurseId": null,
                       "assignedDriverId": null,
                       "assignedLabId": null,
-                      "assignedPharmacyId": "cmy5sdewf001aw2u72mc44xvl",
+                      "assignedPharmacyId": null,
                       "assignedRadiologyId": null,
-                      "assignedDoctorId": null,
+                      "assignedDoctorId": "cmy5sdew50011w2u7n1incy5t",
                       "referringPartnerId": null,
                       "operationsEmployeeId": null,
-                      "createdAt": "2026-12-27T09:01:00.000Z",
-                      "updatedAt": "2026-12-27T11:49:55.868Z",
+                      "createdAt": "2026-12-29T07:04:30.944Z",
+                      "updatedAt": "2026-12-29T07:04:34.266Z",
                       "deletedAt": null,
                       "governorate": {
                         "id": "cmy5sdetv0000w2u7z8gdx052",
@@ -13554,32 +13502,38 @@
                       },
                       "timeline": [
                         {
-                          "id": "cmy5sdf8h00ptw2u7u0t23345",
-                          "orderId": "seed-ord-0094",
+                          "id": "cmy8d22vi01m1psu79s6u407s",
+                          "orderId": "cmy8d22u801m0psu7u9syj3ti",
                           "step": 1,
                           "title": "تم إنشاء الطلب",
                           "description": null,
-                          "completedAt": "2026-12-27T09:01:00.000Z",
-                          "completedBy": null,
-                          "updatedAt": "2026-12-27T11:49:55.934Z"
+                          "completedAt": "2026-12-29T07:04:30.941Z",
+                          "completedBy": "cmy5sdeuw000jw2u7zug7zl9e",
+                          "updatedAt": "2026-12-29T07:04:30.944Z"
                         },
                         {
-                          "id": "cmy5sdf8h00puw2u7j368e9oh",
-                          "orderId": "seed-ord-0094",
+                          "id": "cmy8d24fq01mkpsu7gy5m08p6",
+                          "orderId": "cmy8d22u801m0psu7u9syj3ti",
                           "step": 2,
                           "title": "تم قبول الطلب",
                           "description": null,
-                          "completedAt": "2026-12-27T09:16:00.000Z",
-                          "completedBy": null,
-                          "updatedAt": "2026-12-27T11:49:55.934Z"
+                          "completedAt": "2026-12-29T07:04:33.014Z",
+                          "completedBy": "cmy5sdeuw000jw2u7zug7zl9e",
+                          "updatedAt": "2026-12-29T07:04:33.014Z"
                         }
                       ],
-                      "appointment": null
+                      "appointment": {
+                        "id": "cmy8d22vt01m2psu7oli48cl6",
+                        "date": "2027-01-11T13:30:00.000Z",
+                        "time": "16:30",
+                        "status": "cancelled",
+                        "type": "ONLINE"
+                      }
                     }
                   ],
                   "meta": {
                     "page": {
-                      "nextCursor": "MjAyNi0xMi0xNVQwNzozMTowMC4wMDBafHNlZWQtb3JkLTAwMDg",
+                      "nextCursor": "MjAyNi0xMi0yMVQxNTo0MzowMC4wMDBafHNlZWQtb3JkLTAwNTI",
                       "hasMore": true,
                       "limit": 20
                     }
@@ -13705,6 +13659,9 @@
                             "id",
                             "name"
                           ]
+                        },
+                        "hasReferrals": {
+                          "type": "boolean"
                         },
                         "id": {
                           "type": "string"
@@ -13882,6 +13839,7 @@
                       "required": [
                         "completedOrders",
                         "ownedComplex",
+                        "hasReferrals",
                         "id",
                         "phone",
                         "email",
@@ -13954,7 +13912,8 @@
                       "endDate": "2026-12-31T00:00:00.000Z",
                       "isActive": true
                     },
-                    "completedOrders": 22
+                    "completedOrders": 22,
+                    "hasReferrals": false
                   },
                   "meta": {}
                 }
@@ -14549,43 +14508,47 @@
                     ],
                     "prescriptions": [
                       {
-                        "id": "cmy8ccg1o00t6eeu78cd5vfb5",
-                        "kind": "PHARMACY",
-                        "details": {},
-                        "medications": [
-                          {
-                            "dose": "قرص",
-                            "form": "tablet",
-                            "name": "باراسيتامول 500 ملغ",
-                            "route": "كل 8 ساعات",
-                            "duration": "3 أيام"
-                          }
-                        ],
+                        "id": "cmy8d719g02y9psu7xy7xnhmf",
+                        "kind": "OTHER",
+                        "details": {
+                          "title": "ضماد",
+                          "service": "NURSING",
+                          "instructions": "يومي"
+                        },
+                        "medications": [],
                         "notes": null,
                         "status": "new",
-                        "createdAt": "2026-12-29T06:44:35.004Z",
+                        "createdAt": "2026-12-29T07:08:22.180Z",
                         "dispensedAt": null,
                         "pharmacistName": null
                       },
                       {
-                        "id": "cmy8bzn0s00mmeeu7g2qk5e14",
+                        "id": "cmy8d70yh02xwpsu7127fbm3g",
                         "kind": "PHARMACY",
                         "details": {},
                         "medications": [
                           {
-                            "dose": "كبسولة أسبوعياً",
-                            "form": "capsule",
-                            "name": "فيتامين د 50000"
+                            "name": "Amoxil"
                           }
                         ],
                         "notes": null,
                         "status": "preparing",
-                        "createdAt": "2026-12-29T06:34:37.516Z",
+                        "createdAt": "2026-12-29T07:08:21.785Z",
                         "dispensedAt": null,
                         "pharmacistName": null
                       }
                     ],
                     "labs": [
+                      {
+                        "id": "cmy8ccoic00ybeeu7blkzzv1b",
+                        "sampleType": "دم",
+                        "status": "sent_to_patient",
+                        "results": {
+                          "CBC": "طبيعي",
+                          "HbA1c": "5.4%"
+                        },
+                        "createdAt": "2026-12-29T06:44:45.972Z"
+                      },
                       {
                         "id": "cmy8bzqpa00pdeeu7m3ngse2w",
                         "sampleType": "دم",
@@ -14595,19 +14558,18 @@
                           "HbA1c": "5.4%"
                         },
                         "createdAt": "2026-12-29T06:34:42.286Z"
-                      },
-                      {
-                        "id": "cmy8by7f500gieeu71irt3gvq",
-                        "sampleType": "دم",
-                        "status": "sent_to_patient",
-                        "results": {
-                          "CBC": "طبيعي",
-                          "HbA1c": "5.4%"
-                        },
-                        "createdAt": "2026-12-29T06:33:30.641Z"
                       }
                     ],
                     "radiology": [
+                      {
+                        "id": "cmy8ccop600yveeu7ujkgw202",
+                        "requestType": "أشعة صدر",
+                        "status": "report_ready",
+                        "report": "لا توجد آفة رئوية ظاهرة.",
+                        "images": [],
+                        "appointmentDate": null,
+                        "createdAt": "2026-12-29T06:44:46.218Z"
+                      },
                       {
                         "id": "cmy8bzr9800pxeeu7knm3f3ps",
                         "requestType": "أشعة صدر",
@@ -14616,20 +14578,11 @@
                         "images": [],
                         "appointmentDate": null,
                         "createdAt": "2026-12-29T06:34:43.004Z"
-                      },
-                      {
-                        "id": "cmy8by7nn00h2eeu745yqsixa",
-                        "requestType": "أشعة صدر",
-                        "status": "report_ready",
-                        "report": "لا توجد آفة رئوية ظاهرة.",
-                        "images": [],
-                        "appointmentDate": null,
-                        "createdAt": "2026-12-29T06:33:30.947Z"
                       }
                     ],
                     "referrals": [
                       {
-                        "id": "cmy8bzpu200ozeeu7u7qrwlhj",
+                        "id": "cmy8ccod100xxeeu7sxgux0n0",
                         "title": "تحاليل قبل الصبغة",
                         "status": "cancelled",
                         "priority": "URGENT",
@@ -14643,11 +14596,11 @@
                           "type": "LAB"
                         },
                         "kind": "LAB",
-                        "createdAt": "2026-12-29T06:34:41.162Z",
-                        "number": "LAB-2026-00089"
+                        "createdAt": "2026-12-29T06:44:45.781Z",
+                        "number": "LAB-2026-00095"
                       },
                       {
-                        "id": "cmy8bzpqi00oveeu7vdqx97cb",
+                        "id": "cmy8ccoc000xteeu7qhxb3ggq",
                         "title": "مراجعة النتيجة",
                         "status": "sent",
                         "priority": "NORMAL",
@@ -14661,8 +14614,8 @@
                           "type": "DOCTOR"
                         },
                         "kind": "DOCTOR",
-                        "createdAt": "2026-12-29T06:34:41.034Z",
-                        "number": "REF-2026-00088"
+                        "createdAt": "2026-12-29T06:44:45.744Z",
+                        "number": "REF-2026-00094"
                       }
                     ],
                     "can": {
@@ -15601,7 +15554,7 @@
                 },
                 "example": {
                   "data": {
-                    "id": "cmy8ccnh300vkeeu72tk4vdnl",
+                    "id": "cmy8f339m04bepsu7qjabojt9",
                     "doctorId": "cmy5sdexk001ow2u7g4qcapfp",
                     "patientId": "cmy5sdevi000uw2u7b4n8yy1w",
                     "pharmacyId": "cmy5sdewf001aw2u72mc44xvl",
@@ -15620,16 +15573,16 @@
                     "recipientId": null,
                     "routeVia": "DIRECT",
                     "plannedRecipientId": null,
-                    "sentAt": "2026-12-29T06:44:44.621Z",
+                    "sentAt": "2026-12-29T08:01:17.380Z",
                     "cancelledAt": null,
                     "routedAt": null,
                     "routedById": null,
                     "dispensedAt": null,
                     "dispensedById": null,
                     "pharmacistName": null,
-                    "expiresAt": "2027-01-28T06:44:44.621Z",
-                    "createdAt": "2026-12-29T06:44:44.631Z",
-                    "updatedAt": "2026-12-29T06:44:44.658Z",
+                    "expiresAt": "2027-01-28T08:01:17.380Z",
+                    "createdAt": "2026-12-29T08:01:17.386Z",
+                    "updatedAt": "2026-12-29T08:01:17.415Z",
                     "deletedAt": null,
                     "wantsDelivery": false
                   },
@@ -15855,10 +15808,6 @@
                     "type": "string"
                   },
                   "pharmacyId": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "orderId": {
                     "type": "string",
                     "minLength": 1
                   }
@@ -16171,7 +16120,7 @@
                 },
                 "example": {
                   "data": {
-                    "id": "cmy8ccm4u00ufeeu72rynkh91",
+                    "id": "cmy8f32jp04a9psu7mtfr56s7",
                     "doctorId": "cmy5sdexk001ow2u7g4qcapfp",
                     "patientId": "cmy5sdevi000uw2u7b4n8yy1w",
                     "pharmacyId": null,
@@ -16200,8 +16149,8 @@
                     "dispensedById": null,
                     "pharmacistName": null,
                     "expiresAt": null,
-                    "createdAt": "2026-12-29T06:44:42.894Z",
-                    "updatedAt": "2026-12-29T06:44:42.915Z",
+                    "createdAt": "2026-12-29T08:01:16.453Z",
+                    "updatedAt": "2026-12-29T08:01:16.503Z",
                     "deletedAt": null,
                     "wantsDelivery": false
                   },
@@ -16792,7 +16741,7 @@
                 },
                 "example": {
                   "data": {
-                    "id": "cmy8ccnh300vkeeu72tk4vdnl",
+                    "id": "cmy8f339m04bepsu7qjabojt9",
                     "doctorId": "cmy5sdexk001ow2u7g4qcapfp",
                     "patientId": "cmy5sdevi000uw2u7b4n8yy1w",
                     "pharmacyId": "cmy5sdewf001aw2u72mc44xvl",
@@ -16811,16 +16760,16 @@
                     "recipientId": null,
                     "routeVia": "DIRECT",
                     "plannedRecipientId": null,
-                    "sentAt": "2026-12-29T06:44:44.621Z",
+                    "sentAt": "2026-12-29T08:01:17.380Z",
                     "cancelledAt": null,
                     "routedAt": null,
                     "routedById": null,
                     "dispensedAt": null,
                     "dispensedById": null,
                     "pharmacistName": null,
-                    "expiresAt": "2027-01-28T06:44:44.621Z",
-                    "createdAt": "2026-12-29T06:44:44.631Z",
-                    "updatedAt": "2026-12-29T06:44:44.658Z",
+                    "expiresAt": "2027-01-28T08:01:17.380Z",
+                    "createdAt": "2026-12-29T08:01:17.386Z",
+                    "updatedAt": "2026-12-29T08:01:17.415Z",
                     "deletedAt": null,
                     "wantsDelivery": false
                   },
@@ -17058,10 +17007,6 @@
                     "type": "string"
                   },
                   "pharmacyId": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "orderId": {
                     "type": "string",
                     "minLength": 1
                   }
@@ -17374,7 +17319,7 @@
                 },
                 "example": {
                   "data": {
-                    "id": "cmy8ccm4u00ufeeu72rynkh91",
+                    "id": "cmy8f32jp04a9psu7mtfr56s7",
                     "doctorId": "cmy5sdexk001ow2u7g4qcapfp",
                     "patientId": "cmy5sdevi000uw2u7b4n8yy1w",
                     "pharmacyId": null,
@@ -17395,16 +17340,16 @@
                     "recipientId": null,
                     "routeVia": "PATIENT",
                     "plannedRecipientId": null,
-                    "sentAt": "2026-12-29T06:44:42.954Z",
+                    "sentAt": "2026-12-29T08:01:16.561Z",
                     "cancelledAt": null,
                     "routedAt": null,
                     "routedById": null,
                     "dispensedAt": null,
                     "dispensedById": null,
                     "pharmacistName": null,
-                    "expiresAt": "2027-01-28T06:44:42.954Z",
-                    "createdAt": "2026-12-29T06:44:42.894Z",
-                    "updatedAt": "2026-12-29T06:44:42.962Z",
+                    "expiresAt": "2027-01-28T08:01:16.561Z",
+                    "createdAt": "2026-12-29T08:01:16.453Z",
+                    "updatedAt": "2026-12-29T08:01:16.565Z",
                     "deletedAt": null,
                     "wantsDelivery": false
                   },
@@ -17558,7 +17503,7 @@
                 },
                 "example": {
                   "data": {
-                    "url": "http://localhost:3006/shared/prescriptions/cmy8ccmdw00ukeeu7hfldyqus?e=1801118683389&c=bAF1mv29vfzf95uWIuFSUw",
+                    "url": "http://localhost:3006/shared/prescriptions/cmy8f32rr04aepsu7lvxhu59t?e=1801123276800&c=tXh0F7cJuIwVRTFaf-7Wbw",
                     "whatsappUrl": "https://wa.me/9647801000001?text=%D8%B7%D9%84%D8%A8%20%D8%AA%D8%AD%D8%A7%D9%84%D9%8A%D9%84%20%D9%85%D8%AE%D8%AA%D8%A8%D8%B1%D9%8A%D8%A9%20%E2%80%94%20%D8%A3%D8%…"
                   },
                   "meta": {}
@@ -17733,15 +17678,15 @@
                 "example": {
                   "data": [
                     {
-                      "id": "cmy5sdewf001aw2u72mc44xvl",
-                      "name": "صيدلية الرازي",
-                      "area": "بغداد · الأعظمية — شارع عمر بن عبد العزيز",
+                      "id": "cmy8cwitg0054psu7xkkxktbi",
+                      "name": "صيدلية التدقيق",
+                      "area": "بغداد · الكرادة",
                       "inComplex": false
                     },
                     {
-                      "id": "cmy5sdoci000l04u7q7bf3ctj",
-                      "name": "صيدلية الرازي الكبرى",
-                      "area": "بغداد · بغداد - اليرموك",
+                      "id": "cmy5sdewf001aw2u72mc44xvl",
+                      "name": "صيدلية الرازي",
+                      "area": "بغداد · الأعظمية — شارع عمر بن عبد العزيز",
                       "inComplex": false
                     }
                   ],
@@ -17993,6 +17938,25 @@
                               },
                               "patientPhone": {
                                 "type": "string"
+                              },
+                              "serviceType": {
+                                "type": "string",
+                                "enum": [
+                                  "RADIOLOGY",
+                                  "IN_PERSON_CONSULT",
+                                  "ONLINE_CONSULT",
+                                  "HOME_VISIT",
+                                  "HOME_BLOOD_DRAW",
+                                  "HOME_LAB_TEST",
+                                  "LAB_TEST",
+                                  "PHARMACY_DISPENSE",
+                                  "MEDICINE_DELIVERY",
+                                  "NURSING",
+                                  "PHYSIOTHERAPY",
+                                  "SURGERY",
+                                  "BLOOD_BANK",
+                                  "TAXI"
+                                ]
                               }
                             },
                             "required": [
@@ -18000,7 +17964,8 @@
                               "status",
                               "orderNumber",
                               "patientName",
-                              "patientPhone"
+                              "patientPhone",
+                              "serviceType"
                             ]
                           },
                           "doctor": {
@@ -18478,7 +18443,7 @@
                 "example": {
                   "data": [
                     {
-                      "id": "cmy8ccn1100uzeeu7oqxkq5pa",
+                      "id": "cmy8f32yw04atpsu7nsjsgqyp",
                       "doctorId": "cmy5sdexk001ow2u7g4qcapfp",
                       "patientId": "cmy5sdevi000uw2u7b4n8yy1w",
                       "pharmacyId": null,
@@ -18494,16 +18459,16 @@
                       "recipientId": null,
                       "routeVia": "CALL_CENTRE",
                       "plannedRecipientId": null,
-                      "sentAt": "2026-12-29T06:44:44.099Z",
-                      "cancelledAt": "2026-12-29T06:44:44.158Z",
+                      "sentAt": "2026-12-29T08:01:17.030Z",
+                      "cancelledAt": "2026-12-29T08:01:17.064Z",
                       "routedAt": null,
                       "routedById": null,
                       "dispensedAt": null,
                       "dispensedById": null,
                       "pharmacistName": null,
-                      "expiresAt": "2027-01-28T06:44:44.099Z",
-                      "createdAt": "2026-12-29T06:44:44.053Z",
-                      "updatedAt": "2026-12-29T06:44:44.163Z",
+                      "expiresAt": "2027-01-28T08:01:17.030Z",
+                      "createdAt": "2026-12-29T08:01:17.000Z",
+                      "updatedAt": "2026-12-29T08:01:17.068Z",
                       "deletedAt": null,
                       "wantsDelivery": false,
                       "order": null,
@@ -18526,7 +18491,7 @@
                       "next": null
                     },
                     {
-                      "id": "cmy8ccmqk00uueeu7nzl0txxq",
+                      "id": "cmy8f32wc04aopsu7p1gfjzdj",
                       "doctorId": "cmy5sdexk001ow2u7g4qcapfp",
                       "patientId": "cmy5sdevi000uw2u7b4n8yy1w",
                       "pharmacyId": null,
@@ -18542,16 +18507,16 @@
                       "recipientId": null,
                       "routeVia": "CALL_CENTRE",
                       "plannedRecipientId": null,
-                      "sentAt": "2026-12-29T06:44:43.778Z",
-                      "cancelledAt": "2026-12-29T06:44:44.024Z",
+                      "sentAt": "2026-12-29T08:01:16.943Z",
+                      "cancelledAt": "2026-12-29T08:01:16.977Z",
                       "routedAt": null,
                       "routedById": null,
                       "dispensedAt": null,
                       "dispensedById": null,
                       "pharmacistName": null,
-                      "expiresAt": "2027-01-28T06:44:43.778Z",
-                      "createdAt": "2026-12-29T06:44:43.676Z",
-                      "updatedAt": "2026-12-29T06:44:44.029Z",
+                      "expiresAt": "2027-01-28T08:01:16.943Z",
+                      "createdAt": "2026-12-29T08:01:16.908Z",
+                      "updatedAt": "2026-12-29T08:01:16.987Z",
                       "deletedAt": null,
                       "wantsDelivery": false,
                       "order": null,
@@ -18576,16 +18541,18 @@
                   ],
                   "meta": {
                     "page": {
-                      "nextCursor": "MjAyNi0xMi0yN1QxMzo0MTo0NS4yOTNafGNteTV3ZDg3aDAya2lpaHU3d3ZyZWdnNGU",
+                      "nextCursor": "MjAyNi0xMi0yOVQwNjozMzoyNS43MTRafGNteThieTNtYTAwY3JlZXU3ejA2NGowamg",
                       "hasMore": true,
                       "limit": 50
                     },
                     "summary": {
                       "counts": {
-                        "preparing": 15,
-                        "cancelled": 80,
-                        "delivered": 15,
-                        "new": 32
+                        "draft": 2,
+                        "preparing": 20,
+                        "cancelled": 87,
+                        "delivered": 17,
+                        "ready": 2,
+                        "new": 42
                       }
                     }
                   }
@@ -18800,10 +18767,6 @@
                     "type": "string"
                   },
                   "pharmacyId": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "orderId": {
                     "type": "string",
                     "minLength": 1
                   }
@@ -19116,9 +19079,9 @@
                 },
                 "example": {
                   "data": {
-                    "id": "cmy8ccg1o00t6eeu78cd5vfb5",
+                    "id": "cmy8f2x10048ypsu7jxqaw3lj",
                     "doctorId": "cmy5sdexk001ow2u7g4qcapfp",
-                    "patientId": "cmy5sdevi000uw2u7b4n8yy1w",
+                    "patientId": "cmy5sdevl000yw2u7lx97sir1",
                     "pharmacyId": null,
                     "orderId": null,
                     "medications": [
@@ -19137,16 +19100,16 @@
                     "recipientId": null,
                     "routeVia": "PATIENT",
                     "plannedRecipientId": null,
-                    "sentAt": "2026-12-29T06:44:34.974Z",
+                    "sentAt": "2026-12-29T08:01:09.283Z",
                     "cancelledAt": null,
                     "routedAt": null,
                     "routedById": null,
                     "dispensedAt": null,
                     "dispensedById": null,
                     "pharmacistName": null,
-                    "expiresAt": "2027-01-28T06:44:34.974Z",
-                    "createdAt": "2026-12-29T06:44:35.004Z",
-                    "updatedAt": "2026-12-29T06:44:35.004Z",
+                    "expiresAt": "2027-01-28T08:01:09.283Z",
+                    "createdAt": "2026-12-29T08:01:09.300Z",
+                    "updatedAt": "2026-12-29T08:01:09.300Z",
                     "deletedAt": null,
                     "wantsDelivery": false
                   },
@@ -19482,39 +19445,39 @@
                 "example": {
                   "data": [
                     {
-                      "id": "cmy5sdnp8002pz0u7hlyjmcti",
-                      "partnerId": "cmy5sdnp7002nz0u7ltq9qgg4",
-                      "name": "د. يوسف البياتي",
-                      "specialty": "التلطيف",
-                      "specialtyId": "palliative-care",
+                      "id": "cmy8d4ug002iypsu74fxm58xd",
+                      "partnerId": "cmy8d4ufs02ivpsu7mq9krx87",
+                      "name": "د. عضو موبايل",
+                      "specialty": "طب عام",
+                      "specialtyId": "general-medicine",
                       "rating": 0,
                       "completedTasks": 0,
                       "location": "بغداد",
-                      "clinic": "مركز الرعاية",
-                      "phone": "+9647730000013",
-                      "price": "25000",
-                      "fee": 25000,
+                      "clinic": "شارع التجربة",
+                      "phone": "+9647811100022",
+                      "price": "30000",
+                      "fee": 30000,
                       "isAvailable": true,
-                      "experience": "16",
+                      "experience": "3",
                       "gender": "male",
                       "image": null
                     },
                     {
-                      "id": "cmy5sdnp4002hz0u7f3c2fhww",
-                      "partnerId": "cmy5sdnp2002fz0u7n2iditf3",
-                      "name": "د. سارة القيسي",
-                      "specialty": "التغذية",
-                      "specialtyId": "nutrition",
+                      "id": "cmy8d4thz02inpsu7xrn5c3fq",
+                      "partnerId": "cmy8d4thi02ikpsu71d7cq7y3",
+                      "name": "د. مالك موبايل",
+                      "specialty": "طب عام",
+                      "specialtyId": "general-medicine",
                       "rating": 0,
                       "completedTasks": 0,
                       "location": "بغداد",
-                      "clinic": "مركز التغذية",
-                      "phone": "+9647730000012",
+                      "clinic": "شارع التجربة",
+                      "phone": "+9647811100021",
                       "price": "25000",
                       "fee": 25000,
                       "isAvailable": true,
-                      "experience": "6",
-                      "gender": "female",
+                      "experience": "3",
+                      "gender": "male",
                       "image": null
                     }
                   ],
@@ -20295,6 +20258,41 @@
                                 "SURGERY"
                               ]
                             },
+                            "appointmentStatus": {
+                              "type": "object",
+                              "properties": {
+                                "scheduled": {
+                                  "type": "string",
+                                  "enum": [
+                                    "مجدول"
+                                  ]
+                                },
+                                "completed": {
+                                  "type": "string",
+                                  "enum": [
+                                    "مكتمل"
+                                  ]
+                                },
+                                "cancelled": {
+                                  "type": "string",
+                                  "enum": [
+                                    "ملغي"
+                                  ]
+                                },
+                                "no_show": {
+                                  "type": "string",
+                                  "enum": [
+                                    "لم يحضر"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "scheduled",
+                                "completed",
+                                "cancelled",
+                                "no_show"
+                              ]
+                            },
                             "orderStatus": {
                               "type": "object",
                               "properties": {
@@ -20783,6 +20781,62 @@
                                 "REACTIVATED"
                               ]
                             },
+                            "reviewStatus": {
+                              "type": "object",
+                              "properties": {
+                                "PENDING": {
+                                  "type": "string",
+                                  "enum": [
+                                    "بانتظار موافقة الإدارة"
+                                  ]
+                                },
+                                "APPROVED": {
+                                  "type": "string",
+                                  "enum": [
+                                    "معتمد"
+                                  ]
+                                },
+                                "REJECTED": {
+                                  "type": "string",
+                                  "enum": [
+                                    "مرفوض"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "PENDING",
+                                "APPROVED",
+                                "REJECTED"
+                              ]
+                            },
+                            "patientVisit": {
+                              "type": "object",
+                              "properties": {
+                                "scheduled": {
+                                  "type": "string",
+                                  "enum": [
+                                    "لديه موعد قادم"
+                                  ]
+                                },
+                                "past": {
+                                  "type": "string",
+                                  "enum": [
+                                    "زيارة سابقة"
+                                  ]
+                                },
+                                "new": {
+                                  "type": "string",
+                                  "enum": [
+                                    "جديد"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "scheduled",
+                                "past",
+                                "new"
+                              ]
+                            },
                             "bloodType": {
                               "type": "object",
                               "properties": {
@@ -20952,6 +21006,12 @@
                             "prescriptionStatus": {
                               "type": "object",
                               "properties": {
+                                "draft": {
+                                  "type": "string",
+                                  "enum": [
+                                    "مسودة"
+                                  ]
+                                },
                                 "new": {
                                   "type": "string",
                                   "enum": [
@@ -20981,14 +21041,22 @@
                                   "enum": [
                                     "المرتجعات"
                                   ]
+                                },
+                                "cancelled": {
+                                  "type": "string",
+                                  "enum": [
+                                    "ملغاة"
+                                  ]
                                 }
                               },
                               "required": [
+                                "draft",
                                 "new",
                                 "preparing",
                                 "ready",
                                 "delivered",
-                                "returned"
+                                "returned",
+                                "cancelled"
                               ]
                             },
                             "patientPaperState": {
@@ -21385,6 +21453,7 @@
                           "required": [
                             "serviceType",
                             "appointmentType",
+                            "appointmentStatus",
                             "orderStatus",
                             "orderStep",
                             "orderPriority",
@@ -21398,6 +21467,8 @@
                             "partnerType",
                             "partnerStatus",
                             "serviceStatus",
+                            "reviewStatus",
+                            "patientVisit",
                             "bloodType",
                             "bloodRequestStatus",
                             "benefitState",
@@ -21589,6 +21660,12 @@
                         "HOME_VISIT": "زيارة منزلية",
                         "SURGERY": "عملية"
                       },
+                      "appointmentStatus": {
+                        "scheduled": "مجدول",
+                        "completed": "مكتمل",
+                        "cancelled": "ملغي",
+                        "no_show": "لم يحضر"
+                      },
                       "orderStatus": {
                         "NEW": "جديد",
                         "ACCEPTED": "مقبول",
@@ -21681,6 +21758,16 @@
                         "PAUSED": "متوقفة مؤقتاً",
                         "REACTIVATED": "أُعيد تفعيلها"
                       },
+                      "reviewStatus": {
+                        "PENDING": "بانتظار موافقة الإدارة",
+                        "APPROVED": "معتمد",
+                        "REJECTED": "مرفوض"
+                      },
+                      "patientVisit": {
+                        "scheduled": "لديه موعد قادم",
+                        "past": "زيارة سابقة",
+                        "new": "جديد"
+                      },
                       "bloodType": {
                         "A_POS": "A+",
                         "A_NEG": "A−",
@@ -21722,11 +21809,13 @@
                         "NONE": "للمريض فقط"
                       },
                       "prescriptionStatus": {
+                        "draft": "مسودة",
                         "new": "الوصفة استلمت",
                         "preparing": "قيد التجهيز",
                         "ready": "جاهزة للتوصيل",
                         "delivered": "تم التوصيل",
-                        "returned": "المرتجعات"
+                        "returned": "المرتجعات",
+                        "cancelled": "ملغاة"
                       },
                       "patientPaperState": {
                         "cancelled": "ألغاها الطبيب",
@@ -21738,7 +21827,8 @@
                         "received": "قيد التجهيز",
                         "prepared": "جاهزة",
                         "sent": "مكتملة",
-                        "rejected": "اعتذرت الجهة — تابع مع طبيبك"
+                        "rejected": "اعتذرت الجهة — تابع مع طبيبك",
+                        "choose_again": "اعتذرت الصيدلية — اختر أخرى"
                       },
                       "medicationForm": {
                         "tablet": "أقراص",
@@ -21897,7 +21987,8 @@
                       "prescription": "/prescriptions",
                       "prescription_new": "/prescriptions",
                       "prescription_update": "/prescriptions",
-                      "blood_bank": "/services/blood-bank"
+                      "blood_bank": "/services/blood-bank",
+                      "offer": "/dashboard/offers"
                     }
                   },
                   "meta": {}
@@ -22286,8 +22377,8 @@
                 },
                 "example": {
                   "data": {
-                    "id": "cmy8ccop600yveeu7ujkgw202",
-                    "orderId": "cmy8ccomn00ymeeu7jyyl8evx",
+                    "id": "cmy8f34pr04erpsu72ri6fpa9",
+                    "orderId": "cmy8f34mh04ehpsu73jvkw4xc",
                     "centerId": "cmy5sdewz001kw2u74d9ksh4a",
                     "requestType": "أشعة صدر",
                     "equipmentType": null,
@@ -22295,8 +22386,8 @@
                     "status": "report_ready",
                     "report": "لا توجد آفة رئوية ظاهرة.",
                     "images": [],
-                    "createdAt": "2026-12-29T06:44:46.218Z",
-                    "updatedAt": "2026-12-29T06:44:46.280Z",
+                    "createdAt": "2026-12-29T08:01:19.263Z",
+                    "updatedAt": "2026-12-29T08:01:19.356Z",
                     "deletedAt": null,
                     "prescriptionId": null,
                     "order": {
@@ -22775,8 +22866,8 @@
                 "example": {
                   "data": [
                     {
-                      "id": "cmy8ccop600yveeu7ujkgw202",
-                      "orderId": "cmy8ccomn00ymeeu7jyyl8evx",
+                      "id": "cmy8f34pr04erpsu72ri6fpa9",
+                      "orderId": "cmy8f34mh04ehpsu73jvkw4xc",
                       "centerId": "cmy5sdewz001kw2u74d9ksh4a",
                       "requestType": "أشعة صدر",
                       "equipmentType": null,
@@ -22784,13 +22875,13 @@
                       "status": "report_ready",
                       "report": "لا توجد آفة رئوية ظاهرة.",
                       "images": [],
-                      "createdAt": "2026-12-29T06:44:46.218Z",
-                      "updatedAt": "2026-12-29T06:44:46.280Z",
+                      "createdAt": "2026-12-29T08:01:19.263Z",
+                      "updatedAt": "2026-12-29T08:01:19.356Z",
                       "deletedAt": null,
                       "prescriptionId": null,
                       "order": {
-                        "id": "cmy8ccomn00ymeeu7jyyl8evx",
-                        "orderNumber": "WR-0404",
+                        "id": "cmy8f34mh04ehpsu73jvkw4xc",
+                        "orderNumber": "WR-0716",
                         "patientName": "أحمد كاظم",
                         "patientPhone": "9647801000001",
                         "cancelled": false
@@ -22813,31 +22904,31 @@
                       }
                     },
                     {
-                      "id": "cmy8bzr9800pxeeu7knm3f3ps",
-                      "orderId": "cmy8bzr1u00poeeu70bp56ug7",
+                      "id": "cmy8dsxw103v9psu74m62mbm8",
+                      "orderId": "cmy8dsxt803v0psu735wmdlyv",
                       "centerId": "cmy5sdewz001kw2u74d9ksh4a",
-                      "requestType": "أشعة صدر",
+                      "requestType": "X-ray صدر",
                       "equipmentType": null,
-                      "appointmentDate": null,
-                      "status": "report_ready",
-                      "report": "لا توجد آفة رئوية ظاهرة.",
+                      "appointmentDate": "2026-12-30T07:25:24.201Z",
+                      "status": "scheduled",
+                      "report": null,
                       "images": [],
-                      "createdAt": "2026-12-29T06:34:43.004Z",
-                      "updatedAt": "2026-12-29T06:34:43.113Z",
+                      "createdAt": "2026-12-29T07:25:24.241Z",
+                      "updatedAt": "2026-12-29T07:25:24.241Z",
                       "deletedAt": null,
                       "prescriptionId": null,
                       "order": {
-                        "id": "cmy8bzr1u00poeeu70bp56ug7",
-                        "orderNumber": "WR-0392",
-                        "patientName": "أحمد كاظم",
-                        "patientPhone": "9647801000001",
-                        "cancelled": false
+                        "id": "cmy8dsxt803v0psu735wmdlyv",
+                        "orderNumber": "WR-0669",
+                        "patientName": "فاحص رابع",
+                        "patientPhone": "9647701234567",
+                        "cancelled": true
                       },
                       "request": null,
                       "patient": {
-                        "id": "cmy5sdevi000uw2u7b4n8yy1w",
-                        "name": "أحمد كاظم",
-                        "phone": "9647801000001"
+                        "id": "v1-8wcfzzs6",
+                        "name": "فاحص رابع",
+                        "phone": "9647701234567"
                       },
                       "provider": {
                         "id": "cmy5sdewz001kw2u74d9ksh4a",
@@ -22845,8 +22936,8 @@
                       },
                       "doctorName": null,
                       "next": {
-                        "key": "sent_to_doctor",
-                        "label": "أُرسلت للمريض",
+                        "key": "imaged",
+                        "label": "تم التصوير",
                         "blocked": null
                       }
                     }
@@ -22860,8 +22951,8 @@
                     "summary": {
                       "counts": {
                         "imaged": 1,
-                        "scheduled": 1,
-                        "report_ready": 16
+                        "scheduled": 2,
+                        "report_ready": 17
                       }
                     }
                   }
@@ -23108,8 +23199,8 @@
                 },
                 "example": {
                   "data": {
-                    "id": "cmy8ccop600yveeu7ujkgw202",
-                    "orderId": "cmy8ccomn00ymeeu7jyyl8evx",
+                    "id": "cmy8f34pr04erpsu72ri6fpa9",
+                    "orderId": "cmy8f34mh04ehpsu73jvkw4xc",
                     "centerId": "cmy5sdewz001kw2u74d9ksh4a",
                     "requestType": "أشعة صدر",
                     "equipmentType": null,
@@ -23117,8 +23208,8 @@
                     "status": "scheduled",
                     "report": null,
                     "images": [],
-                    "createdAt": "2026-12-29T06:44:46.218Z",
-                    "updatedAt": "2026-12-29T06:44:46.218Z",
+                    "createdAt": "2026-12-29T08:01:19.263Z",
+                    "updatedAt": "2026-12-29T08:01:19.263Z",
                     "deletedAt": null,
                     "prescriptionId": null
                   },
@@ -23978,7 +24069,7 @@
                 },
                 "example": {
                   "data": {
-                    "id": "cmy8ccnvk00waeeu7kvyjbrsj",
+                    "id": "cmy8f33rl04c4psu7yz4ig5oi",
                     "complexId": "cmy5sdex4001mw2u75sxlcgbf",
                     "fromPartnerId": "cmy5sdewb0017w2u7duyj9tm2",
                     "toPartnerId": "cmy5sdewz001kw2u74d9ksh4a",
@@ -23986,21 +24077,21 @@
                     "patientName": "أحمد كاظم",
                     "patientPhone": "9647801000001",
                     "kind": "RADIOLOGY",
-                    "seq": 90,
+                    "seq": 126,
                     "priority": "URGENT",
-                    "expiresAt": "2027-01-28T06:44:45.151Z",
+                    "expiresAt": "2027-01-28T08:01:18.031Z",
                     "serviceType": "RADIOLOGY",
                     "title": "أشعة صدر",
                     "description": null,
                     "status": "completed",
                     "resultSummary": "ضمن الحدود الطبيعية",
                     "attachments": [],
-                    "respondedAt": "2026-12-29T06:44:45.303Z",
+                    "respondedAt": "2026-12-29T08:01:18.197Z",
                     "respondedById": "cmy5sdevf000sw2u703kmwvu3",
-                    "orderId": "cmy8ccnx400wfeeu7a8t8nila",
+                    "orderId": "cmy8f33u504c9psu7ib8njemu",
                     "parentId": null,
-                    "createdAt": "2026-12-29T06:44:45.152Z",
-                    "updatedAt": "2026-12-29T06:44:45.305Z",
+                    "createdAt": "2026-12-29T08:01:18.033Z",
+                    "updatedAt": "2026-12-29T08:01:18.199Z",
                     "fromPartner": {
                       "id": "cmy5sdewb0017w2u7duyj9tm2",
                       "name": "مختبرات بغداد المركزية",
@@ -24027,22 +24118,22 @@
                     },
                     "events": [
                       {
-                        "id": "cmy8ccnvm00wbeeu7bovbsgyq",
+                        "id": "cmy8f33rn04c5psu7rvw2nrnk",
                         "status": "sent",
-                        "at": "2026-12-29T06:44:45.152Z",
+                        "at": "2026-12-29T08:01:18.033Z",
                         "byUserId": "cmy5sdev2000mw2u7vhzzkwhc",
                         "note": null
                       },
                       {
-                        "id": "cmy8ccnwx00wdeeu7nc0deyxk",
+                        "id": "cmy8f33u004c7psu7bhuvzo8k",
                         "status": "received",
-                        "at": "2026-12-29T06:44:45.201Z",
+                        "at": "2026-12-29T08:01:18.120Z",
                         "byUserId": "cmy5sdevf000sw2u703kmwvu3",
                         "note": null
                       }
                     ],
-                    "referenceNumber": "RAD-2026-00090",
-                    "verifyUrl": "http://localhost:3000/verify/RAD-2026-00090?c=0HfoJuhvUIM42OvpKyh1bA",
+                    "referenceNumber": "RAD-2026-00126",
+                    "verifyUrl": "http://localhost:3000/verify/RAD-2026-00126?c=bXR4G2DomPXivOtgmzdCCw",
                     "clinical": {
                       "examTypes": [
                         "XRAY:chest"
@@ -24982,7 +25073,7 @@
                 },
                 "example": {
                   "data": {
-                    "id": "cmy8ccnvk00waeeu7kvyjbrsj",
+                    "id": "cmy8f33rl04c4psu7yz4ig5oi",
                     "complexId": "cmy5sdex4001mw2u75sxlcgbf",
                     "fromPartnerId": "cmy5sdewb0017w2u7duyj9tm2",
                     "toPartnerId": "cmy5sdewz001kw2u74d9ksh4a",
@@ -24990,21 +25081,21 @@
                     "patientName": "أحمد كاظم",
                     "patientPhone": "9647801000001",
                     "kind": "RADIOLOGY",
-                    "seq": 90,
+                    "seq": 126,
                     "priority": "URGENT",
-                    "expiresAt": "2027-01-28T06:44:45.151Z",
+                    "expiresAt": "2027-01-28T08:01:18.031Z",
                     "serviceType": "RADIOLOGY",
                     "title": "أشعة صدر",
                     "description": null,
                     "status": "completed",
                     "resultSummary": "ضمن الحدود الطبيعية",
                     "attachments": [],
-                    "respondedAt": "2026-12-29T06:44:45.303Z",
+                    "respondedAt": "2026-12-29T08:01:18.197Z",
                     "respondedById": "cmy5sdevf000sw2u703kmwvu3",
-                    "orderId": "cmy8ccnx400wfeeu7a8t8nila",
+                    "orderId": "cmy8f33u504c9psu7ib8njemu",
                     "parentId": null,
-                    "createdAt": "2026-12-29T06:44:45.152Z",
-                    "updatedAt": "2026-12-29T06:44:45.305Z",
+                    "createdAt": "2026-12-29T08:01:18.033Z",
+                    "updatedAt": "2026-12-29T08:01:18.199Z",
                     "fromPartner": {
                       "id": "cmy5sdewb0017w2u7duyj9tm2",
                       "name": "مختبرات بغداد المركزية",
@@ -25031,22 +25122,22 @@
                     },
                     "events": [
                       {
-                        "id": "cmy8ccnvm00wbeeu7bovbsgyq",
+                        "id": "cmy8f33rn04c5psu7rvw2nrnk",
                         "status": "sent",
-                        "at": "2026-12-29T06:44:45.152Z",
+                        "at": "2026-12-29T08:01:18.033Z",
                         "byUserId": "cmy5sdev2000mw2u7vhzzkwhc",
                         "note": null
                       },
                       {
-                        "id": "cmy8ccnwx00wdeeu7nc0deyxk",
+                        "id": "cmy8f33u004c7psu7bhuvzo8k",
                         "status": "received",
-                        "at": "2026-12-29T06:44:45.201Z",
+                        "at": "2026-12-29T08:01:18.120Z",
                         "byUserId": "cmy5sdevf000sw2u703kmwvu3",
                         "note": null
                       }
                     ],
-                    "referenceNumber": "RAD-2026-00090",
-                    "verifyUrl": "http://localhost:3000/verify/RAD-2026-00090?c=0HfoJuhvUIM42OvpKyh1bA",
+                    "referenceNumber": "RAD-2026-00126",
+                    "verifyUrl": "http://localhost:3000/verify/RAD-2026-00126?c=bXR4G2DomPXivOtgmzdCCw",
                     "clinical": {
                       "examTypes": [
                         "XRAY:chest"
@@ -25236,11 +25327,15 @@
                               "type"
                             ]
                           }
+                        },
+                        "hasReferrals": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
                         "complex",
-                        "recipients"
+                        "recipients",
+                        "hasReferrals"
                       ]
                     },
                     "meta": {
@@ -25277,7 +25372,8 @@
                         "type": "DOCTOR",
                         "phone": "07730000005"
                       }
-                    ]
+                    ],
+                    "hasReferrals": true
                   },
                   "meta": {}
                 }
@@ -26206,7 +26302,7 @@
                 "example": {
                   "data": [
                     {
-                      "id": "cmy8cco3i00x1eeu7h1bm8c4n",
+                      "id": "cmy8f33zr04cvpsu79nopzr6y",
                       "complexId": "cmy5sdex4001mw2u75sxlcgbf",
                       "fromPartnerId": "cmy5sdewb0017w2u7duyj9tm2",
                       "toPartnerId": "cmy5sdewz001kw2u74d9ksh4a",
@@ -26214,9 +26310,9 @@
                       "patientName": "أحمد كاظم",
                       "patientPhone": "9647801000001",
                       "kind": "RADIOLOGY",
-                      "seq": 92,
+                      "seq": 128,
                       "priority": "URGENT",
-                      "expiresAt": "2027-01-28T06:44:45.438Z",
+                      "expiresAt": "2027-01-28T08:01:18.327Z",
                       "serviceType": "RADIOLOGY",
                       "title": "أشعة صدر",
                       "description": null,
@@ -26227,8 +26323,8 @@
                       "respondedById": null,
                       "orderId": null,
                       "parentId": null,
-                      "createdAt": "2026-12-29T06:44:45.438Z",
-                      "updatedAt": "2026-12-29T06:44:45.460Z",
+                      "createdAt": "2026-12-29T08:01:18.327Z",
+                      "updatedAt": "2026-12-29T08:01:18.347Z",
                       "fromPartner": {
                         "id": "cmy5sdewb0017w2u7duyj9tm2",
                         "name": "مختبرات بغداد المركزية",
@@ -26255,22 +26351,22 @@
                       },
                       "events": [
                         {
-                          "id": "cmy8cco3j00x2eeu71iupzatf",
+                          "id": "cmy8f33zt04cwpsu7d7sqdj9u",
                           "status": "sent",
-                          "at": "2026-12-29T06:44:45.438Z",
+                          "at": "2026-12-29T08:01:18.327Z",
                           "byUserId": "cmy5sdev2000mw2u7vhzzkwhc",
                           "note": null
                         },
                         {
-                          "id": "cmy8cco4300x4eeu7gbqmyt6z",
+                          "id": "cmy8f340a04cypsu7cocarv9u",
                           "status": "cancelled",
-                          "at": "2026-12-29T06:44:45.459Z",
+                          "at": "2026-12-29T08:01:18.346Z",
                           "byUserId": "cmy5sdev2000mw2u7vhzzkwhc",
                           "note": null
                         }
                       ],
-                      "referenceNumber": "RAD-2026-00092",
-                      "verifyUrl": "http://localhost:3000/verify/RAD-2026-00092?c=8OBwuj5PtSfvAy939j2F5g",
+                      "referenceNumber": "RAD-2026-00128",
+                      "verifyUrl": "http://localhost:3000/verify/RAD-2026-00128?c=PRlZuI-cMOfrtmg-cvGhdA",
                       "clinical": {
                         "examTypes": [
                           "XRAY:chest"
@@ -26286,7 +26382,7 @@
                       "direction": "incoming"
                     },
                     {
-                      "id": "cmy8ccnvk00waeeu7kvyjbrsj",
+                      "id": "cmy8f33rl04c4psu7yz4ig5oi",
                       "complexId": "cmy5sdex4001mw2u75sxlcgbf",
                       "fromPartnerId": "cmy5sdewb0017w2u7duyj9tm2",
                       "toPartnerId": "cmy5sdewz001kw2u74d9ksh4a",
@@ -26294,21 +26390,21 @@
                       "patientName": "أحمد كاظم",
                       "patientPhone": "9647801000001",
                       "kind": "RADIOLOGY",
-                      "seq": 90,
+                      "seq": 126,
                       "priority": "URGENT",
-                      "expiresAt": "2027-01-28T06:44:45.151Z",
+                      "expiresAt": "2027-01-28T08:01:18.031Z",
                       "serviceType": "RADIOLOGY",
                       "title": "أشعة صدر",
                       "description": null,
                       "status": "completed",
                       "resultSummary": "ضمن الحدود الطبيعية",
                       "attachments": [],
-                      "respondedAt": "2026-12-29T06:44:45.303Z",
+                      "respondedAt": "2026-12-29T08:01:18.197Z",
                       "respondedById": "cmy5sdevf000sw2u703kmwvu3",
-                      "orderId": "cmy8ccnx400wfeeu7a8t8nila",
+                      "orderId": "cmy8f33u504c9psu7ib8njemu",
                       "parentId": null,
-                      "createdAt": "2026-12-29T06:44:45.152Z",
-                      "updatedAt": "2026-12-29T06:44:45.305Z",
+                      "createdAt": "2026-12-29T08:01:18.033Z",
+                      "updatedAt": "2026-12-29T08:01:18.199Z",
                       "fromPartner": {
                         "id": "cmy5sdewb0017w2u7duyj9tm2",
                         "name": "مختبرات بغداد المركزية",
@@ -26335,22 +26431,22 @@
                       },
                       "events": [
                         {
-                          "id": "cmy8ccnvm00wbeeu7bovbsgyq",
+                          "id": "cmy8f33rn04c5psu7rvw2nrnk",
                           "status": "sent",
-                          "at": "2026-12-29T06:44:45.152Z",
+                          "at": "2026-12-29T08:01:18.033Z",
                           "byUserId": "cmy5sdev2000mw2u7vhzzkwhc",
                           "note": null
                         },
                         {
-                          "id": "cmy8ccnwx00wdeeu7nc0deyxk",
+                          "id": "cmy8f33u004c7psu7bhuvzo8k",
                           "status": "received",
-                          "at": "2026-12-29T06:44:45.201Z",
+                          "at": "2026-12-29T08:01:18.120Z",
                           "byUserId": "cmy5sdevf000sw2u703kmwvu3",
                           "note": null
                         }
                       ],
-                      "referenceNumber": "RAD-2026-00090",
-                      "verifyUrl": "http://localhost:3000/verify/RAD-2026-00090?c=0HfoJuhvUIM42OvpKyh1bA",
+                      "referenceNumber": "RAD-2026-00126",
+                      "verifyUrl": "http://localhost:3000/verify/RAD-2026-00126?c=bXR4G2DomPXivOtgmzdCCw",
                       "clinical": {
                         "examTypes": [
                           "XRAY:chest"
@@ -26364,10 +26460,10 @@
                       "parent": null,
                       "children": [
                         {
-                          "id": "cmy8cco2h00wxeeu7744uljxo",
+                          "id": "cmy8f33yk04crpsu79xumuszc",
                           "kind": "DOCTOR",
-                          "seq": 91,
-                          "createdAt": "2026-12-29T06:44:45.401Z",
+                          "seq": 127,
+                          "createdAt": "2026-12-29T08:01:18.284Z",
                           "status": "sent",
                           "fromPartnerId": "cmy5sdewz001kw2u74d9ksh4a",
                           "toPartnerId": "cmy5sdnnu000xz0u710o6c2mq",
@@ -26376,7 +26472,7 @@
                             "name": "د. حسن الخفاجي",
                             "type": "DOCTOR"
                           },
-                          "referenceNumber": "REF-2026-00091"
+                          "referenceNumber": "REF-2026-00127"
                         }
                       ],
                       "direction": "incoming"
@@ -26384,7 +26480,7 @@
                   ],
                   "meta": {
                     "page": {
-                      "nextCursor": "MjAyNi0xMi0yN1QxMzoxMDozNS41MDNafGNteTV2OTVndjAxaWhpaHU3ajdzMXU1cGQ",
+                      "nextCursor": "MjAyNi0xMi0yN1QxMzoxNDoxMS4xMzhafGNteTV2ZHJ1cTAxcjhpaHU3M2Nrdml6NTc",
                       "hasMore": true,
                       "limit": 20
                     }
@@ -27297,7 +27393,7 @@
                 },
                 "example": {
                   "data": {
-                    "id": "cmy8cco2h00wxeeu7744uljxo",
+                    "id": "cmy8f33yk04crpsu79xumuszc",
                     "complexId": "cmy5sdex4001mw2u75sxlcgbf",
                     "fromPartnerId": "cmy5sdewz001kw2u74d9ksh4a",
                     "toPartnerId": "cmy5sdnnu000xz0u710o6c2mq",
@@ -27305,9 +27401,9 @@
                     "patientName": "أحمد كاظم",
                     "patientPhone": "9647801000001",
                     "kind": "DOCTOR",
-                    "seq": 91,
+                    "seq": 127,
                     "priority": "NORMAL",
-                    "expiresAt": "2027-01-28T06:44:45.401Z",
+                    "expiresAt": "2027-01-28T08:01:18.282Z",
                     "serviceType": "IN_PERSON_CONSULT",
                     "title": "مراجعة النتيجة",
                     "description": null,
@@ -27317,9 +27413,9 @@
                     "respondedAt": null,
                     "respondedById": null,
                     "orderId": null,
-                    "parentId": "cmy8ccnvk00waeeu7kvyjbrsj",
-                    "createdAt": "2026-12-29T06:44:45.401Z",
-                    "updatedAt": "2026-12-29T06:44:45.401Z",
+                    "parentId": "cmy8f33rl04c4psu7yz4ig5oi",
+                    "createdAt": "2026-12-29T08:01:18.284Z",
+                    "updatedAt": "2026-12-29T08:01:18.284Z",
                     "fromPartner": {
                       "id": "cmy5sdewz001kw2u74d9ksh4a",
                       "name": "مركز دجلة للأشعة",
@@ -27351,15 +27447,15 @@
                     },
                     "events": [
                       {
-                        "id": "cmy8cco2j00wyeeu713im69kc",
+                        "id": "cmy8f33yl04cspsu71xijgk20",
                         "status": "sent",
-                        "at": "2026-12-29T06:44:45.401Z",
+                        "at": "2026-12-29T08:01:18.284Z",
                         "byUserId": "cmy5sdevf000sw2u703kmwvu3",
                         "note": null
                       }
                     ],
-                    "referenceNumber": "REF-2026-00091",
-                    "verifyUrl": "http://localhost:3000/verify/REF-2026-00091?c=V-w7xlr7kAKANu4bIy0mMQ",
+                    "referenceNumber": "REF-2026-00127",
+                    "verifyUrl": "http://localhost:3000/verify/REF-2026-00127?c=XRLpsGt0HKjTRPS1zpGZXA",
                     "clinical": {
                       "summary": [
                         "النتيجة ضمن الحدود الطبيعية"
@@ -27368,10 +27464,10 @@
                     "cashDue": false,
                     "isExpired": false,
                     "parent": {
-                      "id": "cmy8ccnvk00waeeu7kvyjbrsj",
+                      "id": "cmy8f33rl04c4psu7yz4ig5oi",
                       "kind": "RADIOLOGY",
-                      "seq": 90,
-                      "createdAt": "2026-12-29T06:44:45.152Z",
+                      "seq": 126,
+                      "createdAt": "2026-12-29T08:01:18.033Z",
                       "status": "completed",
                       "fromPartner": {
                         "id": "cmy5sdewb0017w2u7duyj9tm2",
@@ -27383,7 +27479,7 @@
                         "name": "مركز دجلة للأشعة",
                         "type": "RADIOLOGY"
                       },
-                      "referenceNumber": "RAD-2026-00090"
+                      "referenceNumber": "RAD-2026-00126"
                     },
                     "children": [],
                     "direction": "outgoing"
@@ -27795,15 +27891,15 @@
                 "example": {
                   "data": [
                     {
-                      "id": "cmy8bztwc00s9eeu793c5mmxa",
+                      "id": "cmy8drzxd03qapsu7pillm1bu",
                       "walletId": "cmy5sdey9001vw2u7rgkkottb",
-                      "orderId": "cmy8bzsnu00raeeu7l6uad5ne",
-                      "amount": 6000,
+                      "orderId": "cmy8drzoh03pepsu7ul445wlk",
+                      "amount": 400,
                       "type": "CREDIT",
                       "kind": "SETTLEMENT",
-                      "description": "تسوية الطلب — الشريك",
-                      "createdAt": "2026-12-29T06:34:46.428Z",
-                      "updatedAt": "2026-12-29T06:34:46.428Z",
+                      "description": "تسوية الطلب — السائق",
+                      "createdAt": "2026-12-29T07:24:40.225Z",
+                      "updatedAt": "2026-12-29T07:24:40.225Z",
                       "wallet": {
                         "id": "cmy5sdey9001vw2u7rgkkottb",
                         "partnerId": "cmy5sdewq001gw2u7j70s00cu",
@@ -27814,21 +27910,21 @@
                         }
                       },
                       "order": {
-                        "id": "cmy8bzsnu00raeeu7l6uad5ne",
-                        "orderNumber": "WR-0395",
-                        "serviceType": "TAXI"
+                        "id": "cmy8drzoh03pepsu7ul445wlk",
+                        "orderNumber": "WR-0660",
+                        "serviceType": "MEDICINE_DELIVERY"
                       }
                     },
                     {
-                      "id": "cmy8by8kg00jeeeu7ar2t45er",
+                      "id": "cmy8dcpwf039lpsu778sqxhc1",
                       "walletId": "cmy5sdey9001vw2u7rgkkottb",
-                      "orderId": "cmy8by84x00ifeeu7ogvgjlvw",
+                      "orderId": "cmy8dcms0038xpsu72rfqypop",
                       "amount": 6000,
                       "type": "CREDIT",
                       "kind": "SETTLEMENT",
                       "description": "تسوية الطلب — الشريك",
-                      "createdAt": "2026-12-29T06:33:32.128Z",
-                      "updatedAt": "2026-12-29T06:33:32.128Z",
+                      "createdAt": "2026-12-29T07:12:47.391Z",
+                      "updatedAt": "2026-12-29T07:12:47.391Z",
                       "wallet": {
                         "id": "cmy5sdey9001vw2u7rgkkottb",
                         "partnerId": "cmy5sdewq001gw2u7j70s00cu",
@@ -27839,8 +27935,8 @@
                         }
                       },
                       "order": {
-                        "id": "cmy8by84x00ifeeu7ogvgjlvw",
-                        "orderNumber": "WR-0383",
+                        "id": "cmy8dcms0038xpsu72rfqypop",
+                        "orderNumber": "WR-0639",
                         "serviceType": "TAXI"
                       }
                     }
@@ -27852,10 +27948,10 @@
                       "limit": 50
                     },
                     "summary": {
-                      "credit": 355950,
-                      "debit": 0,
-                      "net": 355950,
-                      "count": 36
+                      "credit": 399130,
+                      "debit": 12000,
+                      "net": 387130,
+                      "count": 47
                     }
                   }
                 }
@@ -28024,7 +28120,7 @@
                 "example": {
                   "data": {
                     "message": "تم تعيين كلمة المرور",
-                    "sessionsEnded": 1
+                    "sessionsEnded": 24
                   },
                   "meta": {}
                 }
@@ -28162,7 +28258,7 @@
                 },
                 "example": {
                   "data": {
-                    "marked": 64
+                    "marked": 100
                   },
                   "meta": {}
                 }
@@ -28363,23 +28459,23 @@
                   "data": {
                     "items": [
                       {
-                        "id": "cmy8bzr8700pweeu772dkym16",
+                        "id": "cmy8dsxuv03v8psu7hzwuh30m",
                         "title": "طلب جديد مسند إليك",
-                        "body": "أشعة — أحمد كاظم — #WR-0392",
+                        "body": "أشعة — فاحص رابع — #WR-0669",
                         "type": "order_update",
                         "isRead": false,
-                        "createdAt": "2026-12-29T06:34:42.967Z"
+                        "createdAt": "2026-12-29T07:25:24.199Z"
                       },
                       {
-                        "id": "cmy8bzplw00omeeu7olnu2niq",
-                        "title": "تحديث على إحالة",
-                        "body": "مختبرات بغداد المركزية — أحمد كاظم: مكتملة",
-                        "type": "referral_update",
+                        "id": "cmy8dsxsz03uzpsu7d7z4k6gr",
+                        "title": "أُلغي طلب كان مسنداً إليك",
+                        "body": "أشعة — فاحص رابع — #WR-0668",
+                        "type": "order_update",
                         "isRead": false,
-                        "createdAt": "2026-12-29T06:34:40.868Z"
+                        "createdAt": "2026-12-29T07:25:24.131Z"
                       }
                     ],
-                    "unread": 118
+                    "unread": 130
                   },
                   "meta": {}
                 }
@@ -28830,12 +28926,12 @@
                       "area": null
                     },
                     "wallet": {
-                      "balance": 49950
+                      "balance": 42450
                     },
                     "stats": {
-                      "completedOrders": 10,
-                      "prescriptions": 0,
-                      "labReports": 0
+                      "completedOrders": 23,
+                      "prescriptions": 4,
+                      "labReports": 2
                     }
                   },
                   "meta": {}

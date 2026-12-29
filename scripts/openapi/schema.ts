@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { paginationSchema } from "@/lib/validation";
 import type { JsonSchema } from "./infer";
 
 /**
@@ -34,15 +35,18 @@ export const bodySchema = (schema: z.ZodType, without: readonly string[] = []): 
  * Query parameters, one per property.
  *
  * Read from the OUTPUT side, where a `preprocess` or a `coerce` has a type to
- * show; whether one is required is the input side's to say.
+ * show; whether one is required is the input side's to say, except that a value
+ * with a default may always be left out. `page` and `pageSize` are the web's
+ * older paging: an app is given `cursor` and `limit` only.
  */
 export function queryParameters(schema: z.ZodType) {
   const { properties = {} } = convert(schema, "output") as { properties?: Record<string, JsonSchema> };
   const { required = [] } = convert(schema, "input") as { required?: string[] };
-  return Object.entries(properties).map(([name, property]) => ({
+  const published = Object.entries(properties).filter(([name]) => !(name in paginationSchema.shape));
+  return published.map(([name, property]) => ({
     name,
     in: "query",
-    required: required.includes(name),
+    required: required.includes(name) && !("default" in property),
     // A value read by hand has no type of its own; in an address it is text.
     schema: Object.keys(property).length > 0 ? property : { type: "string" },
   }));

@@ -181,7 +181,7 @@ export default function CouponsPage() {
     <div className="space-y-5">
       <PageHeader
         title="الكوبونات"
-        subtitle="رموز خصم يكتبها المريض عند الحجز — تختلف عن العروض التي تُطبَّق تلقائياً"
+        subtitle="رموز خصم يكتبها المريض عند حجز مختبر أو أشعة أو تمريض أو علاج طبيعي أو تكسي. لا تعمل في حجز الطبيب."
         icon={TicketPercent}
         action={{
           label: "كوبون جديد",

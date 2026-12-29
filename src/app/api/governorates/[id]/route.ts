@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { TX_OPTIONS, prisma } from "@/lib/prisma";
-import { ROLES, withAuth } from "@/lib/api-auth";
+import { ROLES, isPlatformRole, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { parseBody } from "@/lib/validation";
 import { changesOf, logAction } from "@/server/services/audit";
@@ -15,14 +15,17 @@ const updateSchema = z
   })
   .strict();
 
-export const GET = withAuth<Ctx>({ roles: ROLES.STAFF }, async (req, { params }) => {
+export const GET = withAuth<Ctx>({ roles: ROLES.STAFF }, async (req, { params }, identity) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
   const { id } = await params;
 
-  const data = await prisma.governorate.findUnique({
-    where: { id },
-    include: { _count: { select: { partners: true, orders: true, users: true } } },
-  });
+  // The platform's own volumes are for its staff, as in the list.
+  const data = isPlatformRole(identity.role)
+    ? await prisma.governorate.findUnique({
+        where: { id },
+        include: { _count: { select: { partners: true, orders: true, users: true } } },
+      })
+    : await prisma.governorate.findUnique({ where: { id } });
 
   if (!data) return fail(ErrorCode.NOT_FOUND, 404, "المحافظة غير موجودة", { requestId });
   return ok(data, { requestId });

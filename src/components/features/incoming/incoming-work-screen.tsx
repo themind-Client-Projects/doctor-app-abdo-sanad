@@ -63,6 +63,8 @@ type Row = {
   undo: { allowed: boolean; until: string | null; reason: string | null };
   linkedPrescriptions: number;
   note: string | null;
+  blocked: "held" | "lapsed" | null;
+  resultMissing: boolean;
   request: { notes: string | null; intake: unknown } | null;
   needsPharmacist: boolean;
   refusalGoesTo: keyof typeof REFUSAL;
@@ -90,6 +92,10 @@ const ACTION_LABEL: Record<Action, string> = {
   prepare: "جهزت",
   send: "أرسلت",
 };
+
+/** «رفض» sits where the next press would be: «استلمت» on new work, and further
+ *  along on a paper whose date ran out while it was being prepared. */
+const REFUSAL_COLUMN: Partial<Record<Stage, Action>> = { new: "receive", received: "prepare", prepared: "send" };
 
 /** Which step column each press fills, and the stamp it reads. */
 const STEP_COLUMNS: { action: Action; at: "receivedAt" | "preparedAt" | "sentAt"; stage: Stage }[] = [
@@ -187,7 +193,7 @@ export function IncomingWorkScreen({ mode }: { mode: "section" | "admin" }) {
     });
     /** The step this row waits for — the card's buttons on a phone. */
     const waiting = (r: TableRow) => {
-      const s = STEP_COLUMNS.find((s) => s.action === r.next) ?? (r.canReject ? STEP_COLUMNS[0] : null);
+      const s = STEP_COLUMNS.find((s) => s.action === (r.next ?? (r.canReject ? REFUSAL_COLUMN[r.stage] : null)));
       return s ? cell(r, s) : null;
     };
 
@@ -259,7 +265,12 @@ export function IncomingWorkScreen({ mode }: { mode: "section" | "admin" }) {
         phone: (r) => (r.note || r.rejectReason ? "line" : "badge"),
         render: (r) => (
           <div className="space-y-1">
-            <Pill tone={STAGE_TONE[r.stage]}>{INCOMING_STAGE_LABELS[r.stage]}</Pill>
+            {/* The order is finished, this section's part of it is not. */}
+            {r.resultMissing ? (
+              <Pill tone="warning">لم تُرسل النتيجة</Pill>
+            ) : (
+              <Pill tone={STAGE_TONE[r.stage]}>{INCOMING_STAGE_LABELS[r.stage]}</Pill>
+            )}
             {r.note ? <p className="min-w-28 text-xs font-medium text-destructive">{r.note}</p> : null}
             {r.rejectReason ? <p className="text-xs text-muted-foreground">{r.rejectReason}</p> : null}
           </div>
@@ -465,7 +476,7 @@ function StepCell({
             disabled={disabled}
             className="block whitespace-nowrap text-xs text-primary hover:underline disabled:opacity-50 max-md:py-1.5 max-md:text-[13px] max-md:font-semibold"
           >
-            تراجع{row.undo.until ? ` (حتى ${formatTime(row.undo.until)})` : ""}
+            تراجع{row.undo.until ? <span className="md:block"> (حتى {formatTime(row.undo.until)})</span> : null}
           </button>
         ) : null}
       </div>
@@ -473,7 +484,7 @@ function StepCell({
   }
 
   // «زر (رفض) بجانب زر (استلمت) في حالة الطلب الجديد فقط» — #15
-  const refusable = step.action === "receive" && row.canReject;
+  const refusable = row.canReject && REFUSAL_COLUMN[row.stage] === step.action;
   if (row.next === step.action || refusable) {
     return (
       <div className="flex items-center gap-1.5">
@@ -512,8 +523,10 @@ const REJECT_REASONS = (Object.keys(INCOMING_REJECT_REASON_LABELS) as IncomingRe
 }));
 
 function RejectDialog({ row, onClose, onDone }: { row: Row; onClose: () => void; onDone: () => void }) {
-  const [reason, setReason] = useState<IncomingRejectReason | "">("");
-  const [note, setNote] = useState("");
+  // A lapsed paper has its reason already; the section may still write another.
+  const lapsed = row.blocked === "lapsed";
+  const [reason, setReason] = useState<IncomingRejectReason | "">(lapsed ? "other" : "");
+  const [note, setNote] = useState(lapsed ? (row.note ?? "") : "");
 
   const { mutate: submit, isPending } = useMutation(
     async () =>

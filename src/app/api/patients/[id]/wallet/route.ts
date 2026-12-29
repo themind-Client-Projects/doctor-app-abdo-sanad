@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { formatCurrency } from "@/lib/format";
-import { parseBody } from "@/lib/validation";
+import { money, parseBody } from "@/lib/validation";
 import { AdjustmentKeyReused, InsufficientBalance, adjustByAdmin } from "@/server/services/patient-wallet";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -19,7 +19,7 @@ type Ctx = { params: Promise<{ id: string }> };
 const adjustSchema = z
   .object({
     direction: z.enum(["CREDIT", "DEBIT"]),
-    amount: z.number().finite().positive({ message: "المبلغ يجب أن يكون أكبر من صفر" }),
+    amount: money(z.number().positive({ message: "المبلغ يجب أن يكون أكبر من صفر" })),
     reason: z.enum(["TOPUP", "REFUND", "REWARD", "PAYMENT"]).default("TOPUP"),
     description: z.string().trim().max(160).optional(),
     /** Made once per opened form; a repeat returns the first result. */

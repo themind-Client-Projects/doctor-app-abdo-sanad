@@ -1,5 +1,6 @@
 import { Pill } from "@/components/data/crud-kit";
 import {
+  APPOINTMENT_STATUS_LABELS,
   FIELD_TASK_LABELS,
   LAB_SAMPLE_STATUS_LABELS,
   ORDER_STATUS_LABELS,
@@ -16,10 +17,8 @@ import type { UserRole } from "@/types/dashboard";
  * and `no_show` were in it nowhere and printed in English, and `scheduled` is a
  * booked visit to a doctor and «الموعد» to a radiology centre.
  */
-const APPOINTMENT = { scheduled: "مجدول", completed: "مكتمل", cancelled: "ملغى", no_show: "لم يحضر" };
-
 const LABELS: Partial<Record<UserRole, Record<string, string>>> = {
-  DOCTOR: APPOINTMENT,
+  DOCTOR: APPOINTMENT_STATUS_LABELS,
   LAB: LAB_SAMPLE_STATUS_LABELS,
   PHARMACY: PRESCRIPTION_STATUS_LABELS,
   RADIOLOGY: RADIOLOGY_STATUS_LABELS,

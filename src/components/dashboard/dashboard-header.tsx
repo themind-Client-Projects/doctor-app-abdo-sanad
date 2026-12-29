@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Search } from "lucide-react";
+import { NOTICE_SCREENS } from "@/lib/choices";
 import { NotificationBell } from "@/components/shared/header-menus";
 import { StaffHeader } from "@/components/shared/staff-header";
 
@@ -17,7 +18,8 @@ interface HeaderProps {
 export function DashboardHeader({ entityName, search, onMenu }: HeaderProps) {
   // A notice led nowhere: «طلب جديد مسند إليك» opened nothing. The nurse's and
   // driver's screen finds the order it names, whichever tab it stands in.
-  const hrefOf = (n: { title: string; body: string }) => {
+  const hrefOf = (n: { type: string; title: string; body: string }) => {
+    if (n.type === "offer") return NOTICE_SCREENS.offer;
     const order = /#([A-Za-z]+-\d+)/.exec(n.body)?.[1];
     if (order && search && search.href !== "/dashboard/patients") return `${search.href}?q=${encodeURIComponent(order)}`;
     return null;

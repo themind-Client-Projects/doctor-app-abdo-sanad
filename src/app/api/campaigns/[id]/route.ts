@@ -3,9 +3,10 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
-import { dateish, jsonValue, nonEmpty, parseBody, safeUrl } from "@/lib/validation";
+import { dateish, jsonValue, money, nonEmpty, parseBody, safeUrl } from "@/lib/validation";
 import { changesOf, logAction } from "@/server/services/audit";
 import { discountType, discountValue, percentageCap } from "@/server/services/coupon-rules";
+import { noticeCreated } from "@/server/services/patient-notices";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -20,7 +21,7 @@ const updateCampaignSchema = z
     /** Null clears it. */
     description: z.string().trim().max(1000).nullable().optional(),
     discountType: discountType.optional(),
-    discountValue: discountValue.optional(),
+    discountValue: money(discountValue).optional(),
     startDate: dateish.optional(),
     endDate: dateish.optional(),
     targetServices: jsonInput,
@@ -36,6 +37,23 @@ const updateCampaignSchema = z
   .strict();
 
 const NOT_FOUND = "العرض غير موجود";
+
+/** What was decided about a provider's own offer, in their notices. */
+async function tellProvider(
+  tx: Prisma.TransactionClient,
+  offer: { partnerId: string | null; name: string },
+  title: string,
+  note?: string | null
+) {
+  if (!offer.partnerId) return;
+  const partner = await tx.partner.findUnique({ where: { id: offer.partnerId }, select: { userId: true } });
+  if (!partner) return;
+  const { id } = await tx.notification.create({
+    data: { userId: partner.userId, title, body: [offer.name, note].filter(Boolean).join(" — "), type: "offer" },
+    select: { id: true },
+  });
+  noticeCreated.listener?.(id);
+}
 
 // PUT /api/campaigns/[id] — edit an offer, or review a provider's.
 export const PUT = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params }, identity) => {
@@ -120,6 +138,10 @@ export const PUT = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params },
       },
       tx
     );
+    if (reviewed && after.status !== "PENDING") {
+      const approved = after.status === "APPROVED";
+      await tellProvider(tx, after, approved ? "وافقت الإدارة على عرضك" : "رُفض عرضك", input.reviewNote);
+    }
     return after;
   });
 
@@ -135,6 +157,7 @@ export const DELETE = withAuth<Ctx>({ roles: ROLES.ADMIN }, async (req, { params
       { userId: identity.userId, action: "حذف عرض", entityType: "campaign", entityId: id, subject: gone.name },
       tx
     );
+    await tellProvider(tx, gone, "حذفت الإدارة عرضك");
   });
   return ok({ message: "تم حذف العرض" }, { requestId });
 });

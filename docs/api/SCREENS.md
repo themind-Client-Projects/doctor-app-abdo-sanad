@@ -44,7 +44,9 @@ The header reads `get /api/v1/me` and `get /api/v1/me/notifications` on every sc
 - `get /api/public/doctors` — Doctors, filtered
 - `get /api/public/doctors/{id}` — One doctor: fees, services, photos, and the hours still free
 - `get /api/public/feature-flags` — What the owner has switched on
+- `get /api/public/governorates` — The governorates
 - `get /api/public/partners` — Labs, pharmacies, radiology centres, nurses and complexes, filtered
+- `get /api/public/prices` — What a service costs in one storefront
 - `get /api/v1/me` — Who is signed in, with the wallet balance
 - `get /api/v1/me/appointments` — My doctor visits, page by page
 - `get /api/v1/me/bookings` — My bookings screen: upcoming and past
@@ -94,6 +96,22 @@ The header reads `get /api/v1/me` and `get /api/v1/me/notifications` on every sc
 - `post /api/v1/me/bookings` — Book any other service with a provider
 - `post /api/v1/me/requests` — Ask the call centre to arrange a service
 
+### `/doctors/profile/[id]`
+
+- `delete /api/v1/me/favorites/{partnerId}` — Remove a saved provider
+- `get /api/public/doctors/{id}` — One doctor: fees, services, photos, and the hours still free
+- `get /api/public/feature-flags` — What the owner has switched on
+- `get /api/v1/me` — Who is signed in, with the wallet balance
+- `get /api/v1/me/appointments` — My doctor visits, page by page
+- `get /api/v1/me/bookings` — My bookings screen: upcoming and past
+- `get /api/v1/me/favorites` — Providers I saved
+- `get /api/v1/me/quote` — What a visit will cost me, membership included
+- `get /api/v1/me/wallet` — My balance and its movements
+- `post /api/appointments` — Book a visit to a doctor
+- `post /api/v1/me/bookings` — Book any other service with a provider
+- `post /api/v1/me/favorites` — Save a provider
+- `post /api/v1/me/requests` — Ask the call centre to arrange a service
+
 ### `/favorites`
 
 - `delete /api/v1/me/favorites/{partnerId}` — Remove a saved provider
@@ -103,6 +121,7 @@ The header reads `get /api/v1/me` and `get /api/v1/me/notifications` on every sc
 ### `/homecare`
 
 - `get /api/public/banners` — The banners of one place
+- `get /api/public/governorates` — The governorates
 - `get /api/v1/me` — Who is signed in, with the wallet balance
 - `post /api/v1/me/requests` — Ask the call centre to arrange a service
 
@@ -147,6 +166,11 @@ The header reads `get /api/v1/me` and `get /api/v1/me/notifications` on every sc
 - `get /api/public/prices` — What a service costs in one storefront
 - `get /api/v1/me` — Who is signed in, with the wallet balance
 - `post /api/v1/me/bookings` — Book any other service with a provider
+
+### `/pharmacies/[id]`
+
+- `get /api/public/partners/{id}` — One of them, with its photos and price list
+- `get /api/public/products` — A pharmacy's products
 
 ### `/physiotherapy`
 
@@ -205,6 +229,22 @@ The header reads `get /api/v1/me` and `get /api/v1/me/notifications` on every sc
 - `post /api/v1/me/bookings` — Book any other service with a provider
 - `post /api/v1/me/requests` — Ask the call centre to arrange a service
 
+### `/sanad/doctors/profile/[id]`
+
+- `delete /api/v1/me/favorites/{partnerId}` — Remove a saved provider
+- `get /api/public/doctors/{id}` — One doctor: fees, services, photos, and the hours still free
+- `get /api/public/feature-flags` — What the owner has switched on
+- `get /api/v1/me` — Who is signed in, with the wallet balance
+- `get /api/v1/me/appointments` — My doctor visits, page by page
+- `get /api/v1/me/bookings` — My bookings screen: upcoming and past
+- `get /api/v1/me/favorites` — Providers I saved
+- `get /api/v1/me/quote` — What a visit will cost me, membership included
+- `get /api/v1/me/wallet` — My balance and its movements
+- `post /api/appointments` — Book a visit to a doctor
+- `post /api/v1/me/bookings` — Book any other service with a provider
+- `post /api/v1/me/favorites` — Save a provider
+- `post /api/v1/me/requests` — Ask the call centre to arrange a service
+
 ### `/sanad/labs`
 
 - `get /api/public/governorates` — The governorates
@@ -236,6 +276,11 @@ The header reads `get /api/v1/me` and `get /api/v1/me/notifications` on every sc
 - `get /api/public/prices` — What a service costs in one storefront
 - `get /api/v1/me` — Who is signed in, with the wallet balance
 - `post /api/v1/me/bookings` — Book any other service with a provider
+
+### `/sanad/pharmacies/[id]`
+
+- `get /api/public/partners/{id}` — One of them, with its photos and price list
+- `get /api/public/products` — A pharmacy's products
 
 ### `/sanad/physiotherapy`
 
@@ -326,7 +371,6 @@ The header reads `get /api/v1/me` and `get /api/v1/me/notifications` on every sc
 - `get /api/appointments/{id}` — One visit
 - `get /api/files/{id}` — The bytes of one file
 - `get /api/public/documents/verify` — Is this printed document genuine?
-- `get /api/public/products` — A pharmacy's products
 - `get /api/public/vocabulary` — Every code in Arabic, and the fixed choices on the forms
 - `get /api/v1/doctors` — Doctors, for a signed-in search screen
 - `get /api/v1/me/orders` — My orders, page by page
@@ -336,7 +380,6 @@ The header reads `get /api/v1/me` and `get /api/v1/me/notifications` on every sc
 - `post /api/auth/token` — Sign in
 - `post /api/auth/token/logout` — Sign out this device, or every device
 - `post /api/auth/token/refresh` — Exchange the refresh token for a new pair
-- `post /api/v1/me/favorites` — Save a provider
 
 ## The provider app
 

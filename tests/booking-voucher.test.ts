@@ -172,9 +172,13 @@ describe("a request to the call centre (#45, #47, #51)", () => {
   it("is a NEW order with no provider, carrying what the patient said", async () => {
     if (!patient) return console.warn("SKIP: no patient");
     const { POST } = await import("@/app/api/v1/me/requests/route");
+    const gov = await prisma.governorate.findFirstOrThrow({ orderBy: { name: "asc" }, select: { id: true } });
     const res = await POST(
       req("/api/v1/me/requests", patient.token, "POST", {
         serviceType: "HOME_VISIT",
+        governorateId: gov.id,
+        area: "المنصور",
+        address: "محلة 10 زقاق 5",
         intake: { healthStatus: "طريح الفراش", careNeeds: "تغيير ضماد يومي" },
       }),
       {} as never

@@ -11,11 +11,16 @@ import { bookAgainPath } from "@/lib/rebook-path";
 import { withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { SERVICE_TYPE_LABELS, isServiceLive } from "@/lib/labels";
-import { nonEmpty, parseBody, serviceTypeSchema } from "@/lib/validation";
+import { amount, nonEmpty, parseBody, serviceTypeSchema } from "@/lib/validation";
+import { TAXI_VEHICLES } from "@/lib/choices";
 import { intakeSchema } from "@/lib/intake";
+import { missingPlace } from "@/lib/place-needed";
+import { isAtHome } from "@/lib/provider-services";
 import { consumeEntitlement } from "@/server/services/membership";
 import { PATIENT_MAY_CANCEL, PROVIDER_SLOT } from "@/lib/order-slots";
-import { priceOrder } from "@/server/services/orders";
+import { priceOrder, quoteOrder } from "@/server/services/orders";
+import { PricingError, validateCoupon } from "@/server/services/pricing";
+import { sectionStarted } from "@/server/services/section-started";
 import { InsufficientBalance, payOrderFromWallet, walletMayPay } from "@/server/services/patient-wallet";
 import { SLOT_TAKEN, SlotError, assertBookable, lockDoctor, slotNote, slotTaken } from "@/server/services/appointments";
 import type { AppointmentType } from "@/server/services/appointment-quote";
@@ -183,6 +188,8 @@ export const GET = withAuth({}, async (req, _ctx, identity) => {
     prisma.featureFlag.findUnique({ where: { key: "booking.electronic_booking" }, select: { isEnabled: true } }),
   ]);
   const instant = instantFlag?.isEnabled ?? false;
+  // A section's work does not move the order, so its stage is asked for apart.
+  const started = await sectionStarted(orders.filter((o) => isCancellable(o.status)).map((o) => o.id));
 
   type Card = {
     id: string;
@@ -300,7 +307,8 @@ export const GET = withAuth({}, async (req, _ctx, identity) => {
       time: null,
       location: [o.governorate?.name, o.area, o.address].filter(Boolean).join(" - "),
       type: o.serviceType,
-      ...labelled(ORDER_STATE[o.status]),
+      // The section's stage once it has begun; the status itself is the order's.
+      ...labelled({ status: ORDER_STATE[o.status].status, label: started.get(o.id) ?? ORDER_STATE[o.status].label }),
       price: o.totalAmount === null ? null : Number(o.totalAmount),
       paid: o.paymentStatus === "PAID",
       reference: o.orderNumber.slice(-8).toUpperCase(),
@@ -308,7 +316,7 @@ export const GET = withAuth({}, async (req, _ctx, identity) => {
       source: o.source,
       isPast: (ORDER_TERMINAL as readonly string[]).includes(o.status),
       sortAt: o.createdAt.toISOString(),
-      canCancel: isCancellable(o.status),
+      canCancel: isCancellable(o.status) && !started.has(o.id),
       canReschedule: false,
       rebookHref:
         insideComplex(o.source, provider?.complexId) ??
@@ -389,6 +397,11 @@ const createBookingSchema = z
     // corrected by the call centre when it confirms the order.
     ...tripFieldsSchema,
     couponCode: z.string().trim().min(1).max(40).optional(),
+    /**
+     * The total the patient saw — with the coupon, the round trip and the nurse
+     * aboard. When sent, the booking is refused if it has moved since.
+     */
+    acceptedPrice: amount.optional(),
     /**
      * Settle from the wallet immediately. Honoured only when the
      * `booking.electronic_deduction` flag is on and the balance covers it —
@@ -483,6 +496,48 @@ export const POST = withAuth({}, async (req, _ctx, identity) => {
     });
   }
 
+  // Falls back to the patient's saved location, so a home service booked
+  // without an explicit address still reaches somebody. Their saved area belongs
+  // to their saved governorate: with another one chosen, the driver read
+  // «البصرة · الكرادة».
+  const governorateId = input.governorateId ?? patient.governorateId;
+  const area = input.area ?? (governorateId === patient.governorateId ? patient.area : null);
+  const missing = missingPlace(
+    { governorateId, area, address: input.address },
+    input.serviceType === "TAXI"
+      ? ["governorateId", "address"]
+      : isAtHome(input.serviceType)
+        ? ["governorateId", "area", "address"]
+        : []
+  );
+  if (input.serviceType === "TAXI") {
+    if (!input.destinationGovernorateId) {
+      missing.push({ field: "destinationGovernorateId", code: "required", message: "اختر محافظة الوجهة" });
+    }
+    if (!input.destinationArea) {
+      missing.push({ field: "destinationArea", code: "required", message: "اكتب منطقة الوجهة" });
+    }
+    if (input.intake?.vehicleType === TAXI_VEHICLES[1] && !input.intake.passengerCount) {
+      missing.push({ field: "intake.passengerCount", code: "required", message: "اكتب عدد الركاب" });
+    }
+  }
+  if (missing.length > 0) {
+    return fail(ErrorCode.BUSINESS_RULE_VIOLATION, 422, missing[0].message, { requestId, details: missing });
+  }
+
+  // The owner switched the nurse off: an app opened before that still offered
+  // one, and the patient was promised a nurse nobody is paid for.
+  if (input.serviceType === "TAXI" && input.companionServices) {
+    const addon = await prisma.featureFlag.findUnique({ where: { key: "taxi.nursing_addon" }, select: { isEnabled: true } });
+    if (!addon?.isEnabled) {
+      const message = "المرافقة التمريضية غير متاحة حالياً";
+      return fail(ErrorCode.BUSINESS_RULE_VIOLATION, 422, message, {
+        requestId,
+        details: [{ field: "companionServices", code: "unavailable", message }],
+      });
+    }
+  }
+
   const slot = PROVIDER_SLOT[provider.type as keyof typeof PROVIDER_SLOT];
   if (!slot) {
     return fail(ErrorCode.BUSINESS_RULE_VIOLATION, 422, "نوع مقدم الخدمة لا يقبل الحجز", {
@@ -510,6 +565,39 @@ export const POST = withAuth({}, async (req, _ctx, identity) => {
     }
   }
 
+  // The code and the price are settled before anything is made: a mistyped code
+  // left a real order nobody could complete, and a price changed while the page
+  // was open was charged without a word.
+  try {
+    if (input.couponCode) await validateCoupon(input.couponCode, identity.userId);
+    if (input.acceptedPrice !== undefined) {
+      const { totalAmount } = await quoteOrder(
+        {
+          id: "", // Not made yet, so it has no earlier use of the code to set aside.
+          serviceType: input.serviceType,
+          source: input.source,
+          patientId: patient.id,
+          tripType: input.tripType ?? null,
+          companionServices: input.companionServices ?? null,
+        },
+        provider.id,
+        input.couponCode ?? null
+      );
+      if (!totalAmount.equals(input.acceptedPrice)) {
+        return fail(ErrorCode.BUSINESS_RULE_VIOLATION, 409, "تغيّر السعر — راجع السعر الجديد ثم أكّد الحجز", { requestId });
+      }
+    }
+  } catch (error) {
+    if (!(error instanceof PricingError)) throw error;
+    // A service with no price is still booked, and priced by the call centre.
+    if (error.code !== "NO_PRICE") {
+      return fail(ErrorCode.BUSINESS_RULE_VIOLATION, 422, error.message, {
+        requestId,
+        details: [{ field: "couponCode", code: "invalid", message: error.message }],
+      });
+    }
+  }
+
   const booked = await prisma.$transaction(async (tx) => {
     if (held) {
       await lockDoctor(tx, held.doctorId);
@@ -523,14 +611,8 @@ export const POST = withAuth({}, async (req, _ctx, identity) => {
       serviceType: input.serviceType,
       source: input.source,
       status: "NEW",
-      // Falls back to the patient's saved location, so a home service booked
-      // without an explicit address still reaches somebody.
-      governorateId: input.governorateId ?? patient.governorateId,
-      // Their saved area belongs to their saved governorate: with another one
-      // chosen, the driver read «البصرة · الكرادة».
-      area:
-        input.area ??
-        (!input.governorateId || input.governorateId === patient.governorateId ? patient.area : null),
+      governorateId,
+      area,
       address: input.address ?? null,
       notes: held ? [slotNote(held.date, held.time), input.notes].filter(Boolean).join(" — ") : (input.notes ?? null),
       intake: input.intake as Prisma.InputJsonValue | undefined,
@@ -577,14 +659,20 @@ export const POST = withAuth({}, async (req, _ctx, identity) => {
   // a client doing `total + balance` concatenated instead of adding.
   let priced: { totalAmount: Prisma.Decimal; discountTotal: Prisma.Decimal } | null = null;
   let pricingError: string | null = null;
+  const price = async (couponCode: string | null) => {
+    const { quote } = await priceOrder({ orderId: order.id, couponCode });
+    return { totalAmount: quote.totalAmount, discountTotal: quote.discountTotal };
+  };
   try {
-    const result = await priceOrder({ orderId: order.id, couponCode: input.couponCode ?? null });
-    priced = {
-      totalAmount: result.quote.totalAmount,
-      discountTotal: result.quote.discountTotal,
-    };
+    priced = await price(input.couponCode ?? null);
   } catch (error) {
     pricingError = error instanceof Error ? error.message : "تعذّر تسعير الحجز";
+    // The code's last use went to somebody else in this same moment: the order
+    // still gets its price, without it.
+    if (input.couponCode) {
+      if (!(error instanceof PricingError)) pricingError = "تعذّر استخدام كود الخصم";
+      priced = await price(null).catch(() => null);
+    }
   }
 
   // Spend one use from the membership, if it covers this service.
@@ -611,7 +699,8 @@ export const POST = withAuth({}, async (req, _ctx, identity) => {
   if (appointmentId && priced) {
     await prisma.appointment.update({
       where: { id: appointmentId },
-      data: { price: priced.totalAmount, feeAcceptedAt: new Date() },
+      // Accepted only when the patient sent back the fee they saw.
+      data: { price: priced.totalAmount, feeAcceptedAt: input.acceptedPrice === undefined ? null : new Date() },
     });
   }
 
@@ -619,7 +708,10 @@ export const POST = withAuth({}, async (req, _ctx, identity) => {
   // still ordered if the balance is short, and the patient pays another way.
   let paid = false;
   let paymentError: string | null = null;
-  if (input.payFromWallet && priced) {
+  if (input.payFromWallet && priced && input.couponCode && pricingError) {
+    // Dearer than they agreed to: not taken from their wallet without asking.
+    paymentError = pricingError;
+  } else if (input.payFromWallet && priced?.totalAmount.gt(0)) {
     try {
       paid = (await payOrderFromWallet(order.id)) !== null;
       if (!paid) {

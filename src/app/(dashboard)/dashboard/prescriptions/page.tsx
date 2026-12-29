@@ -26,7 +26,8 @@ import { NextStageButton } from "@/components/features/clinical/next-stage-butto
 import { PhoneLink } from "@/components/features/clinical/patient-cell";
 import { useServerFilters } from "@/hooks/use-server-filters";
 import { useWorklist } from "@/hooks/use-worklist";
-import { PRESCRIPTION_CANCELLED, PRESCRIPTION_STAGES, type NextRung } from "@/lib/clinical-stages";
+import { alreadyDelivered } from "@/lib/medicine-delivery";
+import { PRESCRIPTION_CANCELLED, PRESCRIPTION_STAGES, paperLapsed, type NextRung } from "@/lib/clinical-stages";
 import { formatDateTime, formatNumber } from "@/lib/format";
 
 // ─────────────────────────────────────────────────────────────
@@ -57,7 +58,7 @@ type Prescription = {
   dispensedAt: string | null;
   patientId: string;
   patient: { id: string; name: string | null; phone: string | null } | null;
-  order: { orderNumber: string; patientName: string; patientPhone: string } | null;
+  order: { orderNumber: string; status: string; serviceType: string; patientName: string; patientPhone: string } | null;
   wantsDelivery: boolean;
   next: NextRung;
 };
@@ -69,8 +70,12 @@ function patientOf(p: Prescription): { name: string; phone: string | null } {
   return { name: "مريض غير متاح", phone: null };
 }
 
+/** Still to be dispensed, and too old for it. One handed over in time is not,
+ *  nor one the driver brought: only its record is missing. */
 const isExpired = (p: Prescription) =>
-  p.expiresAt !== null && new Date(p.expiresAt).getTime() < Date.now();
+  ["new", "preparing", "ready"].includes(p.status) &&
+  !alreadyDelivered(p.order) &&
+  paperLapsed({ expiresAt: p.expiresAt, pharmacy: true, received: p.status !== "new" });
 
 export default function PrescriptionsPage() {
   const { role, isLoading } = useRole();
@@ -198,7 +203,7 @@ function PrescriptionsScreen() {
             >
               الأدوية
             </button>
-            {r.status === "ready" ? (
+            {r.status === "ready" && !r.next?.blocked ? (
               // Handing the medicine over is not just the next rung: it records
               // WHO dispensed it. The generic advance would set the status and
               // leave the pharmacist unnamed.
@@ -268,7 +273,7 @@ function ViewDialog({
     >
       {isExpired(prescription) ? (
         <p className="rounded-xl border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
-          انتهت صلاحية هذه الوصفة — لا يمكن صرفها، يلزم إصدار وصفة جديدة.
+          انتهت صلاحية هذه الوصفة — لا يمكن صرفها، يلزم إصدار وصفة جديدة. ارفضها من «الطلبات الواردة».
         </p>
       ) : null}
 

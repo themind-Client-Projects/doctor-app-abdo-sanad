@@ -111,12 +111,13 @@ export function useOrderActions(onDone?: () => void) {
   );
 
   const assign = useMutation<
-    { pricingError: string | null },
+    { pricingError: string | null; held?: boolean },
     [string, AssignTarget, string, { confirmMismatch?: boolean; slot?: { date: string; time: string } }?]
   >(async (id, type, partnerId, extra) => post(`/api/orders/${id}/assign`, { type, partnerId, ...extra }), {
     successMessage: null,
     onSuccess: (r) => {
       said("تم تعيين المنفّذ وإبلاغه", r.pricingError, "لم يُسعَّر الطلب");
+      if (r.held) toast.warning("الطلب ما زال معلّقاً", { description: "اضغط «استئناف» ليبدأ العمل عليه" });
       done();
     },
   });

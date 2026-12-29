@@ -2,7 +2,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, keysetArgs, ok, okList, toPage } from "@/lib/api-response";
-import { dateish, parseBody, parseQuery } from "@/lib/validation";
+import { dateish, money, parseBody, parseQuery } from "@/lib/validation";
 import { PartnerWalletError, debtState, recordDebt } from "@/server/services/partner-wallet";
 
 type Ctx = { params: Promise<{ partnerId: string }> };
@@ -21,7 +21,7 @@ const listQuerySchema = z.object({
  */
 const createDebtSchema = z
   .object({
-    amount: z.number().finite().positive({ message: "المبلغ أكبر من صفر" }),
+    amount: money(z.number().positive({ message: "المبلغ أكبر من صفر" })),
     reason: z.string().trim().min(3, { message: "اذكر سبب الدين" }).max(200),
     dueDate: dateish,
   })

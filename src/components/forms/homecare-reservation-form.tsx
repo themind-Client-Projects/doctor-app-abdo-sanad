@@ -23,6 +23,8 @@ import { apiFetch, useMutation } from '@/hooks/use-mutation';
 import { clearHomecareDraft, readHomecareDraft, saveHomecareDraft } from '@/lib/homecare-draft';
 import { localPhone, normalizePhone } from '@/lib/phone';
 import { useMe } from '@/hooks/use-me';
+import { useDashboardData } from '@/hooks/use-dashboard-data';
+import { STALE_TIME } from '@/lib/request-cache';
 import { baghdadDayKey } from '@/lib/time';
 import { HOME_CARE_EXTRAS, HOME_CARE_SERVICES } from '@/lib/choices';
 
@@ -38,6 +40,8 @@ const homecareSchema = z.object({
     .string()
     .min(1, { message: 'يرجى تحديد التاريخ' })
     .refine((v) => v >= baghdadDayKey(new Date()), { message: 'اختر اليوم أو يوماً قادماً' }),
+  governorateId: z.string().min(1, { message: 'اختر المحافظة' }),
+  area: z.string().trim().min(1, { message: 'اكتب المنطقة' }).max(120),
   address: z.string().min(5, { message: 'يرجى كتابة العنوان بالتفصيل' }),
   // #47 — «استمارة بيانات وتقييم حالة المريض (تتضمن الحالة الصحية، الاحتياجات
   // التمريضية/الطبية، العنوان، والملاحظات)» so the call centre can choose
@@ -49,6 +53,7 @@ const homecareSchema = z.object({
 });
 
 type HomecareFormValues = z.infer<typeof homecareSchema>;
+type Governorate = { id: string; name: string; areas: string[] | null };
 
 interface HomecareReservationFormProps {
   centerName?: string;
@@ -67,6 +72,8 @@ export function HomecareReservationForm({ centerName, type = 'nursing', onSucces
       phone: '',
       serviceType: '',
       date: '',
+      governorateId: '',
+      area: '',
       address: '',
       healthStatus: '',
       careNeeds: '',
@@ -93,6 +100,19 @@ export function HomecareReservationForm({ centerName, type = 'nursing', onSucces
     if (myPhone && !form.getValues('phone')) form.setValue('phone', myPhone);
   }, [form, myPhone]);
 
+  // Where the visit is. The saved place is only the starting point: the request
+  // used to carry it even when the address was a relative's in another city.
+  const { data: governorates } = useDashboardData<Governorate[]>({
+    url: '/api/public/governorates',
+    staleTime: STALE_TIME.reference,
+  });
+  useEffect(() => {
+    if (!user?.governorateId || form.getValues('governorateId')) return;
+    form.setValue('governorateId', user.governorateId);
+    if (user.area && !form.getValues('area')) form.setValue('area', user.area);
+  }, [form, user?.governorateId, user?.area]);
+  const areas = governorates?.find((g) => g.id === form.watch('governorateId'))?.areas ?? [];
+
   // The submit was `setTimeout(1500)` and a success panel: nothing was saved,
   // so every home-care request a patient sent went nowhere. It now reaches the
   // call centre as a real request, with the assessment attached (#47).
@@ -103,6 +123,8 @@ export function HomecareReservationForm({ centerName, type = 'nursing', onSucces
         method: 'POST',
         body: JSON.stringify({
           serviceType: chosen?.serviceType ?? (type === 'doctor' ? 'HOME_VISIT' : 'NURSING'),
+          governorateId: data.governorateId,
+          area: data.area,
           address: data.address,
           ...(data.notes?.trim() ? { notes: data.notes.trim() } : {}),
           intake: {
@@ -231,6 +253,52 @@ export function HomecareReservationForm({ centerName, type = 'nursing', onSucces
           )}
         />
 
+        <div className="grid grid-cols-2 gap-3">
+          <FormField
+            control={form.control}
+            name="governorateId"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>المحافظة</FormLabel>
+                <FormControl>
+                  <Select
+                    {...field}
+                    onChange={(e) => {
+                      field.onChange(e);
+                      // The area belongs to the governorate that was chosen.
+                      form.setValue('area', '');
+                    }}
+                  >
+                    <option value="" disabled>اختر...</option>
+                    {(governorates ?? []).map((g) => (
+                      <option key={g.id} value={g.id}>{g.name}</option>
+                    ))}
+                  </Select>
+                </FormControl>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+          <FormField
+            control={form.control}
+            name="area"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>المنطقة</FormLabel>
+                <FormControl>
+                  <Input list="homecare-areas" maxLength={120} {...field} />
+                </FormControl>
+                <datalist id="homecare-areas">
+                  {areas.map((a) => (
+                    <option key={a} value={a} />
+                  ))}
+                </datalist>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+        </div>
+
         <FormField
           control={form.control}
           name="address"
@@ -238,7 +306,7 @@ export function HomecareReservationForm({ centerName, type = 'nursing', onSucces
             <FormItem>
               <FormLabel>العنوان بالتفصيل</FormLabel>
               <FormControl>
-                <Input placeholder="المنطقة، المحلة، الزقاق، الدار..." icon={<MapPin className="w-5 h-5" />} {...field} />
+                <Input placeholder="المحلة، الزقاق، الدار، أقرب نقطة دالة" icon={<MapPin className="w-5 h-5" />} {...field} />
               </FormControl>
               <FormMessage />
             </FormItem>

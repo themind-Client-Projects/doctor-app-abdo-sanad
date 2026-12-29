@@ -69,6 +69,9 @@ const DECLINE_REASONS = [
   { key: "emergency", label: "ظرف طارئ" },
 ] as const;
 
+/** Brought to 0 by a discount: priced, and nobody pays for it. */
+const isFree = (r: Row) => r.amount === 0;
+
 const money = (n: number | null) => (n === null ? "غير مسعّر" : formatCurrency(n));
 
 const searchText = (r: Row) =>
@@ -176,7 +179,7 @@ function Screen({ kind, q, asked }: { kind: "visits" | "trips"; q: string; asked
         <div className="text-end">
           <p className="whitespace-nowrap text-foreground">{money(r.amount)}</p>
           {/* Cash collected at «مكتمل» marks the order paid too; that is not the wallet. */}
-          {r.prepaid && !r.cashCollectedAt ? <p className="text-[11px] text-emerald-600">مدفوع من المحفظة</p> : null}
+          {r.prepaid && !r.cashCollectedAt && !isFree(r) ? <p className="text-[11px] text-emerald-600">مدفوع من المحفظة</p> : null}
         </div>
       ),
       sortValue: (r) => r.amount ?? -1,
@@ -200,7 +203,7 @@ function Screen({ kind, q, asked }: { kind: "visits" | "trips"; q: string; asked
           header: "التحصيل",
           render: (r) => (
             <span className="text-xs text-muted-foreground">
-              {r.cashCollectedAt ? `نقداً — ${formatTime(r.cashCollectedAt)}` : r.prepaid ? "من المحفظة" : "—"}
+              {r.cashCollectedAt ? `نقداً — ${formatTime(r.cashCollectedAt)}` : isFree(r) ? "مجاناً" : r.prepaid ? "من المحفظة" : "—"}
             </span>
           ),
         },
@@ -367,18 +370,19 @@ function DeclineDialog({ row, onClose, onDone }: { row: Row; onClose: () => void
 /**
  * «مكتمل» — #38: «تم استلام المبلغ النقدي من المريض: [المبلغ]». Confirming it is
  * what records the collection and settles the order; an order already paid
- * from the wallet asks nothing about cash.
+ * from the wallet, or that costs nothing, asks nothing about cash.
  */
 function CompleteDialog({ row, onClose, onDone }: { row: Row; onClose: () => void; onDone: () => void }) {
   const [cashReceived, setCashReceived] = useState(false);
   const [note, setNote] = useState("");
+  const cash = !row.prepaid && !isFree(row);
   const { mutate, isPending } = useMutation(
     async () =>
       apiFetch<{ settled: boolean; settlementError: string | null }>(`/api/field-work/${row.id}`, {
         method: "POST",
         body: JSON.stringify({
           action: "complete",
-          ...(row.prepaid ? {} : { cashReceived }),
+          ...(cash ? { cashReceived } : {}),
           ...(note.trim() ? { note: note.trim() } : {}),
         }),
       }),
@@ -409,12 +413,16 @@ function CompleteDialog({ row, onClose, onDone }: { row: Row; onClose: () => voi
       onClose={onClose}
       onSubmit={() => void mutate()}
       isPending={isPending}
-      submitDisabled={!priced || (!row.prepaid && !cashReceived)}
+      submitDisabled={!priced || (cash && !cashReceived)}
       submitLabel="تأكيد الإكمال"
     >
       {!priced ? (
         <p className="rounded-xl border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
           الطلب غير مسعّر — اتصل بمركز الاتصال قبل الإكمال.
+        </p>
+      ) : isFree(row) ? (
+        <p className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 px-3 py-2 text-sm text-foreground">
+          الخدمة مجانية بعد الخصم — لا تأخذ مبلغاً من المريض.
         </p>
       ) : row.prepaid ? (
         <p className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 px-3 py-2 text-sm text-foreground">

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { phoneField } from "@/lib/validation";
 
 /**
  * What a patient tells the app that has no column of its own — kept whole on
@@ -18,7 +19,7 @@ export const intakeSchema = z
     service: z.string().trim().max(120).optional(),
     /** Who to call — #47's form is often filled for a parent or a child. */
     contactName: z.string().trim().max(120).optional(),
-    contactPhone: z.string().trim().max(20).optional(),
+    contactPhone: z.preprocess((v) => (v === "" ? undefined : v), phoneField.optional()),
     additionalServices: z.array(z.string().trim().max(60)).max(10).optional(),
     /** A taxi: the car asked for, who rides, and how often. None of the three
      *  moves the price — the owner has not ruled on a weekly or monthly fare. */

@@ -2,7 +2,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
-import { parseBody } from "@/lib/validation";
+import { parseBody, phoneField } from "@/lib/validation";
 import { donorCode } from "@/lib/blood-donor";
 import { REQUESTER_FIELDS_MESSAGE, bloodType } from "@/server/services/blood-bank";
 
@@ -25,7 +25,7 @@ const schema = z
   .object({
     requestType: z.enum(["DONOR", "REQUESTER"], { message: "اختر: متبرع أو طالب دم" }),
     fullName: z.string().trim().min(3, { message: "الاسم الثلاثي مطلوب" }).max(120),
-    phone: z.string().trim().min(6, { message: "رقم الهاتف مطلوب" }).max(32),
+    phone: phoneField,
     bloodType,
     governorateId: z.string().trim().min(1, { message: "المحافظة مطلوبة" }),
     /** «المحافظة والمنطقة» — the area is what the public list shows. */

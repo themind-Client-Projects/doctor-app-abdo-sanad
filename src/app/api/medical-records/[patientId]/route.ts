@@ -32,6 +32,9 @@ const updateRecordSchema = z
     currentMedications: lines,
     /** null clears it. */
     treatingDoctorId: z.string().trim().min(1).nullable().optional(),
+    /** `updatedAt` as the form read it — null when there was no file yet. Sent,
+     *  a file saved by someone else since is refused instead of written over. */
+    expectedUpdatedAt: z.iso.datetime({ message: "التاريخ غير صالح" }).nullable().optional(),
   })
   .strict();
 
@@ -124,7 +127,7 @@ export const GET = withAuth<Ctx>({ roles: RECORD_READ_ROLES }, async (req, { par
 export const PUT = withAuth<Ctx>({ roles: RECORD_WRITE_ROLES }, async (req, { params }, identity) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
   const { patientId } = await params;
-  const input = await parseBody(req, updateRecordSchema);
+  const { expectedUpdatedAt, ...input } = await parseBody(req, updateRecordSchema);
 
   // `PatientMedicalRecord.patientId` carries no foreign key: unchecked, any
   // string minted a medical file.
@@ -138,7 +141,14 @@ export const PUT = withAuth<Ctx>({ roles: RECORD_WRITE_ROLES }, async (req, { pa
   }
 
   const data = await prisma.$transaction(async (tx) => {
+    // One save at a time on a file, there or not yet: between reading its time
+    // and writing, another doctor's save would be neither seen nor kept.
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`medical_record:${patientId}`}))::text`;
     const before = await tx.patientMedicalRecord.findUnique({ where: { patientId } });
+    if (expectedUpdatedAt !== undefined) {
+      const read = expectedUpdatedAt === null ? null : Date.parse(expectedUpdatedAt);
+      if ((before?.updatedAt.getTime() ?? null) !== read) return null;
+    }
     const row = await tx.patientMedicalRecord.upsert({
       where: { patientId },
       update: input,
@@ -160,6 +170,9 @@ export const PUT = withAuth<Ctx>({ roles: RECORD_WRITE_ROLES }, async (req, { pa
     return row;
   });
 
+  if (!data) {
+    return fail(ErrorCode.INVALID_STATE_TRANSITION, 409, "عُدّل الملف للتو — أعد فتحه", { requestId });
+  }
   return ok(data, { requestId });
 });
 

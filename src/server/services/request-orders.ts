@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { TIMELINE_STEPS } from "@/lib/order-ladder";
 import { formatCurrency } from "@/lib/format";
 import { PROVIDER_SLOTS_IN_PRECEDENCE } from "@/lib/order-slots";
+import { paperLapsed } from "@/lib/clinical-stages";
 import { logAction } from "@/server/services/audit";
 import { liveComplex } from "@/server/services/complex-membership";
 import { notifyProviders } from "@/server/services/order-dispatch";
@@ -296,6 +297,7 @@ export async function moveDocuments(
     select: {
       id: true,
       status: true,
+      expiresAt: true,
       order: { select: { intake: true, paymentStatus: true } },
       doctor: { select: { user: { select: { partner: { select: MEMBERSHIP } } } } },
     },
@@ -318,6 +320,12 @@ export async function moveDocuments(
     }
   }
   if (docs.length === 0) return null;
+  // As «توجيه» refuses it: the next section could only turn it down again.
+  if (docs.some((d) => paperLapsed({ expiresAt: d.expiresAt, pharmacy: p.role === "PHARMACY", received: false }))) {
+    return p.role === "PHARMACY"
+      ? "انتهت صلاحية الوصفة — يلزم إصدار وصفة جديدة"
+      : "انتهت صلاحية طلب الطبيب — يلزم إصدار طلب جديد";
+  }
 
   const target = await tx.partner.findUnique({ where: { id: p.to.id }, select: MEMBERSHIP });
   for (const doc of docs) {
@@ -383,7 +391,7 @@ export async function backToDispatch(tx: Tx, orderId: string) {
 }
 
 /** After the commit: the employee whose order it is hears who refused, and why. */
-export async function announceRefusal(orderId: string, partnerId: string, reason: string) {
+export async function announceRefusal(orderId: string, partnerId: string, reason: string, lapsed = false) {
   const [order, partner] = await Promise.all([
     prisma.order.findUnique({ where: { id: orderId }, select: { operationsEmployeeId: true, orderNumber: true, patientName: true } }),
     prisma.partner.findUnique({ where: { id: partnerId }, select: { name: true } }),
@@ -391,7 +399,7 @@ export async function announceRefusal(orderId: string, partnerId: string, reason
   if (!order?.operationsEmployeeId) return;
   await notifyProviders(
     [order.operationsEmployeeId],
-    "رفض المنفّذ الطلب — عيّن غيره",
+    lapsed ? "رُفض الطلب — انتهت صلاحية وصفته" : "رفض المنفّذ الطلب — عيّن غيره",
     `${partner?.name ?? "القسم"}: ${reason} — ${order.patientName} — ${ref(order.orderNumber)}`
   );
 }

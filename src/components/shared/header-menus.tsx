@@ -51,7 +51,7 @@ export function NotificationBell({
 }: {
   viewAllHref?: string;
   /** Where opening a notice leads, when it names something with a screen. */
-  hrefOf?: (n: { title: string; body: string }) => string | null;
+  hrefOf?: (n: { type: string; title: string; body: string }) => string | null;
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);

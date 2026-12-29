@@ -16,6 +16,7 @@ import {
   isEligibleRecipient,
   referralExpiry,
   referralKindSchema,
+  referralPartyOf,
   referralScopeFor,
   referralStatusSchema,
   resolveReferablePatient,
@@ -92,7 +93,9 @@ export const GET = withAuth({ roles: ROLES.CLINICAL }, async (req, _ctx, identit
     listQuerySchema
   );
 
-  const ctx = await complexContextFor(identity);
+  // Not the caller's complex: what was sent and received inside one stays
+  // readable to both sides after either leaves it.
+  const party = referralPartyOf(identity);
 
   const filters: Prisma.ComplexReferralWhereInput = {};
   if (status) filters.status = status;
@@ -100,13 +103,13 @@ export const GET = withAuth({ roles: ROLES.CLINICAL }, async (req, _ctx, identit
 
   // Direction narrows WITHIN the caller's own slice; it can never widen it.
   // `referralScopeFor` is ANDed on top and fails closed, so `?box=inbox` from a
-  // partner in no complex still matches nothing rather than everything.
-  if (ctx && box !== "all") {
-    filters[box === "inbox" ? "toPartnerId" : "fromPartnerId"] = ctx.partnerId;
+  // caller who is nobody's partner matches nothing rather than everything.
+  if (party && box !== "all") {
+    filters[box === "inbox" ? "toPartnerId" : "fromPartnerId"] = party;
   }
 
   const where: Prisma.ComplexReferralWhereInput = {
-    AND: [filters, referralScopeFor(identity, ctx)],
+    AND: [filters, referralScopeFor(identity)],
   };
 
   const take = limit ?? 20;
@@ -125,10 +128,10 @@ export const GET = withAuth({ roles: ROLES.CLINICAL }, async (req, _ctx, identit
   // to decide between "respond" and "withdraw", and deriving it in the browser
   // from partner ids means shipping the caller's partnerId to do it.
   const data = items.map((row) => ({
-    ...decorateReferral(row, ctx?.partnerId ?? null),
+    ...decorateReferral(row, party),
     direction: isPlatformRole(identity.role)
       ? ("observed" as const)
-      : row.toPartnerId === ctx?.partnerId
+      : row.toPartnerId === party
         ? ("incoming" as const)
         : ("outgoing" as const),
   }));
@@ -198,7 +201,7 @@ export const POST = withAuth({ roles: ROLES.CLINICAL }, async (req, _ctx, identi
     });
   }
 
-  const patient = await resolveReferablePatient(identity, input.patientId, ctx);
+  const patient = await resolveReferablePatient(identity, input.patientId);
   if (!patient) {
     return fail(
       ErrorCode.BUSINESS_RULE_VIOLATION,
@@ -220,7 +223,7 @@ export const POST = withAuth({ roles: ROLES.CLINICAL }, async (req, _ctx, identi
       where: {
         AND: [
           { id: input.parentId, patientId: patient.id },
-          referralScopeFor(identity, ctx),
+          referralScopeFor(identity),
         ],
       },
       select: { id: true, status: true },

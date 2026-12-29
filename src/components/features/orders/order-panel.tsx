@@ -52,6 +52,9 @@ type Detail = BoardOrder & {
   log: { id: string; action: string; by: string | null; at: string; reason: string | null; note: string | null; despite: string[] }[];
 };
 
+/** Brought to 0 by a discount: priced, and nobody pays or is paid for it. */
+const isFree = (order: Detail) => order.totalAmount !== null && Number(order.totalAmount) === 0;
+
 const BUTTON =
   "inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-border px-3 text-xs font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-40";
 const PRIMARY =
@@ -241,8 +244,14 @@ export function OrderPanel({ orderId, onChanged }: { orderId: string; onChanged:
         </Row>
         <Row label="الدفع">
           <span className="flex flex-wrap items-center gap-2">
-            {labelOf(PAYMENT_METHOD_LABELS, order.paymentMethod)}
-            <PaymentPill status={order.paymentStatus} />
+            {isFree(order) ? (
+              "مجاناً"
+            ) : (
+              <>
+                {labelOf(PAYMENT_METHOD_LABELS, order.paymentMethod)}
+                <PaymentPill status={order.paymentStatus} />
+              </>
+            )}
           </span>
         </Row>
         <Row label="يتابعه">
@@ -389,7 +398,8 @@ function PriceDialog({ order, actions, onClose }: DialogProps) {
 
 /** Final, and it moves the money: always confirmed, and says what it will do. */
 function CompleteDialog({ order, actions, onClose }: DialogProps) {
-  const cash = order.paymentStatus !== "PAID";
+  const free = isFree(order);
+  const cash = order.paymentStatus !== "PAID" && !free;
   const providers = providersOf(order);
   const [holder, setHolder] = useState(providers.length === 1 ? providers[0].id : "");
   const [noResult, setNoResult] = useState(false);
@@ -431,6 +441,10 @@ function CompleteDialog({ order, actions, onClose }: DialogProps) {
             </Field>
           ) : null}
         </>
+      ) : free ? (
+        <p className="text-sm leading-relaxed text-foreground">
+          الخدمة مجانية بعد الخصم — لا مبلغ يُحصَّل من المريض. يُغلق الطلب نهائياً.
+        </p>
       ) : (
         <p className="text-sm leading-relaxed text-foreground">
           دفع المريض {amount} عبر التطبيق. يُغلق الطلب نهائياً وتُوزَّع حصص المنفّذين.

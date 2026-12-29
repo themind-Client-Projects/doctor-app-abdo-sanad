@@ -7,6 +7,7 @@ import Link from "next/link";
 import { signIn } from "next-auth/react";
 import { AlertCircle, ArrowRight, Loader2, Phone } from "lucide-react";
 import { safeInternalPath } from "@/lib/roles";
+import { digitsOf, normalizePhone } from "@/lib/phone";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 
 /**
@@ -137,10 +138,8 @@ function SignInFlow({ phoneSignIn }: { phoneSignIn: boolean }) {
 
   const handlePhoneSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    // Iraqi mobile numbers are 11 digits (07XXXXXXXXX); the server normalises
-    // to +964, so anything shorter is a typo rather than a format we accept.
-    const digits = phone.replace(/\D/g, "");
-    if (digits.length < 10) {
+    // The server's own rule, so nothing it would refuse is sent.
+    if (normalizePhone(phone) === null) {
       setError("أدخل رقم هاتف صحيح، مثال: 07701234567");
       return;
     }
@@ -177,7 +176,7 @@ function SignInFlow({ phoneSignIn }: { phoneSignIn: boolean }) {
   );
 
   const handleChange = (i: number, e: ChangeEvent<HTMLInputElement>) => {
-    const digits = e.target.value.replace(/\D/g, "");
+    const digits = digitsOf(e.target.value);
     // Several digits at once: the phone's SMS autofill («one-time-code») puts
     // the WHOLE code into the first box as one input event, not a paste. Taking
     // only the last digit kept one of the six, and the patient had to type the
@@ -216,7 +215,7 @@ function SignInFlow({ phoneSignIn }: { phoneSignIn: boolean }) {
 
   const handlePaste = (e: ClipboardEvent<HTMLInputElement>) => {
     e.preventDefault();
-    const pasted = e.clipboardData.getData("text").replace(/\D/g, "").slice(0, CODE_LENGTH);
+    const pasted = digitsOf(e.clipboardData.getData("text")).slice(0, CODE_LENGTH);
     if (!pasted) return;
     const next = Array(CODE_LENGTH)
       .fill("")

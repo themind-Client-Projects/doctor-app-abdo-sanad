@@ -280,9 +280,9 @@ export const toLadder = (o: LadderRow): LadderOrder => ({
 export async function cashHolderUnclear(orderId: string): Promise<boolean> {
   const order = await prisma.order.findUnique({
     where: { id: orderId },
-    select: { ...LADDER_SELECT, paymentStatus: true },
+    select: { ...LADDER_SELECT, paymentStatus: true, totalAmount: true },
   });
-  if (!order || order.paymentStatus === "PAID" || order.status === "COMPLETED") return false;
+  if (!order || order.paymentStatus === "PAID" || order.status === "COMPLETED" || !order.totalAmount?.greaterThan(0)) return false;
   return new Set(PROVIDER_SLOTS_IN_PRECEDENCE.map((slot) => order[slot]).filter(Boolean)).size > 1;
 }
 
@@ -420,6 +420,11 @@ export async function priceOrder(params: {
       },
     });
     if (claimed.count === 0) throw new OrderError("INVALID_TRANSITION", RACED);
+    // The visit prints the same fee its order charges.
+    await tx.appointment.updateMany({
+      where: { orderId: order.id, status: "scheduled" },
+      data: { price: quote.totalAmount },
+    });
     const row = await tx.order.findUniqueOrThrow({ where: { id: order.id } });
 
     if (quote.appliedCoupon && order.patientId) {
@@ -612,6 +617,9 @@ export const CASH_DUE_DAYS = 7;
  * as the provider's own «مكتمل» does (#38): the order PAID, the whole amount a
  * Debt on that provider, due in CASH_DUE_DAYS.
  *
+ * An order a discount brought to 0 is priced: there is no cash to confirm, no
+ * debt and nothing to distribute, so it is completed as PAID and that is all.
+ *
  * An order already completed but never marked collected is finished here too —
  * «تسجيل التحصيل» on التسويات. Repeating the call used to answer «تم تسجيل هذه
  * الخطوة مسبقاً», so such an order could never be collected or paid out.
@@ -648,7 +656,9 @@ export async function completeOrder(params: {
     },
   });
   if (!order) throw new OrderError("NOT_FOUND", "الطلب غير موجود");
-  const cash = order.paymentStatus !== "PAID";
+  if (order.totalAmount === null) throw new OrderError("NOT_PRICED", "يجب تسعير الطلب قبل إكماله");
+  const free = order.totalAmount.lessThanOrEqualTo(0);
+  const cash = order.paymentStatus !== "PAID" && !free;
   // The provider who did the work holds the cash — the same precedence
   // settlement uses to decide who the provider is.
   if (cash && params.cashHolderId && !PROVIDER_SLOTS_IN_PRECEDENCE.some((slot) => order[slot] === params.cashHolderId)) {
@@ -659,10 +669,6 @@ export async function completeOrder(params: {
     throw new OrderError("CASH_UNCONFIRMED", "أكّد أن المنفّذ استلم المبلغ النقدي من المريض");
   }
   if (cash && !collector) throw new OrderError("NO_PROVIDER", "لا يوجد منفّذ معيّن ليُسجَّل عليه المبلغ النقدي");
-
-  if (!order.totalAmount || order.totalAmount.lessThanOrEqualTo(new D(0))) {
-    throw new OrderError("NOT_PRICED", "يجب تسعير الطلب قبل إكماله");
-  }
 
   /** The cash recorded: the order paid, the whole amount owed by the provider. */
   const recordCash = async (tx: Prisma.TransactionClient) => {
@@ -744,10 +750,14 @@ export async function completeOrder(params: {
             });
           }
           if (cash) await recordCash(tx);
+          // Only while it is still free: re-priced a moment ago, it stays uncollected.
+          if (free) {
+            await tx.order.updateMany({ where: { id: order.id, totalAmount: { lte: 0 } }, data: { paymentStatus: "PAID" } });
+          }
         },
       });
 
-  if (params.settle === false) return { order: completed, settlement: null, settlementError: null };
+  if (params.settle === false || free) return { order: completed, settlement: null, settlementError: null };
 
   try {
     const settlement = await settleOrder(params.orderId, params.actorId);

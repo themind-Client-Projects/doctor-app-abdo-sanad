@@ -98,7 +98,7 @@ export function DoctorBookingDrawer({
         setUseWallet(true);
         setOutcome(null);
         // Agreeing to one doctor's fee is not agreeing to the next one's.
-        setFeeAccepted(false);
+        setAcceptedFee(null);
       }, 300);
       timersRef.current.push(t);
     }
@@ -194,7 +194,14 @@ export function DoctorBookingDrawer({
   }, [freeOn]);
 
   /** #43 — the fee is agreed to, not merely shown. */
-  const [feeAccepted, setFeeAccepted] = useState(false);
+  // The figure agreed to, not a bare tick: when the fee moves, nothing is agreed.
+  const [acceptedFee, setAcceptedFee] = useState<number | null>(null);
+  const feeAccepted = fee !== null && acceptedFee === fee;
+  /** Out of the wallet on confirm. A free call takes nothing from it. */
+  const payNow = eDeduction && fee !== 0;
+  /** What there is to agree to: a visit an offer made free has nothing. */
+  const feeToAccept = fee !== null && fee > 0 && !eDeduction ? fee : null;
+  const feeText = fee === null ? null : fee === 0 ? 'مجاني' : formatCurrency(fee);
 
   // The time asked for on the page before, if it is free. Once per opening: the
   // patient may then choose another.
@@ -297,7 +304,8 @@ export function DoctorBookingDrawer({
             serviceType,
             providerId: doctor.partnerId,
             source: channel,
-            payFromWallet: useWallet,
+            payFromWallet: useWallet && payNow,
+            ...(feeQuote && feeQuote.price !== null ? { acceptedPrice: feeQuote.price } : {}),
             // The doctor's time, held with the order. It was a sentence in
             // `notes`, so nothing stopped a second patient taking the same one.
             slot: { date: slotDate(selectedDate), time: selectedTime },
@@ -424,7 +432,7 @@ export function DoctorBookingDrawer({
 
                 {outcome?.total !== null && outcome?.total !== undefined ? (
                   <p className="text-sm text-gray-600 mb-2">
-                    المبلغ: <span className="font-extrabold text-primary">{formatCurrency(outcome.total)}</span>
+                    المبلغ: <span className="font-extrabold text-primary">{outcome.total === 0 ? 'مجاني' : formatCurrency(outcome.total)}</span>
                   </p>
                 ) : null}
 
@@ -507,10 +515,10 @@ export function DoctorBookingDrawer({
                       <span className="text-gray-500">الوقت</span>
                       <span className="font-bold text-primary bg-primary/10 px-2 py-0.5 rounded-md">{selectedTime}</span>
                     </div>
-                    {fee ? (
+                    {feeText ? (
                       <div className="pt-3 mt-3 border-t border-gray-100 flex justify-between items-center">
                         <span className="text-gray-600 font-bold">المبلغ المطلوب</span>
-                        <span className="text-lg font-black text-primary">{formatCurrency(fee)}</span>
+                        <span className="text-lg font-black text-primary">{feeText}</span>
                       </div>
                     ) : null}
                   </div>
@@ -519,16 +527,16 @@ export function DoctorBookingDrawer({
                 {/* #43 — «يوافق على سعر الكشفية الظاهر له في التطبيق كإقرار
                     بالعلم، ويكون الدفع نقداً عند زيارة العيادة». Not needed on
                     the wallet path: paying is the agreement. */}
-                {fee && !eDeduction ? (
+                {feeToAccept !== null ? (
                   <label className="flex items-start gap-3 rounded-2xl border border-gray-100 bg-white p-4 text-sm">
                     <input
                       type="checkbox"
                       className="mt-0.5 h-5 w-5 accent-primary"
                       checked={feeAccepted}
-                      onChange={(e) => setFeeAccepted(e.target.checked)}
+                      onChange={(e) => setAcceptedFee(e.target.checked ? feeToAccept : null)}
                     />
                     <span className="text-gray-700">
-                      أوافق على سعر الكشفية: <strong className="text-primary">{formatCurrency(fee)}</strong>
+                      أوافق على سعر الكشفية: <strong className="text-primary">{formatCurrency(feeToAccept)}</strong>
                       {serviceType === 'IN_PERSON_CONSULT' ? (
                         <span className="mt-0.5 block text-xs text-gray-500">والدفع نقداً عند زيارة العيادة</span>
                       ) : null}
@@ -541,7 +549,7 @@ export function DoctorBookingDrawer({
                     payment-method chooser was a control whose selection was
                     never submitted; `useWallet` only reaches the request on
                     the eDeduction branch. */}
-                {eDeduction && (
+                {payNow && (
                 <div>
                   <h4 className="font-bold text-gray-800 mb-3 text-base">طريقة الدفع</h4>
                   <div className="space-y-3">
@@ -732,10 +740,10 @@ export function DoctorBookingDrawer({
                         <span>{doctor.clinic} {doctor.clinic && doctor.location ? '—' : ''} {doctor.location}</span>
                       </div>
                     )}
-                    {fee ? (
+                    {feeText ? (
                       <div className="pt-2 border-t border-primary/10 flex justify-between items-center">
                         <span className="text-xs text-gray-500">رسوم الكشف</span>
-                        <span className="font-extrabold text-primary">{formatCurrency(fee)}</span>
+                        <span className="font-extrabold text-primary">{feeText}</span>
                       </div>
                     ) : null}
                   </div>
@@ -759,13 +767,17 @@ export function DoctorBookingDrawer({
           ) : (
             <div className="shrink-0 bg-white border-t border-gray-100 p-4 z-20 shadow-[0_-10px_40px_rgba(0,0,0,0.05)]" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 8px) + 8px)' }}>
               <DrawerFooter className="p-0 flex flex-col gap-2">
-                {step === 'payment' && !eDeduction ? (
+                {step === 'payment' && !payNow ? (
                   <p className="text-xs text-gray-500 leading-relaxed text-center pb-1">
-                    {!eBooking
-                      ? 'سيصلك اتصال من موظف التطبيق لتأكيد الموعد والدفع.'
-                      : serviceType === 'ONLINE_CONSULT'
-                        ? 'سيتم تأكيد حجزك مباشرة، ويتواصل معك موظف التطبيق للدفع قبل الاستشارة.'
-                        : 'سيتم تأكيد حجزك مباشرة، والدفع عند الوصول.'}
+                    {fee === 0
+                      ? eBooking
+                        ? 'سيتم تأكيد حجزك مباشرة.'
+                        : 'سيصلك اتصال من موظف التطبيق لتأكيد الموعد.'
+                      : !eBooking
+                        ? 'سيصلك اتصال من موظف التطبيق لتأكيد الموعد والدفع.'
+                        : serviceType === 'ONLINE_CONSULT'
+                          ? 'سيتم تأكيد حجزك مباشرة، ويتواصل معك موظف التطبيق للدفع قبل الاستشارة.'
+                          : 'سيتم تأكيد حجزك مباشرة، والدفع عند الوصول.'}
                   </p>
                 ) : null}
                 {step === 'select_time' ? (
@@ -779,7 +791,7 @@ export function DoctorBookingDrawer({
                 ) : (
                   <Button
                     className="w-full rounded-xl py-5 font-bold text-base shadow-lg shadow-primary/20 transition-colors hover:shadow-primary/30 active:scale-[0.98]"
-                    disabled={confirming || (Boolean(fee) && !eDeduction && !feeAccepted)}
+                    disabled={confirming || (feeToAccept !== null && !feeAccepted)}
                     onClick={() => void confirmBooking()}
                   >
                     {/* The label must describe what the button actually does.
@@ -787,7 +799,7 @@ export function DoctorBookingDrawer({
                         be a lie the next screen contradicts. */}
                     {confirming
                       ? 'جاري التأكيد...'
-                      : eDeduction
+                      : payNow
                         ? 'تأكيد والاستقطاع من المحفظة'
                         : eBooking
                           ? 'تأكيد الحجز'

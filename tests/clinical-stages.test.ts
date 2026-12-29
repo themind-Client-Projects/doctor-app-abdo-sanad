@@ -5,6 +5,7 @@ import {
   callNext,
   hasResults,
   labNext,
+  paperLapsed,
   prescriptionNext,
   radiologyNext,
   radiologyStagesFor,
@@ -44,10 +45,22 @@ describe("clinical ladders", () => {
 
   it("dispensing needs a pharmacy, and returns only what was delivered", () => {
     expect(prescriptionNext("new", { pharmacy: false, expired: false })?.blocked).toBeTruthy();
-    expect(prescriptionNext("ready", { pharmacy: true, expired: true })?.blocked).toBeTruthy();
+    // An expired one is stopped before it is prepared, not when it is handed over.
+    for (const at of ["new", "preparing", "ready"]) {
+      expect(prescriptionNext(at, { pharmacy: true, expired: true })?.blocked).toBeTruthy();
+    }
     expect(prescriptionNext("delivered", { pharmacy: true, expired: false })?.key).toBe("returned");
     expect(prescriptionNext("returned", { pharmacy: true, expired: false })).toBeNull();
     expect(prescriptionNext("cancelled", { pharmacy: true, expired: false })).toBeNull();
+  });
+
+  it("a paper's date stops who has not started, and a pharmacy at any stage", () => {
+    const expiresAt = new Date(Date.now() - 1000);
+    expect(paperLapsed({ expiresAt, pharmacy: false, received: false })).toBe(true);
+    expect(paperLapsed({ expiresAt, pharmacy: false, received: true })).toBe(false);
+    expect(paperLapsed({ expiresAt: expiresAt.toISOString(), pharmacy: true, received: true })).toBe(true);
+    expect(paperLapsed({ expiresAt: new Date(Date.now() + 60_000), pharmacy: true, received: false })).toBe(false);
+    expect(paperLapsed({ expiresAt: null, pharmacy: true, received: false })).toBe(false);
   });
 
   it("a call moves forward to its end", () => {

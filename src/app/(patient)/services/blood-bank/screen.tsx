@@ -9,6 +9,7 @@ import { apiFetch, useMutation } from '@/hooks/use-mutation';
 import { useAuthGuard } from '@/hooks/use-auth-guard';
 import { STALE_TIME, invalidate } from '@/lib/request-cache';
 import { BLOOD_REQUEST_STATUS, OPEN_BLOOD_STATUSES } from '@/lib/blood-donor';
+import { PHONE_INVALID, digitsOf, normalizePhone } from '@/lib/phone';
 import { formatDate, formatNumber, formatDateTime } from '@/lib/format';
 import { LoadError } from '@/components/shared/load-error';
 
@@ -328,6 +329,7 @@ function BloodForm({ kind, governorates, onDone }: { kind: 'DONOR' | 'REQUESTER'
   });
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
     setF((s) => ({ ...s, [k]: e.target.value }));
+  const [phoneError, setPhoneError] = useState('');
 
   const { mutate: send, isPending } = useMutation(
     async () =>
@@ -343,7 +345,7 @@ function BloodForm({ kind, governorates, onDone }: { kind: 'DONOR' | 'REQUESTER'
           ...(kind === 'REQUESTER'
             ? {
                 operationType: f.operationType.trim(),
-                bagsNeeded: Number(f.bagsNeeded),
+                bagsNeeded: Number(digitsOf(f.bagsNeeded)),
                 operationPlace: f.operationPlace.trim(),
               }
             : {}),
@@ -358,21 +360,39 @@ function BloodForm({ kind, governorates, onDone }: { kind: 'DONOR' | 'REQUESTER'
 
   const ready =
     f.fullName.trim().length >= 3 &&
-    f.phone.trim().length >= 6 &&
+    f.phone.trim() &&
     f.bloodType &&
     f.governorateId &&
-    (kind === 'DONOR' || (f.operationType.trim() && Number(f.bagsNeeded) > 0 && f.operationPlace.trim()));
+    (kind === 'DONOR' || (f.operationType.trim() && Number(digitsOf(f.bagsNeeded)) > 0 && f.operationPlace.trim()));
 
   return (
     <form
       className="space-y-3 rounded-3xl border border-gray-100 bg-white p-5 shadow-sm"
       onSubmit={(e) => {
         e.preventDefault();
+        // The call centre has nothing else to reach them by.
+        if (normalizePhone(f.phone) === null) return setPhoneError(PHONE_INVALID);
         ensureSignedIn(() => void send());
       }}
     >
       <input aria-label="الاسم الثلاثي" placeholder="الاسم الثلاثي" className={input} value={f.fullName} onChange={set('fullName')} />
-      <input aria-label="رقم الهاتف" placeholder="رقم الهاتف" dir="ltr" className={input} value={f.phone} onChange={set('phone')} />
+      <div>
+        <input
+          aria-label="رقم الهاتف"
+          placeholder="رقم الهاتف"
+          type="tel"
+          dir="ltr"
+          className={input}
+          value={f.phone}
+          aria-invalid={phoneError !== ''}
+          aria-describedby={phoneError ? 'blood-phone-error' : undefined}
+          onChange={(e) => {
+            setPhoneError('');
+            set('phone')(e);
+          }}
+        />
+        {phoneError ? <p id="blood-phone-error" role="alert" className="mt-1.5 text-xs font-medium text-red-600">{phoneError}</p> : null}
+      </div>
       <select aria-label="فصيلة الدم" className={input} value={f.bloodType} onChange={set('bloodType')}>
         <option value="">فصيلة الدم</option>
         {BLOOD_TYPES.map(([value, label]) => (

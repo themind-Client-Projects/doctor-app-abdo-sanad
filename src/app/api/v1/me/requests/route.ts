@@ -5,6 +5,7 @@ import { withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { parseBody } from "@/lib/validation";
 import { intakeSchema } from "@/lib/intake";
+import { missingPlace } from "@/lib/place-needed";
 import { orderChanged } from "@/server/services/patient-notices";
 
 /**
@@ -25,6 +26,15 @@ import { orderChanged } from "@/server/services/patient-notices";
  */
 
 const REQUESTABLE = ["IN_PERSON_CONSULT", "ONLINE_CONSULT", "HOME_VISIT", "NURSING", "PHYSIOTHERAPY", "HOME_BLOOD_DRAW", "SURGERY"] as const;
+
+/** Where each kind of job happens, as its web form asks. A consultation needs no place. */
+const PLACE_NEEDED: Partial<Record<(typeof REQUESTABLE)[number], Parameters<typeof missingPlace>[1]>> = {
+  HOME_VISIT: ["governorateId", "area", "address"],
+  NURSING: ["governorateId", "area", "address"],
+  PHYSIOTHERAPY: ["governorateId", "area", "address"],
+  HOME_BLOOD_DRAW: ["governorateId", "area", "address"],
+  SURGERY: ["governorateId", "area"],
+};
 
 const schema = z
   .object({
@@ -58,6 +68,15 @@ export const POST = withAuth({}, async (req, _ctx, identity) => {
     if (!gov) return fail(ErrorCode.INVALID_REFERENCE, 422, "المحافظة غير موجودة", { requestId });
   }
 
+  const governorateId = input.governorateId ?? patient.governorateId;
+  // The saved area belongs to the saved governorate: with another one chosen,
+  // the call centre read «البصرة · الكرادة».
+  const area = input.area || (governorateId === patient.governorateId ? patient.area : null);
+  const missing = missingPlace({ governorateId, area, address: input.address }, PLACE_NEEDED[input.serviceType] ?? []);
+  if (missing.length > 0) {
+    return fail(ErrorCode.BUSINESS_RULE_VIOLATION, 422, missing[0].message, { requestId, details: missing });
+  }
+
   const order = await prisma.order.create({
     data: {
       patientId: identity.userId,
@@ -66,10 +85,8 @@ export const POST = withAuth({}, async (req, _ctx, identity) => {
       serviceType: input.serviceType,
       status: "NEW",
       source: input.source,
-      governorateId: input.governorateId ?? patient.governorateId,
-      // The saved area belongs to the saved governorate: with another one chosen,
-      // the call centre read «البصرة · الكرادة».
-      area: input.area ?? (!input.governorateId || input.governorateId === patient.governorateId ? patient.area : null),
+      governorateId,
+      area,
       address: input.address ?? null,
       notes: input.notes ?? null,
       intake: (input.intake ?? undefined) as Prisma.InputJsonValue | undefined,

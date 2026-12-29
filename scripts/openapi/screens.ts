@@ -12,7 +12,8 @@ import type { AppName } from "./operations";
 
 /** `any`: the address is handed to a component that reads and writes it. */
 type Call = { url: string; method: string };
-type Module = { imports: string[]; calls: Call[] };
+/** `from`: the file a name is passed on from (`export { X } from "./x"`). */
+type Module = { imports: string[]; from: Map<string, string>; calls: Call[] };
 
 const ROOT = process.cwd();
 const AREAS: { folder: string; app: AppName; title: string }[] = [
@@ -33,19 +34,36 @@ function resolveImport(from: string, name: string): string | null {
   return ["", ".tsx", ".ts", "/index.ts", "/index.tsx"].map((end) => base + end).find(isFile) ?? null;
 }
 
+/**
+ * The data layer and the routes hold addresses a screen does not call. A server
+ * file that draws one (`.tsx`) is part of the screen.
+ */
+const isScreen = (file: string) => !/\/src\/app\/api\//.test(file) && (file.endsWith(".tsx") || !/\/src\/server\//.test(file));
+
 const modules = new Map<string, Module>();
 
 function readModule(file: string): Module {
   const known = modules.get(file);
   if (known) return known;
   const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  const found: Module = { imports: [], calls: [] };
+  const found: Module = { imports: [], from: new Map(), calls: [] };
   modules.set(file, found);
 
   const visit = (node: ts.Node): void => {
     if (ts.isImportDeclaration(node) && !node.importClause?.isTypeOnly) {
       const target = resolveImport(file, (node.moduleSpecifier as ts.StringLiteral).text);
-      if (target && !/\/src\/(server|app\/api)\//.test(target)) found.imports.push(target);
+      if (target && isScreen(target)) {
+        // Only the file each imported name comes from, not all that the door
+        // it came through leads to.
+        const { from } = readModule(target);
+        const names = node.importClause?.namedBindings;
+        const imported = names && ts.isNamedImports(names) ? names.elements.map((e) => (e.propertyName ?? e.name).text) : [];
+        found.imports.push(target, ...imported.flatMap((name) => from.get(name) ?? []));
+      }
+    }
+    if (ts.isExportDeclaration(node) && node.moduleSpecifier && node.exportClause && ts.isNamedExports(node.exportClause)) {
+      const target = resolveImport(file, (node.moduleSpecifier as ts.StringLiteral).text);
+      if (target && isScreen(target)) for (const e of node.exportClause.elements) found.from.set(e.name.text, target);
     }
     if (ts.isStringLiteralLike(node) || ts.isTemplateExpression(node)) {
       const text = ts.isTemplateExpression(node)

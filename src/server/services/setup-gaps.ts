@@ -12,7 +12,7 @@ import { SUPPORT_WHATSAPP, readSetting } from "@/server/services/app-settings";
  */
 
 export type SetupGap = {
-  kind: "NO_HOURS" | "NO_SERVICE" | "NO_CONTRACT" | "CONTRACT_ENDED" | "CONTRACT_ENDING" | "NO_SUPPORT_NUMBER";
+  kind: "NO_HOURS" | "NO_SERVICE" | "NO_CONTRACT" | "NO_RULE" | "CONTRACT_ENDED" | "CONTRACT_ENDING" | "NO_SUPPORT_NUMBER";
   partnerId: string | null;
   name: string | null;
   type: string | null;
@@ -33,8 +33,14 @@ export async function setupGaps(now = new Date()): Promise<SetupGap[]> {
         id: true,
         name: true,
         type: true,
-        contract: { select: { isActive: true, endDate: true } },
-        serviceConfigs: { where: { status: { in: [...LIVE_SERVICE_STATUSES] } }, select: { id: true }, take: 1 },
+        contract: {
+          select: {
+            isActive: true,
+            endDate: true,
+            commissionRules: { where: { effectiveTo: null }, select: { serviceType: true } },
+          },
+        },
+        serviceConfigs: { where: { status: { in: [...LIVE_SERVICE_STATUSES] } }, select: { serviceType: true } },
         user: {
           select: {
             doctorProfile: { select: { schedules: { where: { isActive: true }, select: { id: true }, take: 1 } } },
@@ -63,7 +69,12 @@ export async function setupGaps(now = new Date()): Promise<SetupGap[]> {
     if (sells && p.user.doctorProfile && p.user.doctorProfile.schedules.length === 0) found.push(gap("NO_HOURS"));
     if (!p.contract || !p.contract.isActive) found.push(gap("NO_CONTRACT"));
     else if (p.contract.endDate < now) found.push(gap("CONTRACT_ENDED", p.contract.endDate));
-    else if (p.contract.endDate < soon) found.push(gap("CONTRACT_ENDING", p.contract.endDate));
+    else {
+      if (p.contract.endDate < soon) found.push(gap("CONTRACT_ENDING", p.contract.endDate));
+      // Once per partner, however many of their services have no percentages.
+      const ruled = new Set(p.contract.commissionRules.map((r) => r.serviceType));
+      if (p.serviceConfigs.some((s) => !ruled.has(s.serviceType))) found.push(gap("NO_RULE"));
+    }
     return found;
   });
 

@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { renderSVG } from "uqr";
@@ -5,6 +6,7 @@ import { pageIdentity } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { APPOINTMENT_TYPE_LABELS, labelOf } from "@/lib/labels";
+import { ForceLight } from "@/components/force-light";
 import { PageActions } from "@/components/features/referrals/page-actions";
 import { PrintButton } from "@/components/features/referrals/print-button";
 import { voucherNumber } from "@/lib/voucher";
@@ -18,6 +20,10 @@ import { voucherNumber } from "@/lib/voucher";
  * QR code of that serial — a two-dimensional barcode the clinic's phone camera
  * reads without a scanner, rendered as SVG on the server so it prints the same
  * with or without JavaScript.
+ *
+ * With the printed papers rather than under the patient's layout: that one puts
+ * the website's tabs below the slip, and inside a phone app they led to a
+ * sign-in page.
  *
  * The patient's own voucher only: someone else's appointment id is the same
  * "no such page" as a wrong one.
@@ -62,9 +68,16 @@ export default async function VoucherPage({ params }: { params: Promise<{ id: st
 
   return (
     <div className="mx-auto max-w-md px-4 py-6 print:px-0">
-      <div className="mb-4 flex items-center justify-between print:hidden">
+      <ForceLight />
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3 print:hidden">
         <h1 className="text-lg font-bold text-gray-900">قسيمة الحجز</h1>
         <PageActions>
+          <Link
+            href="/bookings"
+            className="inline-flex min-h-11 items-center rounded-lg border border-gray-200 bg-white px-4 text-sm font-medium text-gray-800 transition-colors hover:bg-gray-50"
+          >
+            رجوع إلى حجوزاتي
+          </Link>
           <PrintButton />
         </PageActions>
       </div>
@@ -93,7 +106,11 @@ export default async function VoucherPage({ params }: { params: Promise<{ id: st
           {a.price !== null ? (
             <Row
               label="الكشفية"
-              value={`${formatCurrency(Number(a.price))}${a.type === "IN_PERSON" ? " — تُدفع نقداً عند الزيارة" : ""}`}
+              value={
+                Number(a.price) === 0
+                  ? "مجاني"
+                  : `${formatCurrency(Number(a.price))}${a.type === "IN_PERSON" ? " — تُدفع نقداً عند الزيارة" : ""}`
+              }
             />
           ) : null}
         </dl>

@@ -201,7 +201,7 @@ export default function OffersPage() {
       key: "name",
       header: "العرض",
       render: (r) => (
-        <div className="min-w-0">
+        <div className="min-w-0 md:max-w-[13rem] min-[1400px]:max-w-xs">
           <p className="truncate font-medium text-foreground">{r.name}</p>
           <p className="truncate text-xs text-muted-foreground">
             {r.partner ? r.partner.name : "عرض المنصّة"}

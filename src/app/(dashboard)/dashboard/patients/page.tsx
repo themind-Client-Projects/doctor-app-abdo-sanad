@@ -11,6 +11,7 @@ import { useRole } from "@/hooks/use-role";
 import { DataTable, type Column } from "@/components/data/data-table";
 import { PageHeader } from "@/components/data/crud-kit";
 import { formatDate, formatNumber } from "@/lib/format";
+import { PATIENT_VISIT_LABELS } from "@/lib/labels";
 
 // ─────────────────────────────────────────────────────────────
 // مرضاي — derived, because nothing stores "my patients".
@@ -205,9 +206,9 @@ function PatientsTable() {
             options: [
               // Offered only where it can match: `status: "scheduled"` is set
               // from `nextAppointment`, which is null for every non-doctor row.
-              ...(hasAppointments ? [{ value: "scheduled", label: "لديه موعد قادم" }] : []),
-              { value: "past", label: "زيارة سابقة" },
-              { value: "new", label: "جديد" },
+              ...(hasAppointments ? [{ value: "scheduled", label: PATIENT_VISIT_LABELS.scheduled }] : []),
+              { value: "past", label: PATIENT_VISIT_LABELS.past },
+              { value: "new", label: PATIENT_VISIT_LABELS.new },
             ],
             match: (r, v) => r.status === v,
           },

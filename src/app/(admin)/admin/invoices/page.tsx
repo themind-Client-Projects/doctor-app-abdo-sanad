@@ -156,7 +156,7 @@ export default function InvoicesPage() {
         key: "dueDate",
         header: "تاريخ الاستحقاق",
         render: (r) => (
-          <span className="whitespace-nowrap text-xs text-muted-foreground">{formatDate(r.dueDate)}</span>
+          <span className="text-xs text-muted-foreground">{formatDate(r.dueDate)}</span>
         ),
         sortValue: (r) => new Date(r.dueDate).getTime(),
       },
@@ -164,7 +164,7 @@ export default function InvoicesPage() {
         key: "paidAt",
         header: "تاريخ الدفع",
         render: (r) => (
-          <span className="whitespace-nowrap text-xs text-muted-foreground">
+          <span className="text-xs text-muted-foreground">
             {r.paidAt ? formatDate(r.paidAt) : "—"}
           </span>
         ),

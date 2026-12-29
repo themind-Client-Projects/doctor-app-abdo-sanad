@@ -8,6 +8,7 @@ import {
 } from "./referral-forms";
 import { prisma } from "@/lib/prisma";
 import type { Identity } from "@/lib/api-auth";
+import { paperLapsed } from "@/lib/clinical-stages";
 import { isPlatformRole } from "@/lib/roles";
 import { documentVerifyCode, documentVerifyUrl } from "@/lib/document-verify";
 
@@ -96,6 +97,23 @@ export async function complexContextFor(identity: Identity): Promise<ComplexCont
   };
 }
 
+/**
+ * Who the caller is on a referral ALREADY WRITTEN, or null when they can be on
+ * none.
+ *
+ * Their own partner id, whatever complex they are in now. Membership decides
+ * who may write a referral; it must not take back the ones already written —
+ * a lab taken out of the complex with a blood sample in its hands could no
+ * longer send the result, and the doctor could no longer read past ones.
+ *
+ * Never a patient, even one whose account still carries a partner link, nor a
+ * driver: a referral is a clinical paper.
+ */
+export function referralPartyOf(identity: Identity): string | null {
+  if (isPlatformRole(identity.role) || identity.role === "PATIENT" || identity.role === "DRIVER") return null;
+  return identity.partnerId;
+}
+
 /** Everyone the caller may refer to: the complex's other members, plus its owner. */
 export async function eligibleRecipients(ctx: ComplexContext) {
   const [members, complex] = await Promise.all([
@@ -177,7 +195,7 @@ export const REFERRAL_INCLUDE = {
   },
   complex: { select: { id: true, name: true } },
   // Read for `cashDue`; the order itself is not sent.
-  order: { select: { status: true, paymentStatus: true } },
+  order: { select: { status: true, paymentStatus: true, totalAmount: true } },
   // The five-stage track the client's form draws, each step with its own time.
   events: {
     select: { id: true, status: true, at: true, byUserId: true, note: true },
@@ -255,8 +273,9 @@ export function decorateReferral<
     clinical: Prisma.JsonValue;
     expiresAt: Date | null;
     status: string;
-    order: { status: string; paymentStatus: string } | null;
+    order: { status: string; paymentStatus: string; totalAmount: Prisma.Decimal | null } | null;
     toPartner: { type: string };
+    events: { status: string; note: string | null }[];
   },
   P extends ChainLink,
   C extends ChainLinkWithParties,
@@ -271,9 +290,21 @@ export function decorateReferral<
   const referenceNumber = referralNumber(row.kind, row.seq, row.createdAt);
   // Taken out before the rest is spread, so the type says what is sent.
   const { clinical, parent, children, order, ...rest } = row;
+  // A child is its own document with its own two parties. Platform roles
+  // (no partner) see the whole chain, as they do everywhere else.
+  const seen = children.filter(
+    (child) =>
+      !viewerPartnerId || child.fromPartnerId === viewerPartnerId || child.toPartnerId === viewerPartnerId
+  );
 
   return {
     ...rest,
+    // «أُعيدت الإحالة» names where the patient was sent next. Hidden from the
+    // list of children and written in this note, it was not hidden at all.
+    events:
+      seen.length < children.length
+        ? rest.events.map((e): T["events"][number] => (e.status === "re_referred" ? { ...e, note: null } : e))
+        : rest.events,
     referenceNumber,
     /**
      * The QR's payload — what a phone camera opens to check this document.
@@ -287,29 +318,27 @@ export function decorateReferral<
     clinical: parseClinical(row.kind, clinical),
     /**
      * Finishing it collects the price in cash, and must say so
-     * (`cashReceived`). Not when its order was cancelled or already paid; one
-     * still «sent» has no order yet, and opens it by being finished.
+     * (`cashReceived`). Not when its order was cancelled, already paid or
+     * comes to nothing; one still «sent» has no order yet, and opens it by
+     * being finished.
      */
     cashDue:
       isBilledRecipient(row.toPartner.type) &&
-      (order ? order.paymentStatus !== "PAID" && order.status !== "CANCELLED" : row.status === "sent"),
-    /** True once a pharmacy or an imaging centre should refuse to act on it. */
-    isExpired: row.expiresAt !== null && row.expiresAt.getTime() < Date.now(),
+      (order
+        ? order.paymentStatus !== "PAID" && order.status !== "CANCELLED" && !order.totalAmount?.isZero()
+        : row.status === "sent"),
+    /** True once nobody may act on it. One taken up in time can be finished. */
+    isExpired: referralLapsed(row),
     // The chain, with its numbers already rendered. A client showing "أُعيدت
     // إلى RX-2026-00043" must not have to know how a reference is built.
     parent: parent ? withReference(parent) : null,
-    children: children
-      // A child is its own document with its own two parties. Platform roles
-      // (no partner) see the whole chain, as they do everywhere else.
-      .filter(
-        (child) =>
-          !viewerPartnerId ||
-          child.fromPartnerId === viewerPartnerId ||
-          child.toPartnerId === viewerPartnerId
-      )
-      .map(withReference),
+    children: seen.map(withReference),
   };
 }
+
+/** Past its thirty days, and not taken up before they ran out. */
+export const referralLapsed = (r: { expiresAt: Date | null; status: string; toPartner: { type: string } }) =>
+  paperLapsed({ expiresAt: r.expiresAt, pharmacy: r.toPartner.type === "PHARMACY", received: r.status !== "sent" });
 
 /** The minimum `REFERRAL_INCLUDE` selects for a parent or a child. */
 type ChainLink = { kind: ReferralKind; seq: number; createdAt: Date };
@@ -339,13 +368,11 @@ function safeVerifyUrl(
  * complex, since it carries another provider's clinical note about a patient.
  * Platform roles see everything, as they do elsewhere.
  *
- * Fails closed: a caller in no complex matches nothing.
+ * Fails closed: a caller who is nobody's partner matches nothing.
  */
-export function referralScopeFor(
-  identity: Identity,
-  ctx: ComplexContext | null
-): Prisma.ComplexReferralWhereInput {
+export function referralScopeFor(identity: Identity): Prisma.ComplexReferralWhereInput {
   if (isPlatformRole(identity.role)) return {};
-  if (!ctx) return { id: "__no_such_referral__" };
-  return { OR: [{ fromPartnerId: ctx.partnerId }, { toPartnerId: ctx.partnerId }] };
+  const party = referralPartyOf(identity);
+  if (!party) return { id: "__no_such_referral__" };
+  return { OR: [{ fromPartnerId: party }, { toPartnerId: party }] };
 }

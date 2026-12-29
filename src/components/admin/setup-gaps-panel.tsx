@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { CalendarClock, CalendarX, ChevronDown, ChevronLeft, FileWarning, ListX, MessageCircle, type LucideIcon } from "lucide-react";
+import { CalendarClock, CalendarX, ChevronDown, ChevronLeft, FileWarning, ListX, MessageCircle, Percent, type LucideIcon } from "lucide-react";
 import { formatDate, formatNumber } from "@/lib/format";
 import { PARTNER_TYPE_LABELS, labelOf } from "@/lib/labels";
 import type { SetupGap } from "@/server/services/setup-gaps";
@@ -12,6 +12,7 @@ const GROUPS: { kind: SetupGap["kind"]; title: string; stops: string; tab: strin
   { kind: "NO_HOURS", title: "أطباء بلا أوقات دوام", stops: "لا يستطيع المرضى حجز موعد معهم", tab: "schedule", icon: CalendarClock },
   { kind: "NO_SERVICE", title: "شركاء بلا خدمة مفعّلة", stops: "لا يمكن حجزهم", tab: "services", icon: ListX },
   { kind: "NO_CONTRACT", title: "شركاء بلا عقد فعّال", stops: "لا يمكن تسوية طلباتهم", tab: "contracts", icon: FileWarning },
+  { kind: "NO_RULE", title: "شركاء لهم خدمة بلا نسبة", stops: "لا يمكن تسوية طلباتها", tab: "commissions", icon: Percent },
   { kind: "CONTRACT_ENDED", title: "عقود انتهت", stops: "لا يمكن تسوية طلبات أصحابها", tab: "contracts", icon: CalendarX },
   { kind: "CONTRACT_ENDING", title: "عقود تنتهي قريباً", stops: "خلال 30 يوماً", tab: "contracts", icon: CalendarClock },
 ];

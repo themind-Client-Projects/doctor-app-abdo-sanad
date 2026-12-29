@@ -48,6 +48,10 @@ export async function createPhoneOrder(
   if (!patient || patient.deletedAt || patient.role !== "PATIENT") throw new OrderError("NOT_FOUND", "المريض غير موجود");
   if (!patient.isActive) throw new OrderError("RULE", "حساب المريض معطّل");
 
+  // Whoever is sent rings this number.
+  const patientPhone = normalizePhone(input.patientPhone);
+  if (!patientPhone) throw new OrderError("RULE", "رقم هاتف المريض غير صالح");
+
   const governorateId = input.governorateId ?? patient.governorateId;
   if (AT_HOME_SERVICES.includes(input.serviceType) && (!governorateId || !input.address?.trim())) {
     throw new OrderError("RULE", "هذه الخدمة عند المريض — اكتب المحافظة والعنوان");
@@ -92,7 +96,7 @@ export async function createPhoneOrder(
         patientId: patient.id,
         // As given on the call: a later profile edit must not change them.
         patientName: input.patientName,
-        patientPhone: normalizePhone(input.patientPhone) ?? input.patientPhone,
+        patientPhone,
         serviceType: input.serviceType,
         priority: input.priority,
         source: input.source,
@@ -136,9 +140,6 @@ export async function createPhoneOrder(
     try {
       const priced = await priceOrder({ orderId: order.id });
       totalAmount = priced.quote.totalAmount.toString();
-      if (appointmentId) {
-        await prisma.appointment.update({ where: { id: appointmentId }, data: { price: priced.quote.totalAmount } });
-      }
     } catch (error) {
       pricingError = error instanceof Error ? error.message : "تعذّر تسعير الطلب";
     }
@@ -146,7 +147,9 @@ export async function createPhoneOrder(
 
   let paid = false;
   let paymentError: string | null = null;
-  if (input.paymentMethod === "WALLET") {
+  // A free service takes nothing from the wallet, and is not a failed payment.
+  const free = totalAmount !== null && Number(totalAmount) === 0;
+  if (input.paymentMethod === "WALLET" && !free) {
     try {
       paid = (await payOrderFromWallet(order.id)) !== null;
       if (!paid) paymentError = pricingError ?? "تعذّر الدفع من المحفظة";

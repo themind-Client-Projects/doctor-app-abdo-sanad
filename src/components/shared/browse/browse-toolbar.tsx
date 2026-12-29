@@ -32,16 +32,6 @@ export type BrowseState = {
   facets: Record<string, string>;
 };
 
-/** Debounce, so typing does not fire a request per keystroke over 3G. */
-function useDebounced<T>(value: T, ms = 350): T {
-  const [debounced, setDebounced] = useState(value);
-  useEffect(() => {
-    const t = setTimeout(() => setDebounced(value), ms);
-    return () => clearTimeout(t);
-  }, [value, ms]);
-  return debounced;
-}
-
 /**
  * Owns the browse state and keeps it in the URL.
  *
@@ -51,19 +41,32 @@ function useDebounced<T>(value: T, ms = 350): T {
 export function useBrowseState(facets: Facet[] = []) {
   const [q, setQ] = useState('');
   const [selected, setSelected] = useState<Record<string, string>>({});
-  const debouncedQ = useDebounced(q);
+  /** What is searched for: `q` once the typing pauses, so that no request goes
+   *  out per keystroke over 3G. */
+  const [debouncedQ, setDebouncedQ] = useState('');
+  /** The address is read before it is written: writing first erased the search
+   *  a link had brought. */
+  const [restored, setRestored] = useState(false);
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedQ(q), 350);
+    return () => clearTimeout(t);
+  }, [q]);
 
   // Read once on mount. Not kept in sync afterwards: the component owns the
   // state from here, and re-reading would fight the user's own typing.
   useEffect(() => {
     const sp = new URLSearchParams(window.location.search);
-    setQ(sp.get('q') ?? '');
+    const search = sp.get('q') ?? '';
+    setQ(search);
+    setDebouncedQ(search);
     const next: Record<string, string> = {};
     for (const f of facets) {
       const v = sp.get(f.key);
       if (v) next[f.key] = v;
     }
     setSelected(next);
+    setRestored(true);
     // Facets are a static config per screen; re-running on identity would loop.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -71,6 +74,7 @@ export function useBrowseState(facets: Facet[] = []) {
   // `replaceState`, not push: every keystroke would otherwise add a history
   // entry, and the back button would walk letter by letter out of the search.
   useEffect(() => {
+    if (!restored) return;
     const sp = new URLSearchParams(window.location.search);
     debouncedQ ? sp.set('q', debouncedQ) : sp.delete('q');
     for (const f of facets) {
@@ -80,7 +84,7 @@ export function useBrowseState(facets: Facet[] = []) {
     const qs = sp.toString();
     window.history.replaceState(null, '', qs ? `?${qs}` : window.location.pathname);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [debouncedQ, selected]);
+  }, [restored, debouncedQ, selected]);
 
   const params = useMemo(
     () => ({ q: debouncedQ || undefined, ...selected }),

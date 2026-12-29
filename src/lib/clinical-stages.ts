@@ -129,6 +129,31 @@ export function radiologyNext(
   }
 }
 
+/** Every screen that moves a held order's work refuses in these words. */
+export const ORDER_HELD = "الطلب معلّق من مركز الاتصال — انتظر استئنافه";
+
+/**
+ * «صالحة لمدة 30 يوماً»: may this paper no longer be worked on?
+ *
+ * The date decides who may START. A lab, a centre, a doctor or a nurse who took
+ * a paper up in time may finish it, whenever that is: a culture outlives the
+ * thirty days. A medicine is not handed over on an old paper at any stage — the
+ * pharmacy may then refuse it, even after «استلمت».
+ */
+export function paperLapsed(
+  paper: {
+    expiresAt: Date | string | null;
+    /** A pharmacy's prescription, or a referral sent to a pharmacy. */
+    pharmacy: boolean;
+    /** Taken up already: past «new» on a prescription, past «sent» on a referral. */
+    received: boolean;
+  },
+  now = Date.now()
+): boolean {
+  if (paper.expiresAt === null || new Date(paper.expiresAt).getTime() >= now) return false;
+  return paper.pharmacy || !paper.received;
+}
+
 export function prescriptionNext(status: string, has: { pharmacy: boolean; expired: boolean; onHold?: boolean }): NextRung {
   const to = (key: keyof typeof PRESCRIPTION_STATUS_LABELS, blocked: string | null = null): NextRung => ({
     key,
@@ -137,13 +162,15 @@ export function prescriptionNext(status: string, has: { pharmacy: boolean; expir
   });
   const unplaced = has.pharmacy ? null : "أسندها إلى صيدلية أولاً";
   const held = unplaced ?? (has.onHold ? "طلب التوصيل معلّق من مركز الاتصال — انتظر استئنافه" : null);
+  // Told before starting: an expired one was prepared, then could not be handed over.
+  const stopped = held ?? (has.expired ? "انتهت صلاحية الوصفة — يلزم إصدار وصفة جديدة" : null);
   switch (status) {
     case "new":
-      return to("preparing", held);
+      return to("preparing", stopped);
     case "preparing":
-      return to("ready", held);
+      return to("ready", stopped);
     case "ready":
-      return to("delivered", held ?? (has.expired ? "انتهت صلاحية الوصفة — يلزم إصدار وصفة جديدة" : null));
+      return to("delivered", stopped);
     case "delivered":
       return to("returned", unplaced);
     default:

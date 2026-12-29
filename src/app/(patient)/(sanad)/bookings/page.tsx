@@ -456,8 +456,8 @@ export default function BookingsPage() {
                       <bdi dir="ltr" className="text-gray-400">#{booking.reference}</bdi>
                     </div>
                     <span className="shrink-0 text-sm font-bold text-primary">
-                      {booking.price === null ? '—' : formatCurrency(booking.price)}
-                      {booking.paid ? <span className="ms-1 text-[10px] font-bold text-emerald-600">مدفوع</span> : null}
+                      {booking.price === null ? '—' : booking.price === 0 ? 'مجاني' : formatCurrency(booking.price)}
+                      {booking.paid && booking.price !== 0 ? <span className="ms-1 text-[10px] font-bold text-emerald-600">مدفوع</span> : null}
                     </span>
                   </div>
                 </div>

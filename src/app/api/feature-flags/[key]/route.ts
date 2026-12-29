@@ -2,7 +2,7 @@ import { z } from "zod";
 import { TX_OPTIONS, prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
-import { parseBody } from "@/lib/validation";
+import { money, parseBody } from "@/lib/validation";
 import { changesOf, logAction } from "@/server/services/audit";
 
 type Ctx = { params: Promise<{ key: string }> };
@@ -16,7 +16,7 @@ const updateSchema = z
   .object({
     isEnabled: z.boolean().optional(),
     // Never null: an emptied price made the taxi's nurse free of charge.
-    numericValue: z.number({ message: "أدخل السعر" }).finite().nonnegative({ message: "السعر لا يقل عن صفر" }).optional(),
+    numericValue: money(z.number({ message: "أدخل السعر" }).nonnegative({ message: "السعر لا يقل عن صفر" })).optional(),
   })
   .strict();
 

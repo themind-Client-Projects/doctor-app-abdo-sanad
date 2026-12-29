@@ -1,6 +1,8 @@
 import { prisma } from "@/lib/prisma";
 import { withAuth } from "@/lib/api-auth";
 import { ok } from "@/lib/api-response";
+import { paperLapsed } from "@/lib/clinical-stages";
+import { alreadyDelivered } from "@/lib/medicine-delivery";
 import { publicPhone } from "@/lib/phone";
 import {
   PRESCRIPTION_KIND_TITLES,
@@ -18,7 +20,9 @@ import { progressOf } from "@/server/services/prescription-flow";
 // a prescription is. Never a draft — the doctor has not sent it.
 //
 // `awaitingPharmacy` marks the ones #24 hands to the patient: no pharmacy
-// named, so the patient picks one or asks the app to deliver.
+// named, so the patient picks one or asks the app to deliver. When it waits
+// because a pharmacy turned it down, `state` is `choose_again`: «rejected»
+// says to go back to the doctor, which is only true of a lab or scan request.
 export const GET = withAuth({}, async (req, _ctx, identity) => {
   const requestId = req.headers.get("x-request-id") ?? undefined;
 
@@ -39,7 +43,7 @@ export const GET = withAuth({}, async (req, _ctx, identity) => {
       routedAt: true,
       orderId: true,
       wantsDelivery: true,
-      order: { select: { orderNumber: true, status: true } },
+      order: { select: { orderNumber: true, status: true, serviceType: true } },
       sentAt: true,
       createdAt: true,
       expiresAt: true,
@@ -53,12 +57,23 @@ export const GET = withAuth({}, async (req, _ctx, identity) => {
     progressOf(rows),
   ]);
   const names = new Map(partners.map((p) => [p.id, p.name]));
-  const now = Date.now();
 
   return ok(
     rows.map((r) => {
       const holder = r.pharmacyId ?? r.recipientId;
-      const expired = r.expiresAt !== null && r.expiresAt.getTime() < now;
+      // The date stops what is still waiting, not what was filled in time.
+      const expired =
+        ["new", "preparing", "ready"].includes(r.status) &&
+        !alreadyDelivered(r.order) &&
+        paperLapsed({ expiresAt: r.expiresAt, pharmacy: r.kind === "PHARMACY", received: r.status !== "new" });
+      const awaitingPharmacy =
+        r.kind === "PHARMACY" &&
+        r.routeVia === "PATIENT" &&
+        !r.pharmacyId &&
+        r.status === "new" &&
+        !expired &&
+        !alreadyDelivered(r.order);
+      const state = progress.get(r.id)?.state ?? null;
       return {
         id: r.id,
         kind: r.kind,
@@ -66,7 +81,7 @@ export const GET = withAuth({}, async (req, _ctx, identity) => {
         body: readBody(r.kind, r.medications, r.details),
         notes: r.notes,
         status: r.status,
-        state: progress.get(r.id)?.state ?? null,
+        state: awaitingPharmacy && state === "rejected" ? "choose_again" : state,
         doctor: { name: r.doctor.user.name, phone: publicPhone(r.doctor.user.phone) || null },
         recipient: holder ? names.get(holder) ?? null : null,
         route: r.routeVia ? ROUTE_LABELS[r.routeVia as PrescriptionRoute] ?? null : null,
@@ -76,8 +91,7 @@ export const GET = withAuth({}, async (req, _ctx, identity) => {
         wantsDelivery: r.wantsDelivery,
         // The order this paper became, so the two are not read as two things.
         orderNumber: r.order && r.order.status !== "CANCELLED" ? r.order.orderNumber.slice(-8) : null,
-        awaitingPharmacy:
-          r.kind === "PHARMACY" && r.routeVia === "PATIENT" && !r.pharmacyId && r.status === "new" && !expired,
+        awaitingPharmacy,
       };
     }),
     { requestId }

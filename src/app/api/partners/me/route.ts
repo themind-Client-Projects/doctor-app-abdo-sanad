@@ -52,6 +52,21 @@ export const GET = withAuth({ roles: ROLES.STAFF }, async (req, _ctx, identity) 
     return fail(ErrorCode.NOT_FOUND, 404, "سجل المزوّد غير موجود", { requestId });
   }
 
-  const done = await completedOrdersOf([partner.id]);
-  return ok({ ...partner, completedOrders: done.get(partner.id) ?? 0, ownedComplex: liveComplex(partner.ownedComplex) }, { requestId });
+  const [done, referral] = await Promise.all([
+    completedOrdersOf([partner.id]),
+    // Referrals outlive membership: whoever left the complex still finishes theirs.
+    prisma.complexReferral.findFirst({
+      where: { OR: [{ fromPartnerId: partner.id }, { toPartnerId: partner.id }] },
+      select: { id: true },
+    }),
+  ]);
+  return ok(
+    {
+      ...partner,
+      completedOrders: done.get(partner.id) ?? 0,
+      ownedComplex: liveComplex(partner.ownedComplex),
+      hasReferrals: referral !== null,
+    },
+    { requestId }
+  );
 });

@@ -6,6 +6,7 @@ import { Check, MapPin } from 'lucide-react';
 import { Drawer, DrawerClose, DrawerContent, DrawerFooter, DrawerHeader, DrawerTitle } from '@/components/ui/drawer';
 import { Button } from '@/components/ui/button';
 import { LoadError } from '@/components/shared/load-error';
+import { CouponField, useCoupon } from '@/components/features/patient/coupon-field';
 import { useDashboardData } from '@/hooks/use-dashboard-data';
 import { useMe } from '@/hooks/use-me';
 import { apiFetch, useMutation } from '@/hooks/use-mutation';
@@ -70,6 +71,10 @@ export function ProviderBookingDrawer({
     url: '/api/public/prices',
     params: { service, channel, partnerId: provider.id },
   });
+  const coupon = useCoupon({ service, channel, partnerId: provider.id });
+  /** With the code once it is checked: the figure the patient agrees to. */
+  const shown = coupon.quote ?? price;
+  const free = shown?.price === 0;
 
   const chosenGovernorate = governorateId ?? user?.governorateId ?? '';
   // The saved area belongs to the saved governorate, not to another one.
@@ -78,7 +83,7 @@ export function ProviderBookingDrawer({
   const atHome = isAtHome(service);
   const unavailable = price?.available === false;
   const ready =
-    Boolean(price?.available) && chosenGovernorate !== '' && chosenArea.trim() !== '' && (!atHome || address.trim().length >= 3);
+    Boolean(price?.available) && coupon.settled && chosenGovernorate !== '' && chosenArea.trim() !== '' && (!atHome || address.trim().length >= 3);
 
   const { mutate: book, isPending } = useMutation<Booked>(
     async () =>
@@ -92,6 +97,8 @@ export function ProviderBookingDrawer({
           area: chosenArea.trim(),
           ...(address.trim() ? { address: address.trim() } : {}),
           ...(notes.trim() ? { notes: notes.trim() } : {}),
+          couponCode: coupon.code,
+          acceptedPrice: shown?.price ?? undefined,
         }),
       }),
     {
@@ -99,6 +106,11 @@ export function ProviderBookingDrawer({
       onSuccess: (r) => {
         setBooked(r);
         invalidate('/api/v1/me');
+      },
+      // «تغيّر السعر», or the code ended meanwhile: show what stands now.
+      onError: () => {
+        void retryPrice();
+        if (coupon.code) void coupon.recheck();
       },
     }
   );
@@ -124,6 +136,8 @@ export function ProviderBookingDrawer({
               <p className="mt-1 text-sm text-gray-600">
                 {booked.totalAmount === null ? (
                   'لم يُحدَّد السعر بعد — يؤكده مركز الاتصال معك.'
+                ) : booked.totalAmount === 0 ? (
+                  <>المبلغ: <span className="font-extrabold text-primary">مجاني</span></>
                 ) : (
                   <>
                     المبلغ: <span className="font-extrabold text-primary">{formatNumber(booked.totalAmount)} د.ع</span> —
@@ -131,6 +145,9 @@ export function ProviderBookingDrawer({
                   </>
                 )}
               </p>
+              {booked.totalAmount !== null && booked.pricingError ? (
+                <p className="mt-2 text-xs font-bold text-amber-600">سُجّل الحجز بدون كود الخصم: {booked.pricingError}</p>
+              ) : null}
               <p className="mt-3 text-xs text-gray-500">سيتواصل معك مركز الاتصال لتأكيد الموعد.</p>
             </div>
           ) : (
@@ -166,13 +183,13 @@ export function ProviderBookingDrawer({
                     <div className="flex items-center justify-between">
                       <span className="text-sm font-medium text-gray-600">{SERVICE_TYPE_LABELS[service]}</span>
                       <span className="font-extrabold text-gray-900">
-                        {price && price.listPrice !== null && price.price !== null && price.listPrice > price.price ? (
-                          <s className="me-2 text-xs font-medium text-gray-400">{formatNumber(price.listPrice)}</s>
+                        {shown && shown.listPrice !== null && shown.price !== null && shown.listPrice > shown.price ? (
+                          <s className="me-2 inline-block text-xs font-medium text-gray-400">{formatNumber(shown.listPrice)}</s>
                         ) : null}
-                        {pricing || !price ? '—' : `${formatNumber(price.price ?? 0)} د.ع`}
+                        {pricing || !shown ? '—' : free ? 'مجاني' : `${formatNumber(shown.price ?? 0)} د.ع`}
                       </span>
                     </div>
-                    <p className="mt-1 text-xs text-gray-500">الدفع نقداً لمقدم الخدمة</p>
+                    {free ? null : <p className="mt-1 text-xs text-gray-500">الدفع نقداً لمقدم الخدمة</p>}
                   </>
                 )}
               </div>
@@ -244,6 +261,8 @@ export function ProviderBookingDrawer({
                   className={`${field} py-3`}
                 />
               </div>
+
+              {unavailable ? null : <CouponField coupon={coupon} />}
             </div>
           )}
 

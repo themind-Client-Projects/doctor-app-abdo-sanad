@@ -55,6 +55,8 @@ type Partner = {
   address: string | null;
   governorate: { name: string } | null;
   complex: { name: string } | null;
+  /** The complex this partner IS, rather than one they joined. */
+  ownedComplex: { name: string } | null;
   channels: { channel: string; status: string }[];
   serviceConfigs?: { serviceType: string; status: string }[];
 };
@@ -140,7 +142,7 @@ export default function PartnerSettingsPage() {
                 [partner.governorate?.name, partner.address].filter(Boolean).join(" - ") || "—"
               }
             />
-            <Row label="المجمع" value={partner.complex?.name ?? "غير منتسب لمجمع"} />
+            <Row label="المجمع" value={partner.ownedComplex?.name ?? partner.complex?.name ?? "غير منتسب لمجمع"} />
             <Row
               label="الواجهات"
               value={

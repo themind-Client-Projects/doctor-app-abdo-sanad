@@ -11,7 +11,7 @@ import { OrderRequestDetails } from "@/components/features/orders/order-request-
 import { PresenceDot, shortNo, type BoardOrder } from "@/components/features/orders/order-board";
 import { PRESENCE, type PresenceKey } from "@/components/operations/presence";
 import { ORDER_PRIORITY_LABELS, SERVICE_TYPE_LABELS, USER_ROLE_LABELS, labelOf, optionsOf } from "@/lib/labels";
-import { publicPhone } from "@/lib/phone";
+import { PHONE_INVALID, normalizePhone, publicPhone } from "@/lib/phone";
 
 /**
  * Every dialog an order's buttons open, once — for الطلبات and for المتابعة.
@@ -253,6 +253,7 @@ function EditOrderDialog({ order, actions, onClose }: Props) {
   });
   const set = (key: keyof typeof form) => (e: { target: { value: string } }) =>
     setForm((f) => ({ ...f, [key]: e.target.value }));
+  const [phoneError, setPhoneError] = useState("");
   const governorates = useGovernorates(order.governorateId);
 
   const submit = async () => {
@@ -272,6 +273,7 @@ function EditOrderDialog({ order, actions, onClose }: Props) {
         .map((k) => [k, form[k].trim()])
     );
     if (Object.keys(body).length === 0) return onClose();
+    if (body.patientPhone && normalizePhone(body.patientPhone) === null) return setPhoneError(PHONE_INVALID);
     if (await actions.edit(order.id, body)) onClose();
   };
 
@@ -290,7 +292,20 @@ function EditOrderDialog({ order, actions, onClose }: Props) {
           <input id="eo-name" className={fieldClass} value={form.patientName} onChange={set("patientName")} />
         </Field>
         <Field label="رقم الهاتف" htmlFor="eo-phone" hint="لهذا الطلب فقط — لا يغيّر حساب المريض">
-          <input id="eo-phone" dir="ltr" inputMode="tel" className={fieldClass} value={form.patientPhone} onChange={set("patientPhone")} />
+          <input
+            id="eo-phone"
+            dir="ltr"
+            inputMode="tel"
+            className={fieldClass}
+            value={form.patientPhone}
+            aria-invalid={phoneError !== ""}
+            aria-describedby={phoneError ? "eo-phone-error" : undefined}
+            onChange={(e) => {
+              setPhoneError("");
+              set("patientPhone")(e);
+            }}
+          />
+          {phoneError ? <p id="eo-phone-error" role="alert" className="mt-1.5 text-xs text-destructive">{phoneError}</p> : null}
         </Field>
         <Field label="المحافظة" htmlFor="eo-gov">
           <select id="eo-gov" className={fieldClass} value={form.governorateId} onChange={set("governorateId")}>

@@ -82,9 +82,11 @@ export const PATIENT_PAPER_STATE_LABELS: Record<string, string> = {
   prepared: "جاهزة",
   sent: "مكتملة",
   rejected: "اعتذرت الجهة — تابع مع طبيبك",
+  /** A prescription a pharmacy turned down: the patient picks the next one. */
+  choose_again: "اعتذرت الصيدلية — اختر أخرى",
 };
 
-/** The patient's screen that shows what a notice is about. */
+/** The screen that shows what a notice is about: the patient's, and the provider's for `offer`. */
 export const NOTICE_SCREENS: Record<string, string> = {
   order_update: "/bookings",
   appointment: "/bookings",
@@ -95,4 +97,5 @@ export const NOTICE_SCREENS: Record<string, string> = {
   prescription_new: "/prescriptions",
   prescription_update: "/prescriptions",
   blood_bank: "/services/blood-bank",
+  offer: "/dashboard/offers",
 };

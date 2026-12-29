@@ -48,8 +48,9 @@ export const POST = withAuth<Ctx>({ roles: ROLES.OPERATIONS }, async (req, { par
     // delivered, so the order stays completed even if (say) the partner's
     // contract has expired — but an operator must be able to see that the money
     // did not move. Whether, not how much: who got what is the owner's.
+    // Nothing failed and nothing was split is a free order: nothing is owed.
     return ok(
-      { id, status: result.order.status, settled: Boolean(result.settlement), settlementError: result.settlementError },
+      { id, status: result.order.status, settled: result.settlementError === null, settlementError: result.settlementError },
       { requestId }
     );
   } catch (error) {

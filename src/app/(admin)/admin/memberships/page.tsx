@@ -135,7 +135,8 @@ export default function MembershipsPage() {
       render: (m) => (
         <div className="whitespace-nowrap text-xs">
           <p className="text-foreground">
-            {formatDate(m.startsAt)} ← {formatDate(m.expiresAt)}
+            {formatDate(m.startsAt)} ←{" "}
+            <span className="md:block min-[1400px]:inline">{formatDate(m.expiresAt)}</span>
           </p>
           {m.effectiveStatus === "active" ? (
             <p className="text-muted-foreground">متبقٍ {formatNumber(daysLeft(m.expiresAt))} يوم</p>

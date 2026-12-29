@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, keysetArgs, ok, okList, toPage } from "@/lib/api-response";
 import { invoiceNumber, invoiceState } from "@/lib/ledger";
-import { dateish, parseBody, parseQuery } from "@/lib/validation";
+import { dateish, money, parseBody, parseQuery } from "@/lib/validation";
 import { INVOICE_INCLUDE, InvoiceError, createInvoice } from "@/server/services/invoices";
 import { searchPartnerIds } from "@/server/services/search-ids";
 
@@ -31,7 +31,7 @@ const createSchema = z
   .object({
     partnerId: z.string().trim().min(1, { message: "الشريك مطلوب" }),
     orderId: z.string().trim().min(1).nullable().optional(),
-    amount: z.number().finite().positive({ message: "المبلغ يجب أن يكون أكبر من صفر" }),
+    amount: money(z.number().positive({ message: "المبلغ يجب أن يكون أكبر من صفر" })),
     reason: z.string().trim().min(3, { message: "اذكر سبب الفاتورة" }).max(300),
     dueDate: dateish,
     status: z.enum(["pending", "paid"]).default("pending"),

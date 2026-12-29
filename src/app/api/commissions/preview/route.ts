@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { ROLES, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
-import { serviceTypeSchema, parseBody } from "@/lib/validation";
+import { money, parseBody, serviceTypeSchema } from "@/lib/validation";
 import { CommissionError, previewSplit } from "@/server/services/commission";
 
 /**
@@ -14,7 +14,7 @@ const previewSchema = z
   .object({
     partnerId: z.string().trim().min(1),
     serviceType: serviceTypeSchema,
-    totalAmount: z.number().finite().positive(),
+    totalAmount: money(z.number().positive()),
   })
   .strict();
 

@@ -122,7 +122,7 @@ export function DashboardSidebar({
   // The drawer always shows its labels, whatever was chosen on a wide screen.
   const isCollapsed = collapsed && !open;
   const pathname = usePathname();
-  const { isComplexMember } = usePartnerMe();
+  const { seesReferrals } = usePartnerMe();
 
   const menu = useMemo(() => {
     const base = roleMenus[role] || roleMenus.DOCTOR;
@@ -130,11 +130,11 @@ export function DashboardSidebar({
     // every write on the referrals screen is ROLES.CLINICAL — so the link led
     // a courier to a screen whose four controls all 403. Referral is a
     // clinical act; the reads now match the writes.
-    if (!isComplexMember || role === "DRIVER") return base;
+    if (!seesReferrals || role === "DRIVER") return base;
     // Second from last, above الإعدادات — a working list, not a setting.
     const at = Math.max(base.length - 2, 1);
     return [...base.slice(0, at), REFERRALS_ITEM, ...base.slice(at)];
-  }, [role, isComplexMember]);
+  }, [role, seesReferrals]);
 
   return (
     <>

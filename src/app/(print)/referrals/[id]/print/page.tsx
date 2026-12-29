@@ -19,8 +19,8 @@ import {
   ageFrom,
   decorateReferral,
   patientNumber,
+  referralPartyOf,
   referralScopeFor,
-  complexContextFor,
   type ReferralKind,
 } from "@/server/services/referral";
 
@@ -61,21 +61,19 @@ export default async function PrintReferralPage({ params }: Props) {
   // The ROLES.STAFF half, which `referralScopeFor` does not make. Partner scope
   // and role are independent dimensions here, and the API this page mirrors
   // checks both — `withAuth({ roles: ROLES.STAFF })` on every referral read.
-  // Defence in depth: `complexContextFor` now also refuses a PATIENT.
+  // Defence in depth: `referralPartyOf` also refuses a PATIENT.
   if (!(ROLES.STAFF as readonly UserRole[]).includes(identity.role)) notFound();
-
-  const ctx = await complexContextFor(identity);
 
   // Not `findUnique` then check: scoping in the query means a caller who is not
   // a party gets the same "no such document" as a wrong id, with no timing or
   // error-shape difference to tell the two apart.
   const row = await prisma.complexReferral.findFirst({
-    where: { AND: [{ id }, referralScopeFor(identity, ctx)] },
+    where: { AND: [{ id }, referralScopeFor(identity)] },
     include: REFERRAL_INCLUDE,
   });
   if (!row) notFound();
 
-  const referral = decorateReferral(row, ctx?.partnerId ?? null);
+  const referral = decorateReferral(row, referralPartyOf(identity));
 
   // The patient's own identifiers are not on the referral row — they are the
   // patient's, and printed forms carry them under المريض.
@@ -197,7 +195,7 @@ export default async function PrintReferralPage({ params }: Props) {
             WHEN anything happened, nor that a re-referral happened at all. */}
         <Section title="مسار الوثيقة">
           <ol className="flex flex-wrap gap-x-6 gap-y-2">
-            {row.events.map((event) => (
+            {referral.events.map((event) => (
               <li key={event.id} className="min-w-0">
                 <p className="text-sm font-medium">
                   {REFERRAL_EVENT_LABELS[event.status as ReferralEventStatus] ?? event.status}

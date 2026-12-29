@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PHONE_INVALID, normalizePhone } from "@/lib/phone";
 
 /**
  * Thrown when a request body or query fails validation.
@@ -56,6 +57,29 @@ function toIssues(error: z.ZodError): { field: string; code: string; message: st
 }
 
 /**
+ * Refuse U+0000 anywhere in what was sent. PostgreSQL cannot store it, so it
+ * answered 500 — «try again» to an app, and an error in the owner's log — for
+ * input that can never succeed. Read after parsing, where an escaped backslash
+ * cannot be mistaken for one. A list, not recursion: depth is the sender's.
+ */
+function refuseNul(sent: unknown): void {
+  const left: { path: string; value: unknown }[] = [{ path: "", value: sent }];
+  while (left.length > 0) {
+    const { path, value } = left.pop()!;
+    if (typeof value === "string" && value.includes("\0")) {
+      throw new ValidationError([{ field: path || "(root)", code: "invalid_text", message: "نص غير صالح" }]);
+    }
+    if (typeof value !== "object" || value === null) continue;
+    for (const [key, inner] of Object.entries(value)) {
+      if (key.includes("\0")) {
+        throw new ValidationError([{ field: path || "(root)", code: "invalid_text", message: "نص غير صالح" }]);
+      }
+      left.push({ path: path ? `${path}.${key}` : key, value: inner });
+    }
+  }
+}
+
+/**
  * Parse and validate a JSON request body.
  *
  * Also turns malformed JSON into a 400 instead of a 500 — 42 of 44 `req.json()`
@@ -74,6 +98,7 @@ export async function parseBody<S extends z.ZodType>(
       { field: "(root)", code: "malformed_json", message: "صيغة الطلب غير صالحة" },
     ]);
   }
+  refuseNul(raw);
 
   const result = schema.safeParse(raw);
   if (!result.success) throw new ValidationError(toIssues(result.error));
@@ -86,7 +111,9 @@ export function parseQuery<S extends z.ZodType>(
   schema: S
 ): z.infer<S> {
   // `?q=` is a cleared search box, not a search for nothing.
-  const result = schema.safeParse(Object.fromEntries([...searchParams].filter(([, value]) => value !== "")));
+  const sent = Object.fromEntries([...searchParams].filter(([, value]) => value !== ""));
+  refuseNul(sent);
+  const result = schema.safeParse(sent);
   if (!result.success) throw new ValidationError(toIssues(result.error));
   return result.data;
 }
@@ -119,8 +146,38 @@ export const nonEmpty = z.string().trim().min(1);
 /** An optional cuid-ish id. */
 export const optionalId = z.string().trim().min(1).optional();
 
-/** Money: a finite, non-negative number. */
-export const amount = z.number().finite().nonnegative();
+/** An Iraqi mobile, stored in the one spelling every search and sign-in uses. */
+export const phoneField = z
+  .string()
+  .trim()
+  .max(32)
+  .refine((v) => normalizePhone(v) !== null, { message: PHONE_INVALID })
+  .transform((v) => normalizePhone(v) ?? v);
+
+/** The most one money field takes. The column holds more, but no price or
+ *  payment here is near it, and past the column's own size it answered 500. */
+const MAX_MONEY = 1_000_000_000;
+
+/** The largest whole number an `Int` column holds. */
+export const MAX_INT = 2_147_483_647;
+
+/**
+ * The limits every money field shares, added to its own rule: at most a billion,
+ * and no finer than the three decimals the column keeps — 0.0001 passed «أكبر من
+ * صفر» and was stored as an invoice of 0.
+ *
+ * Compared with the rounded value, not `multipleOf`: 0.1 + 0.2 is off by a
+ * floating-point hair and is still 0.3.
+ */
+export const money = (rule: z.ZodNumber) =>
+  rule
+    .max(MAX_MONEY, { message: "المبلغ كبير جداً — الحد الأعلى مليار" })
+    .refine((v) => Math.abs(Number(v.toFixed(3)) - v) <= Math.abs(v) * 4 * Number.EPSILON, {
+      message: "ثلاث مراتب عشرية على الأكثر",
+    });
+
+/** Money: a non-negative number. */
+export const amount = money(z.number().nonnegative());
 
 /** A percentage share, 0–100. */
 export const percentage = z.number().finite().min(0).max(100);

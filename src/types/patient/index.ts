@@ -88,7 +88,7 @@ export interface TimeSlot {
 
 // ─── Search Types ───────────────────────────────────────────────────────
 
-export type SearchCategory = 'all' | 'doctors' | 'labs' | 'pharmacies' | 'nursing' | 'physiotherapy';
+export type SearchCategory = 'all' | 'doctors' | 'labs' | 'radiology' | 'pharmacies' | 'nursing' | 'physiotherapy';
 
 export interface SearchResult {
   id: string;

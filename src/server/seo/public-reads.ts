@@ -1,4 +1,5 @@
 import { cache } from "react";
+import { notFound } from "next/navigation";
 import { NextRequest } from "next/server";
 import { GET as banners } from "@/app/api/public/banners/route";
 import { GET as doctors } from "@/app/api/public/doctors/route";
@@ -53,6 +54,27 @@ export const readPublic = cache(async (key: string): Promise<Answer> => {
     return { status: 500, data: null };
   }
 });
+
+/** The two storefronts a provider's page is shown in. */
+export type Channel = "DIRECT" | "SANAD";
+
+/**
+ * The address search engines are given for a provider's page.
+ *
+ * The سند copy of a page is the same person at another price, so it names the
+ * public one as the original — unless they are sold only in سند, and then it is
+ * the original.
+ */
+export async function original(read: (channel: Channel) => string, path: (channel: Channel) => string, channel: Channel) {
+  if (channel === "DIRECT") return path("DIRECT");
+  return path((await readPublic(read("DIRECT"))).status === 200 ? "DIRECT" : "SANAD");
+}
+
+/** «غير موجود» is an answer; a database that did not reply is not. */
+export function orNotFound<T>(answer: Answer): T | null {
+  if (answer.status === 404) notFound();
+  return answer.data as T | null;
+}
 
 /**
  * A phone the screen shows only on a tap stays out of the HTML; the browser's

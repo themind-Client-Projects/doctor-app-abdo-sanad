@@ -18,7 +18,8 @@ import { PhoneLink } from "@/components/features/clinical/patient-cell";
 import { SearchableSelect, type SelectOption } from "@/components/data/searchable-select";
 import { dayInputOf } from "@/lib/date-window";
 import { BLOOD_TYPE_LABELS } from "@/lib/labels";
-import { donorCode } from "@/lib/blood-donor";
+import { OPEN_BLOOD_STATUSES, donorCode } from "@/lib/blood-donor";
+import { PHONE_INVALID, digitsOf, editedPhone } from "@/lib/phone";
 import { LoadError } from "@/components/shared/load-error";
 import { formatDate, formatDateTime, formatNumber, formatRelative, toDateTimeInput } from "@/lib/format";
 
@@ -180,6 +181,7 @@ export function BloodBankScreen() {
 
   const [cancelling, setCancelling] = useState<Request | null>(null);
   const [fulfilling, setFulfilling] = useState<Request | null>(null);
+  const [phoneError, setPhoneError] = useState("");
   const [revoking, setRevoking] = useState<Request | null>(null);
   const closeCancel = useCallback(() => {
     setCancelling(null);
@@ -217,6 +219,12 @@ export function BloodBankScreen() {
     }
   );
 
+  const releasesDonor =
+    crud.form.requestType === "REQUESTER" &&
+    Boolean(crud.editing?.donorId) &&
+    crud.editing?.bloodType !== crud.form.bloodType &&
+    OPEN_BLOOD_STATUSES.some((s) => s === crud.editing?.status);
+
   const { mutate: save, isPending: saving } = useMutation(
     async () => {
       const f = crud.form;
@@ -247,6 +255,15 @@ export function BloodBankScreen() {
               drawAppointment: f.drawAppointment === "" ? null : new Date(f.drawAppointment).toISOString(),
               testStatus: f.testStatus,
               deliveryStatus: f.deliveryStatus,
+            }
+          : {}),
+        // The registered donor has the old group: he is released, and told so.
+        // A matched request goes back to the calls, with no draw to go to.
+        ...(releasesDonor
+          ? {
+              donorId: null,
+              donorName: null,
+              ...(crud.editing?.status === "matched" ? { status: "broadcast", drawAppointment: null } : {}),
             }
           : {}),
       };
@@ -580,15 +597,21 @@ export function BloodBankScreen() {
             ? "تصحيح بيانات الاستمارة — الحالة تُدار من أزرار الجدول"
             : "استمارة طالب دم أو تسجيل متبرع، كما تُستلم عبر الهاتف"
         }
-        onClose={crud.close}
-        onSubmit={() => void save()}
+        onClose={() => {
+          setPhoneError("");
+          crud.close();
+        }}
+        onSubmit={() => {
+          if (editedPhone(crud.form.phone, crud.editing?.phone ?? null) === null) return setPhoneError(PHONE_INVALID);
+          void save();
+        }}
         isPending={saving}
         // The three fields the server insists on, plus the operation fields it
         // requires for a REQUESTER. Refusing here spares a round trip whose only
         // possible answer is an error.
         submitDisabled={
           crud.form.fullName.trim().length < 3 ||
-          crud.form.phone.trim().length < 6 ||
+          crud.form.phone.trim() === "" ||
           // A «طلب تنسيق» names its donor and takes these on the call.
           (isRequester &&
             !crud.editing?.donorId &&
@@ -624,11 +647,17 @@ export function BloodBankScreen() {
             id="bb-phone"
             className={fieldClass}
             value={crud.form.phone}
-            onChange={(e) => crud.setField("phone", e.target.value)}
+            onChange={(e) => {
+              setPhoneError("");
+              crud.setField("phone", e.target.value);
+            }}
+            aria-invalid={phoneError !== ""}
+            aria-describedby={phoneError ? "bb-phone-error" : undefined}
             dir="ltr"
             inputMode="tel"
             maxLength={32}
           />
+          {phoneError ? <p id="bb-phone-error" role="alert" className="mt-1.5 text-xs text-destructive">{phoneError}</p> : null}
         </Field>
 
         <div className="grid grid-cols-2 gap-3">
@@ -652,12 +681,18 @@ export function BloodBankScreen() {
               id="bb-age"
               className={fieldClass}
               value={crud.form.age}
-              onChange={(e) => crud.setField("age", e.target.value.replace(/\D/g, ""))}
+              onChange={(e) => crud.setField("age", digitsOf(e.target.value))}
               inputMode="numeric"
               maxLength={3}
             />
           </Field>
         </div>
+
+        {releasesDonor ? (
+          <p role="status" className="rounded-xl bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-700 dark:text-amber-400">
+            متبرع هذا الطلب من الفصيلة السابقة. عند الحفظ يُفك ارتباطه، وتختار متبرعاً من الفصيلة الجديدة.
+          </p>
+        ) : null}
 
         <div className="grid grid-cols-2 gap-3">
           <Field label="الجنس" htmlFor="bb-gender">
@@ -734,7 +769,7 @@ export function BloodBankScreen() {
                   id="bb-bags"
                   className={fieldClass}
                   value={crud.form.bagsNeeded}
-                  onChange={(e) => crud.setField("bagsNeeded", e.target.value.replace(/\D/g, ""))}
+                  onChange={(e) => crud.setField("bagsNeeded", digitsOf(e.target.value))}
                   inputMode="numeric"
                   maxLength={2}
                 />

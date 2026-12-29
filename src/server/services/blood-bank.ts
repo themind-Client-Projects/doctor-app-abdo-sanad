@@ -2,7 +2,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { BLOOD_TYPE_LABELS, labelOf } from "@/lib/labels";
 import { formatDateTime } from "@/lib/format";
-import { nonEmpty, safeUrl } from "@/lib/validation";
+import { nonEmpty, phoneField, safeUrl } from "@/lib/validation";
 
 /**
  * The blood-bank request vocabulary, shared by the collection and item routes.
@@ -74,7 +74,7 @@ const fields = {
 
   // ── Identity ──────────────────────────────────────────────────────────────
   fullName: z.string().trim().min(3, { message: "الاسم الثلاثي مطلوب" }).max(120),
-  phone: z.string().trim().min(6, { message: "رقم الهاتف مطلوب" }).max(32),
+  phone: phoneField,
   // Rendered back to the operations employee reviewing the request, so it goes
   // through `safeUrl` — a `javascript:` photo link would run in their session.
   photoUrl: safeUrl.optional(),
@@ -144,6 +144,8 @@ export const createBloodBankRequestSchema = z
 export const updateBloodBankRequestSchema = z
   .object({
     ...fields,
+    /** Judged by the route, which knows the number already stored. */
+    phone: z.string().trim().min(1, { message: "رقم الهاتف مطلوب" }).max(32),
     /** #53 — approve (or withdraw approval of) a donor form. Staff only. */
     approved: z.boolean(),
   })
@@ -152,6 +154,26 @@ export const updateBloodBankRequestSchema = z
 
 export type CreateBloodBankRequest = z.infer<typeof createBloodBankRequestSchema>;
 export type UpdateBloodBankRequest = z.infer<typeof updateBloodBankRequestSchema>;
+
+/* --------------------------------- matching ------------------------------- */
+
+export const GROUP_MISMATCH = "فصيلة المتبرع ليست الفصيلة المطلوبة";
+
+/**
+ * Why this donor cannot be put on a request for this group, or null.
+ *
+ * A match names a donor from the approved list, not any id a client sends — and
+ * of the same group only. Which others would do is a doctor's call, never the
+ * app's: such a donor is written in by name.
+ */
+export async function donorRefusal(donorId: string, wanted: string): Promise<string | null> {
+  const donor = await prisma.bloodBankRequest.findFirst({
+    where: { id: donorId, requestType: "DONOR", approvedAt: { not: null }, available: true, status: { not: "cancelled" } },
+    select: { bloodType: true },
+  });
+  if (!donor) return "المتبرع غير معتمد أو غير متاح الآن";
+  return donor.bloodType === wanted ? null : GROUP_MISMATCH;
+}
 
 /* --------------------------------- notices -------------------------------- */
 

@@ -48,6 +48,29 @@ export const APPOINTMENT_TYPE_LABELS = {
   SURGERY: "عملية",
 } as const;
 
+/** `Appointment.status` — a visit to a doctor. A radiology booking's `scheduled`
+ *  is another word: see `RADIOLOGY_STATUS_LABELS`. */
+export const APPOINTMENT_STATUS_LABELS = {
+  scheduled: "مجدول",
+  completed: "مكتمل",
+  cancelled: "ملغي",
+  no_show: "لم يحضر",
+} as const;
+
+/** What a provider sent for approval: an offer, a photo, the price list. */
+export const REVIEW_STATUS_LABELS = {
+  PENDING: "بانتظار موافقة الإدارة",
+  APPROVED: "معتمد",
+  REJECTED: "مرفوض",
+} as const;
+
+/** `status` of a row in a provider's patients list. */
+export const PATIENT_VISIT_LABELS = {
+  scheduled: "لديه موعد قادم",
+  past: "زيارة سابقة",
+  new: "جديد",
+} as const;
+
 export const SERVICE_STATUS_LABELS = {
   ACTIVE: "مفعّلة",
   SUSPENDED: "معلّقة",
@@ -222,11 +245,13 @@ export const WALLET_REASON_LABELS = {
  * differently.
  */
 export const PRESCRIPTION_STATUS_LABELS = {
+  draft: "مسودة",
   new: "الوصفة استلمت",
   preparing: "قيد التجهيز",
   ready: "جاهزة للتوصيل",
   delivered: "تم التوصيل",
   returned: "المرتجعات",
+  cancelled: "ملغاة",
 } as const;
 
 export const LAB_SAMPLE_STATUS_LABELS = {
