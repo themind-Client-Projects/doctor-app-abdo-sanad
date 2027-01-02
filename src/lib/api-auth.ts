@@ -205,14 +205,14 @@ export function withAuth<Ctx = unknown>(
     try {
       identity = await requireAuth(req, opts);
     } catch (error) {
-      return withRequestId(toErrorResponse(req, error, requestId), requestId);
+      return withRequestId(await toErrorResponse(req, error, requestId), requestId);
     }
 
     try {
       const res = await handler(req, ctx, identity);
       return withRequestId(res, requestId);
     } catch (error) {
-      return withRequestId(toErrorResponse(req, error, requestId), requestId);
+      return withRequestId(await toErrorResponse(req, error, requestId), requestId);
     }
   });
 }
@@ -258,7 +258,7 @@ export function withPublic<Ctx = unknown>(
     try {
       return withRequestId(await handler(req, ctx), requestId);
     } catch (error) {
-      return withRequestId(toErrorResponse(req, error, requestId), requestId);
+      return withRequestId(await toErrorResponse(req, error, requestId), requestId);
     }
   });
 }
@@ -310,7 +310,7 @@ export function withMaybeAuth<Ctx = unknown>(
       identity = await requireAuth(req);
     } catch (error) {
       if (error instanceof AuthError && req.headers.has("authorization")) {
-        return withRequestId(toErrorResponse(req, error, requestId), requestId);
+        return withRequestId(await toErrorResponse(req, error, requestId), requestId);
       }
       if (!(error instanceof AuthError)) {
         console.warn(
@@ -323,7 +323,7 @@ export function withMaybeAuth<Ctx = unknown>(
     try {
       return withRequestId(await handler(req, ctx, identity), requestId);
     } catch (error) {
-      return withRequestId(toErrorResponse(req, error, requestId), requestId);
+      return withRequestId(await toErrorResponse(req, error, requestId), requestId);
     }
   });
 }
@@ -354,7 +354,7 @@ export function withWebhook<Ctx = unknown>(
       // Logged with the path, because a webhook failure is invisible otherwise
       // — the sender sees a 500 and retries, and nobody here is watching.
       console.error(`[webhook] ${req.method} ${req.nextUrl.pathname} requestId=${requestId}`, error);
-      return withRequestId(toErrorResponse(req, error, requestId), requestId);
+      return withRequestId(await toErrorResponse(req, error, requestId), requestId);
     }
   });
 }
@@ -364,7 +364,7 @@ function withRequestId(res: Response, requestId: string): Response {
   return res;
 }
 
-function toErrorResponse(req: NextRequest, error: unknown, requestId: string): NextResponse {
+async function toErrorResponse(req: NextRequest, error: unknown, requestId: string): Promise<NextResponse> {
   if (error instanceof AuthError) {
     return fail(
       error.status === 401 ? ErrorCode.UNAUTHENTICATED : ErrorCode.FORBIDDEN,
@@ -406,7 +406,7 @@ function toErrorResponse(req: NextRequest, error: unknown, requestId: string): N
   }
 
   console.error(`[api] ${req.method} ${req.nextUrl.pathname} requestId=${requestId}`, error);
-  recordServerError(req, error, requestId);
+  await recordServerError(req, error, requestId);
   return fail(ErrorCode.INTERNAL_ERROR, 500, "فشل", { requestId });
 }
 
@@ -416,9 +416,11 @@ function toErrorResponse(req: NextRequest, error: unknown, requestId: string): N
  *
  * The path without its query, and the LAST line of the message only: Prisma
  * prints the whole call above it, values included, and those are a patient's
- * name and phone. Fire and forget — the database may be what is down.
+ * name and phone. Awaited, because a write left running after the reply holds
+ * its connection (see `last-seen.ts`); ignored when it fails, because the
+ * database may be what is down.
  */
-function recordServerError(req: NextRequest, error: unknown, requestId: string): void {
+async function recordServerError(req: NextRequest, error: unknown, requestId: string): Promise<void> {
   const code = (error as { code?: string } | null)?.code;
   const text = error instanceof Error ? error.message : String(error);
   const last = text.split("\n").map((l) => l.trim()).filter(Boolean).pop() ?? "";
@@ -427,7 +429,7 @@ function recordServerError(req: NextRequest, error: unknown, requestId: string):
     // A connection string in a driver's error carries the password.
     .replace(/\b[a-z]+:\/\/\S+/gi, "[url]")
     .slice(0, 300);
-  void prisma.errorEvent
+  await prisma.errorEvent
     .create({ data: { requestId, method: req.method, path: req.nextUrl.pathname.slice(0, 200), message } })
     .catch(() => {});
 }

@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { SignJWT, jwtVerify } from "jose";
 import { Prisma, type UserRole } from "@prisma/client";
 import { prisma, TX_OPTIONS } from "./prisma";
+import { markSeen } from "@/server/services/last-seen";
 
 /**
  * Bearer-token auth for the mobile client.
@@ -241,11 +242,8 @@ export async function rotateRefreshToken(
       );
     }, TX_OPTIONS);
 
-    // «المستخدمون النشطون» — the app's half; the dashboard's cookie does the
-    // same in `auth.ts`. Never in the way of the refresh that carried it.
-    void prisma.user
-      .updateMany({ where: { id: user.id }, data: { lastSeenAt: new Date() } })
-      .catch(() => {});
+    // The app's half; the dashboard's cookie does the same in `auth.ts`.
+    await markSeen(user.id, user.lastSeenAt);
 
     return { ok: true, tokens };
   } catch (error) {

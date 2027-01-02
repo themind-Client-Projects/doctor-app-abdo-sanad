@@ -5,6 +5,7 @@ import bcrypt from "bcryptjs";
 import { authAdapter } from "./auth-adapter";
 import { prisma } from "./prisma";
 import { normalizePhone } from "./phone";
+import { markSeen } from "@/server/services/last-seen";
 import {
   checkLoginAllowed,
   clearLoginFailures,
@@ -238,11 +239,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
       token.partnerId = dbUser.partner?.id ?? null;
       token.doctorProfileId = dbUser.doctorProfile?.id ?? null;
       token.syncedAt = Date.now();
-      // «المستخدمون النشطون» — at most once a minute per person, and never in
-      // the way of the request that carried it.
-      void prisma.user
-        .updateMany({ where: { id: dbUser.id }, data: { lastSeenAt: new Date() } })
-        .catch(() => {});
+      await markSeen(dbUser.id, dbUser.lastSeenAt);
       return token;
     },
     // Expose role + partnerId on the session (typed via src/types/next-auth.d.ts)
