@@ -1,9 +1,10 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import {
   documentVerifyCode,
   documentVerifyUrl,
   verifyDocumentCode,
 } from "@/lib/document-verify";
+import { SITE_URL, publicOrigin } from "@/lib/site";
 import { parseReference } from "@/server/services/document-verification";
 
 /**
@@ -133,5 +134,15 @@ describe("reading a reference off the paper", () => {
     for (const bad of ["", "RAD-2024", "XXX-2024-00001", "RAD-24-00001", "RAD-2024-abc", "../etc"]) {
       expect(parseReference(bad)).toBeNull();
     }
+  });
+});
+
+describe("the address on the paper", () => {
+  it("is the site itself on a deployment that sets none", () => {
+    vi.stubEnv("APP_PUBLIC_URL", "");
+    vi.stubEnv("NODE_ENV", "production");
+    expect(publicOrigin("http://10.0.0.1:3000")).toBe(SITE_URL);
+    expect(documentVerifyUrl("RX-2024-05120", "code")).toBe(`${SITE_URL}/verify/RX-2024-05120?c=code`);
+    vi.unstubAllEnvs();
   });
 });

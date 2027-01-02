@@ -9,7 +9,7 @@ import { logAction } from "@/server/services/audit";
 import { BENEFIT_STATES, PLAN_INCLUDE } from "@/server/services/membership";
 
 /**
- * عضويات وريد وسند — the packages themselves, as the admin edits them.
+ * عضويات سند — the packages themselves, as the admin edits them.
  *
  * Not paginated: this is a short, curated list (four today). A storefront with
  * hundreds of plans is a product problem, not a paging one.

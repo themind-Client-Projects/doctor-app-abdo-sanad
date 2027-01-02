@@ -395,7 +395,7 @@ function CompleteDialog({ row, onClose, onDone }: { row: Row; onClose: () => voi
         if (settled) toast.success("اكتمل الطلب");
         else {
           toast.warning("اكتمل الطلب، ولم تُضَف حصتك إلى محفظتك بعد", {
-            description: `${settlementError ?? "تعذّرت التسوية"} — راجع إدارة وريد`,
+            description: `${settlementError ?? "تعذّرت التسوية"} — راجع إدارة سند`,
             duration: 12_000,
           });
         }

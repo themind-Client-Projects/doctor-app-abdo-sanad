@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { publicOrigin } from "./site";
 
 /**
  * The verification code printed as a QR on a clinical document.
@@ -116,27 +117,12 @@ export function verifyDocumentCode(doc: DocumentIdentity, presented: string): bo
  * The URL encoded into the QR — what a phone camera opens.
  *
  * Absolute, because the reader is a camera app with no page to be relative to.
- * `APP_PUBLIC_URL` is the origin already used for payment callbacks.
  *
  * Never emits a relative URL: `/verify/...` in a QR scans cleanly and then
  * opens nothing, which is the worst of both outcomes.
- *
- * `||` not `??`, because `APP_PUBLIC_URL=` in a dotenv file sets the empty
- * string — a nullish check would sail straight past it.
- *
- * In production an unset origin THROWS. `decorateReferral` catches it and the
- * sheet prints with a visible "تعذّر توليد رمز التحقق" where the QR belongs,
- * so a misconfiguration is legible on the paper rather than shipping a code
- * that points at a machine no patient can reach. Locally it falls back, so the
- * document is testable without extra setup.
  */
 export function documentVerifyUrl(reference: string, code: string): string {
-  const configured = (process.env.APP_PUBLIC_URL || "").replace(/\/+$/, "");
-  if (!configured && process.env.NODE_ENV === "production") {
-    throw new Error("APP_PUBLIC_URL is not set — cannot build a scannable verification URL");
-  }
-  const origin = configured || "http://localhost:3000";
-  return `${origin}/verify/${encodeURIComponent(reference)}?c=${encodeURIComponent(code)}`;
+  return `${publicOrigin()}/verify/${encodeURIComponent(reference)}?c=${encodeURIComponent(code)}`;
 }
 
 /* ------------------------------- share links ------------------------------ */
@@ -197,10 +183,5 @@ export function documentShareUrl(
   /** The request's own origin — used only outside production, when unset. */
   requestOrigin?: string
 ): string {
-  const configured = (process.env.APP_PUBLIC_URL || "").replace(/\/+$/, "");
-  if (!configured && process.env.NODE_ENV === "production") {
-    throw new Error("APP_PUBLIC_URL is not set — cannot build a share link");
-  }
-  const origin = configured || requestOrigin || "http://localhost:3000";
-  return `${origin}${path}?e=${encodeURIComponent(params.e)}&c=${encodeURIComponent(params.c)}`;
+  return `${publicOrigin(requestOrigin)}${path}?e=${encodeURIComponent(params.e)}&c=${encodeURIComponent(params.c)}`;
 }

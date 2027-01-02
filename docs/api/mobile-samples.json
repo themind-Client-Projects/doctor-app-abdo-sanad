@@ -2585,7 +2585,7 @@
      "fieldServices": {
       "NURSING": "ممرض منزلي",
       "HOME_BLOOD_DRAW": "سحب دم منزلي",
-      "TAXI": "نقل بسيارة وريد"
+      "TAXI": "نقل بسيارة سند"
      }
     },
     "noticeScreens": {

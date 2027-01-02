@@ -1,4 +1,6 @@
-# Warid API — guide for the app developer
+# سند (Sanad) API — guide for the app developer
+
+The product is called **سند**. Older names in the code, such as `warid` in the domain and `waridShare` in replies, mean the same platform: never show them in the app.
 
 Everything the web does for a patient, a doctor, a lab, a pharmacy, a radiology centre, a nurse and a driver, a phone app can do through this API. This page says how the calls fit together. The exact fields are in the files beside it.
 
@@ -7,11 +9,51 @@ Everything the web does for a patient, a doctor, a lab, a pharmacy, a radiology 
 | `openapi.patient.json` | The patient app: every call it may make, its input, and a real reply |
 | `openapi.provider.json` | The provider app: doctor, lab, pharmacy, radiology, nurse, driver |
 | `SCREENS.md` | Each screen of the web, and the calls it makes |
-| `warid.postman_environment.json` | The variables for Postman |
+| `sanad.postman_environment.json` | The variables for Postman |
 | `mobile-samples.json` | The recorded replies the documents are built from |
-| `openapi.json` | Everything, with the owner's and the employee's dashboards. An app does not need it |
+| `openapi.json` | Everything, with the owner's and the employee's dashboards. An app does not need it, so it is not in the package sent to you |
 
-**Contents:** [Start](#start) · [Sign-in](#sign-in) · [Rules for every call](#rules-for-every-call) · [Patient app](#patient-app) · [Provider app](#provider-app) · [Files and printed papers](#files-and-printed-papers) · [Errors](#errors) · [Not available](#not-available) · [Before you publish](#before-you-publish) · [Keeping these files true](#keeping-these-files-true)
+**Contents:** [Connect in six steps](#connect-in-six-steps) · [Start](#start) · [Sign-in](#sign-in) · [Rules for every call](#rules-for-every-call) · [Patient app](#patient-app) · [Provider app](#provider-app) · [Files and printed papers](#files-and-printed-papers) · [Errors](#errors) · [Not available](#not-available) · [Before you publish](#before-you-publish) · [Keeping these files true](#keeping-these-files-true)
+
+---
+
+## Connect in six steps
+
+There is no API key. The app needs the address, and the signed-in person's token.
+
+**1. Check that you reach the server.** No sign-in needed:
+
+```bash
+curl https://warid-sanad.com/api/public/governorates
+```
+
+You get the 18 governorates of Iraq as `{ "data": [ { "id", "name", "areas" } ], "meta": {} }`.
+
+**2. Import the calls.** Open `openapi.patient.json` (or `openapi.provider.json`) in Postman together with `sanad.postman_environment.json`.
+
+**3. Get a test server and test accounts from us.** The address above is the live system. Use it only to read public data while you build.
+
+**4. Sign in.** A provider, with an e-mail and a password:
+
+```bash
+curl -X POST "$BASE_URL/api/auth/token" -H "Content-Type: application/json" -d '{"grantType":"password","email":"doctor@example.com","password":"…"}'
+```
+
+A patient signs in with Google: see [Google sign-in on a phone](#google-sign-in-on-a-phone).
+
+**5. Call something as that person:**
+
+```bash
+curl "$BASE_URL/api/v1/me" -H "Authorization: Bearer $ACCESS_TOKEN"
+```
+
+**6. Renew the token when it ends** (after 15 minutes). Both tokens change, so save both:
+
+```bash
+curl -X POST "$BASE_URL/api/auth/token/refresh" -H "Content-Type: application/json" -d '{"refreshToken":"…"}'
+```
+
+Lists such as doctors and labs can be empty on the live system: the owner adds the real providers one by one. Build the empty state of every list.
 
 ---
 
@@ -58,6 +100,20 @@ The reply is the same for both:
 - A wrong password, an unknown e-mail and a bad Google token all answer the same `401`, on purpose. Too many tries answer `429`.
 
 **After a patient's first sign-in, ask for their phone number.** Google does not give one. Save it with `PATCH /api/v1/me/profile` (name, phone, governorate, area). `GET /api/public/governorates` gives each governorate's `areas`: when it has some, `area` must be one of them; when it has none, leave `area` out. Without a name and a phone number every booking answers `422`.
+
+### Google sign-in on a phone
+
+The server accepts an ID token made **for our Web client ID**. So both apps must ask Google for a token for that ID:
+
+1. Send us the Android package name with its SHA-1 fingerprints (debug, release, and Google Play's own signing key), and the iOS bundle ID. We create an Android and an iOS client ID **in our Google Cloud project**. They must be in the same project as the Web client ID.
+2. We send you the **Web client ID**. It is public. You never need the client *secret*, and it must never be inside an app.
+3. Give it to the Google SDK:
+   - **Android** (Credential Manager): `setServerClientId(WEB_CLIENT_ID)`.
+   - **iOS** (Google Sign-In): `GIDClientID` is the iOS client ID, and `GIDServerClientID` is the Web client ID.
+   - **Flutter / React Native:** the plugin's `serverClientId` / `webClientId` is the Web client ID.
+4. Post the `idToken` you receive to `POST /api/auth/token`.
+
+If a correct account still gets `401`, decode the token and look at `aud`. It must be the Web client ID. If your SDK can only give a token for the phone's own client ID, tell us: we add that ID to `GOOGLE_MOBILE_CLIENT_IDS` on the server.
 
 The role in the reply decides which app opens: `PATIENT`, `DOCTOR`, `LAB`, `PHARMACY`, `RADIOLOGY`, `NURSE` or `DRIVER`. `SUPER_ADMIN` and `OPERATIONS` are the owner and the employees, who work on the web.
 
@@ -349,7 +405,7 @@ After a lost connection on a booking, read `GET /api/v1/me/bookings` before send
 
 ## Before you publish
 
-- **Google client ids.** An iPhone and an Android phone each have their own Google client id. Give both to the server's owner, to add to `GOOGLE_MOBILE_CLIENT_IDS` (separated by a comma) in Vercel. Until then every phone gets `401`.
+- **Google client IDs** for the release build: the release and Google Play SHA-1 fingerprints are not the debug one. See [Google sign-in on a phone](#google-sign-in-on-a-phone).
 - **Apple asks for two things this API does not have yet:** deleting the account from inside the app, and a sign-in option such as Sign in with Apple beside Google. Agree on both with the owner before you submit.
 - **Legal pages:** `https://warid-sanad.com/terms` and `https://warid-sanad.com/privacy`.
 - **The support number** is `GET /api/public/support`. It is null until the owner sets one: hide the button.

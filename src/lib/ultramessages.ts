@@ -110,7 +110,7 @@ export type OtpDelivery = "sent" | "not_configured";
  * open door the moment the same build reached production.
  */
 export async function sendOTP(phone: string, code: string): Promise<OtpDelivery> {
-  const message = `رمز التحقق الخاص بك في وريد: ${code}\n\nلا تشارك هذا الرمز مع أي شخص.\nينتهي خلال 5 دقائق.`;
+  const message = `رمز التحقق الخاص بك في سند: ${code}\n\nلا تشارك هذا الرمز مع أي شخص.\nينتهي خلال 5 دقائق.`;
 
   if (!isConfigured()) {
     if (process.env.NODE_ENV !== "production") {
@@ -143,7 +143,7 @@ export async function sendOrderUpdate(
   orderNumber: string,
   status: string
 ) {
-  const message = `وريد — تحديث الطلب #${orderNumber}\n\nحالة الطلب: ${status}\n\nشكراً لاستخدامك وريد.`;
+  const message = `سند — تحديث الطلب #${orderNumber}\n\nحالة الطلب: ${status}\n\nشكراً لاستخدامك سند.`;
   return sendWhatsApp(phone, message);
 }
 
@@ -155,7 +155,7 @@ export async function sendResultReadyWhatsApp(
   orderNumber: string,
   resultType: string
 ) {
-  const message = `وريد — نتيجة ${resultType} جاهزة\n\nالطلب #${orderNumber}\n\nيمكنك الاطلاع على النتائج من خلال التطبيق.`;
+  const message = `سند — نتيجة ${resultType} جاهزة\n\nالطلب #${orderNumber}\n\nيمكنك الاطلاع على النتائج من خلال التطبيق.`;
   return sendWhatsApp(phone, message);
 }
 
@@ -168,7 +168,7 @@ export async function sendAppointmentReminderWhatsApp(
   date: string,
   time: string
 ) {
-  const message = `وريد — تذكير بموعدك\n\nالطبيب: ${doctorName}\nالتاريخ: ${date}\nالوقت: ${time}\n\nنتمنى لك الصحة والعافية.`;
+  const message = `سند — تذكير بموعدك\n\nالطبيب: ${doctorName}\nالتاريخ: ${date}\nالوقت: ${time}\n\nنتمنى لك الصحة والعافية.`;
   return sendWhatsApp(phone, message);
 }
 

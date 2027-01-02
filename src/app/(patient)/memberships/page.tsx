@@ -3,9 +3,9 @@ import { PublicPage } from '@/components/public-page';
 import { pageMeta } from '@/lib/site';
 
 export const metadata = pageMeta({
-  title: 'عضويات وريد وباقات الخصومات',
+  title: 'العضويات وباقات الخصومات',
   description:
-    'قارن باقات وريد وسند: السعر والمدة ونسبة الخصم والخدمات المشمولة في كل باقة.',
+    'قارن باقات سند: السعر والمدة ونسبة الخصم والخدمات المشمولة في كل باقة.',
   path: '/memberships',
 });
 

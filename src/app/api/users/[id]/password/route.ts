@@ -5,6 +5,7 @@ import { ROLES, withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { parseBody } from "@/lib/validation";
 import { logAction } from "@/server/services/audit";
+import { checkLoginAllowed, clearLoginFailures, recordLoginFailure } from "@/server/services/login-throttle";
 import {
   canHavePassword,
   endSessions,
@@ -81,12 +82,14 @@ export const POST = withAuth<Ctx>({ roles: ROLES.STAFF }, async (req, { params }
   }
 
   // Proving you know the current one is what separates "I am changing my
-  // password" from "I found this screen open". An administrator resetting
-  // someone else's is exempt by definition — nobody has the old one.
+  // password" from "I found this screen open" — the owner's own included, whose
+  // open screen is worth the most. Resetting someone else's is exempt by
+  // definition: nobody has the old one.
   //
   // An account with no hash yet has nothing to prove, so a first password is
   // set without one; that account cannot have been signed into by password.
-  if (isSelf && !isOwner && target.passwordHash) {
+  const guesses = `change:${id}`;
+  if (isSelf && target.passwordHash) {
     if (!currentPassword) {
       return fail(ErrorCode.VALIDATION_FAILED, 400, "أدخل كلمة المرور الحالية", {
         requestId,
@@ -95,14 +98,27 @@ export const POST = withAuth<Ctx>({ roles: ROLES.STAFF }, async (req, { params }
         ],
       });
     }
+    // Guesses are counted here as at sign-in, in a bucket of their own.
+    const verdict = await checkLoginAllowed(guesses, null);
+    if (!verdict.allowed) {
+      return fail(ErrorCode.RATE_LIMITED, 429, "محاولات كثيرة خاطئة — حاول بعد قليل", { requestId });
+    }
     const matches = await bcrypt.compare(currentPassword, target.passwordHash);
     if (!matches) {
+      await recordLoginFailure(guesses, null);
       // 400, not 403: a client reads 403 as «this is not yours to do».
       return fail(ErrorCode.VALIDATION_FAILED, 400, "كلمة المرور الحالية غير صحيحة", {
         requestId,
-        details: [{ field: "currentPassword", code: "custom", message: "غير صحيحة" }],
+        details: [{ field: "currentPassword", code: "custom", message: "كلمة المرور الحالية غير صحيحة" }],
       });
     }
+  }
+
+  if (isSelf && currentPassword === password) {
+    return fail(ErrorCode.VALIDATION_FAILED, 400, "اختر كلمة مرور غير الحالية", {
+      requestId,
+      details: [{ field: "password", code: "custom", message: "اختر كلمة غير الحالية" }],
+    });
   }
 
   const passwordHash = await hashPassword(password);
@@ -126,6 +142,7 @@ export const POST = withAuth<Ctx>({ roles: ROLES.STAFF }, async (req, { params }
   // every session the old one opened ends now — including the caller's own
   // mobile sessions when they reset their own.
   const revoked = await endSessions(id);
+  await clearLoginFailures(guesses);
 
   return ok({ message: "تم تعيين كلمة المرور", sessionsEnded: revoked }, { requestId });
 });

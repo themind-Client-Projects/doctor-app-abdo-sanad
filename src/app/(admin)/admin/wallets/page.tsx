@@ -157,7 +157,7 @@ export default function WalletsPage() {
           icon={Coins}
           label="المستحقات"
           value={summary ? formatCurrency(summary.dues) : "—"}
-          hint={summary ? `قيمة ${formatNumber(summary.duesOrders)} طلب لم يُسوَّ، قبل نسبة وريد` : undefined}
+          hint={summary ? `قيمة ${formatNumber(summary.duesOrders)} طلب لم يُسوَّ، قبل نسبة سند` : undefined}
           href="/admin/settlements"
         />
       </div>
@@ -173,7 +173,7 @@ export default function WalletsPage() {
             {formatCurrency(summary.overdrafts)}
           </span>
           <span className="text-xs text-muted-foreground">
-            سُحبت حصص بعد عكس تسوية كان الشريك قد صرفها. المبلغ مستحق لوريد
+            سُحبت حصص بعد عكس تسوية كان الشريك قد صرفها. المبلغ مستحق لسند
             ومخصوم من «إجمالي الأرصدة» أعلاه، ولم يُسجَّل كدين.
           </span>
         </Notice>
@@ -445,7 +445,7 @@ function DetailDialog({
             <Figure
               label="المستحقات"
               value={f ? formatCurrency(f.dues) : "…"}
-              hint="قيمة أعمال لم تُسوَّ، قبل نسبة وريد"
+              hint="قيمة أعمال لم تُسوَّ، قبل نسبة سند"
             />
             <Figure label="الأرباح" value={f ? formatCurrency(f.earnings) : "…"} />
             <Figure label="المحوَّل إليه" value={f ? formatCurrency(f.paidOut) : "…"} />

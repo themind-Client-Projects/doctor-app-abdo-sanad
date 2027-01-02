@@ -36,7 +36,7 @@ export async function generateMetadata({ params }: Props) {
   const ids = ((data ?? []) as { partnerId: string | null }[]).flatMap((d) => (d.partnerId ? [d.partnerId] : []));
   return pageMeta({
     title: found ? `أطباء ${found.name} في العراق` : 'الأطباء',
-    description: `احجز موعدك مع طبيب${found ? ` باختصاص ${found.name}` : ''} في العراق عبر وريد: العنوان وسعر الكشفية والمواعيد المتاحة.`,
+    description: `احجز موعدك مع طبيب${found ? ` باختصاص ${found.name}` : ''} في العراق عبر سند: العنوان وسعر الكشفية والمواعيد المتاحة.`,
     path: `/doctors/${encodeURIComponent(id)}`,
     // An empty specialty has nothing for someone who searched for it.
     index: Boolean(found?.active) && (await realPartners(ids)).size > 0,

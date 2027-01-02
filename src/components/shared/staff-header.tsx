@@ -45,6 +45,7 @@ export function StaffHeader({
   accountTop,
   accountDot,
   settingsHref,
+  settingsLabel,
 }: {
   home: string;
   /** The portal, or the clinic. From `lg` up the sidebar says it. */
@@ -61,6 +62,8 @@ export function StaffHeader({
   /** A colour on the avatar: what colleagues see. */
   accountDot?: string;
   settingsHref?: string;
+  /** «الإعدادات» unless the screen is only the account. */
+  settingsLabel?: string;
 }) {
   const [searching, setSearching] = useState(false);
   const { isDark, toggle, mounted } = useDarkMode();
@@ -75,7 +78,7 @@ export function StaffHeader({
         <Menu size={20} />
       </button>
       <Link href={home} className={cn("flex h-10 min-w-0 flex-1 items-center gap-2.5 md:flex-none lg:hidden", searching && "max-md:hidden")}>
-        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary text-sm font-bold text-primary-foreground">و</span>
+        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary text-sm font-bold text-primary-foreground">س</span>
         <span className="truncate text-[15px] font-bold text-foreground">{title}</span>
       </Link>
 
@@ -110,7 +113,7 @@ export function StaffHeader({
             {!mounted ? <span className="h-5 w-5" aria-hidden /> : isDark ? <Sun size={19} /> : <Moon size={19} />}
           </button>
           {bell}
-          <AccountMenu top={accountTop} dot={accountDot} settingsHref={settingsHref} isDark={isDark} onTheme={toggle} />
+          <AccountMenu top={accountTop} dot={accountDot} settingsHref={settingsHref} settingsLabel={settingsLabel} isDark={isDark} onTheme={toggle} />
         </div>
       </div>
     </header>
@@ -122,12 +125,14 @@ function AccountMenu({
   top,
   dot,
   settingsHref,
+  settingsLabel = "الإعدادات",
   isDark,
   onTheme,
 }: {
   top?: React.ReactNode;
   dot?: string;
   settingsHref?: string;
+  settingsLabel?: string;
   isDark: boolean;
   onTheme: () => void;
 }) {
@@ -176,7 +181,7 @@ function AccountMenu({
             {settingsHref ? (
               <Link href={settingsHref} onClick={() => setOpen(false)} className={item}>
                 <Settings size={17} />
-                الإعدادات
+                {settingsLabel}
               </Link>
             ) : null}
             <button

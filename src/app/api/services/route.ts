@@ -34,7 +34,7 @@ const createSchema = z
     workHours: workHoursSchema.nullable().optional(),
     /**
      * نسبة الشريك من ١٠٠, asked for only when the partner's contract has no rule
-     * for this service. Same rule as onboarding: the rest is وريد's.
+     * for this service. Same rule as onboarding: the rest is the platform's.
      */
     partnerShare: z.number().finite().min(1).max(100).optional(),
   })

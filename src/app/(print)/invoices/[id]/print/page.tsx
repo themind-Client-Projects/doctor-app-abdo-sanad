@@ -47,7 +47,7 @@ export default async function PrintInvoicePage({ params }: { params: Promise<{ i
       <article className="rounded-2xl border border-border bg-card p-8 text-foreground shadow-sm print:rounded-none print:border-0 print:p-0 print:shadow-none">
         <header className="flex items-start justify-between gap-6 border-b-2 border-foreground/80 pb-4">
           <div>
-            <p className="text-2xl font-bold">وريد</p>
+            <p className="text-2xl font-bold">سند</p>
             <p className="mt-0.5 text-sm text-muted-foreground">فاتورة على شريك</p>
           </div>
           <div className="text-end">

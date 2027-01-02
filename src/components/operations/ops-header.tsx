@@ -62,6 +62,8 @@ export function OpsHeader({ onOpenNav }: { onOpenNav: () => void }) {
         </>
       }
       accountDot={PRESENCE[status].dot}
+      settingsHref="/operations/account"
+      settingsLabel="حسابي وكلمة المرور"
     />
   );
 }

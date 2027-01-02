@@ -40,7 +40,7 @@ export async function generateMetadata({ params }: Props) {
   const where = [owner?.location, owner?.address].filter(Boolean).join('، ');
   return pageMeta({
     title: [name, owner?.location].filter(Boolean).join(' — '),
-    description: `${name}${where ? ` في ${where}` : ''}: الأطباء والصيدليات والمختبرات داخل المجمع وحجز المواعيد عبر وريد.`,
+    description: `${name}${where ? ` في ${where}` : ''}: الأطباء والصيدليات والمختبرات داخل المجمع وحجز المواعيد عبر سند.`,
     path: `/complexes/${id}`,
     index: await isRealPartner(owner?.id),
   });

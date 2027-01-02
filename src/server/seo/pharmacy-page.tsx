@@ -16,11 +16,11 @@ const pharmacyRead = (id: string, channel: Channel) =>
 export async function pharmacyMetadata(id: string, channel: Channel): Promise<Metadata> {
   const path = await original((c) => pharmacyRead(id, c), (c) => pharmacyPath(c, id), channel);
   const p = orNotFound<PharmacyRead>(await readPublic(pharmacyRead(id, channel)));
-  if (!p) return pageMeta({ title: "صيدلية", description: "تصفّح منتجات الصيدلية عبر وريد.", path, index: false });
+  if (!p) return pageMeta({ title: "صيدلية", description: "تصفّح منتجات الصيدلية عبر سند.", path, index: false });
   const where = [p.location, p.address].filter(Boolean).join("، ");
   return pageMeta({
     title: [p.name, p.location].filter(Boolean).join(" — "),
-    description: `${p.name}${where ? ` في ${where}` : ""}: المنتجات المتاحة وأسعارها ورقم الهاتف عبر وريد.`,
+    description: `${p.name}${where ? ` في ${where}` : ""}: المنتجات المتاحة وأسعارها ورقم الهاتف عبر سند.`,
     path,
     index: await isRealPartner(p.id),
   });

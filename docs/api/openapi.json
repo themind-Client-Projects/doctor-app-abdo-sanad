@@ -1,7 +1,7 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "Warid — every endpoint",
+    "title": "Sanad — every endpoint",
     "version": "1.1.0",
     "description": "The whole API, with the employee's and the owner's dashboards.\n\nRead `docs/api/README.md` first: tokens, money, dates and errors are explained there."
   },
@@ -55167,7 +55167,7 @@
                       "fieldServices": {
                         "NURSING": "ممرض منزلي",
                         "HOME_BLOOD_DRAW": "سحب دم منزلي",
-                        "TAXI": "نقل بسيارة وريد"
+                        "TAXI": "نقل بسيارة سند"
                       }
                     },
                     "noticeScreens": {

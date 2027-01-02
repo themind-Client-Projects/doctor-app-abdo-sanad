@@ -2,6 +2,7 @@ import { z } from "zod";
 import { withAuth } from "@/lib/api-auth";
 import { ErrorCode, fail, ok } from "@/lib/api-response";
 import { parseBody } from "@/lib/validation";
+import { publicOrigin } from "@/lib/site";
 import { TopupUnavailable, startTopup } from "@/server/services/topup";
 import { MIN_AMOUNT_IQD, isTopupEnabled } from "@/server/services/wayl";
 
@@ -37,7 +38,7 @@ export const POST = withAuth({}, async (req, _ctx, identity) => {
 
   // Wayl calls US, so it needs a public origin — localhost would never be
   // reached and the payment would sit PENDING forever.
-  const origin = process.env.APP_PUBLIC_URL ?? req.nextUrl.origin;
+  const origin = publicOrigin(req.nextUrl.origin);
 
   try {
     const intent = await startTopup({

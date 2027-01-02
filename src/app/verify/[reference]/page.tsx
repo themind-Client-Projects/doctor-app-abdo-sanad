@@ -52,7 +52,7 @@ export default async function VerifyDocumentPage({ params, searchParams }: Props
         <Badge tone="neutral" icon={FileQuestion} />
         <h1 className="text-xl font-bold text-foreground">لا توجد وثيقة مطابقة</h1>
         <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
-          الرمز غير صحيح أو الوثيقة غير صادرة عن وريد. تأكّد من مسح رمز QR كاملاً،
+          الرمز غير صحيح أو الوثيقة غير صادرة عن سند. تأكّد من مسح رمز QR كاملاً،
           وإن استمرّت المشكلة فلا تعتمد على هذه الوثيقة وراجع الجهة المُصدِرة.
         </p>
       </Shell>
@@ -73,8 +73,8 @@ export default async function VerifyDocumentPage({ params, searchParams }: Props
           </h1>
           <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
             {result.status === "cancelled"
-              ? "صادرة عن وريد، لكن الجهة المُصدِرة سحبتها — لا تُنفَّذ."
-              : "صادرة عن وريد، لكن مدّة صلاحيتها انقضت — لا تُنفَّذ، وتُطلب وثيقة جديدة."}
+              ? "صادرة عن سند، لكن الجهة المُصدِرة سحبتها — لا تُنفَّذ."
+              : "صادرة عن سند، لكن مدّة صلاحيتها انقضت — لا تُنفَّذ، وتُطلب وثيقة جديدة."}
           </p>
         </>
       ) : (
@@ -82,7 +82,7 @@ export default async function VerifyDocumentPage({ params, searchParams }: Props
           <Badge tone="positive" icon={BadgeCheck} />
           <h1 className="text-xl font-bold text-foreground">وثيقة صحيحة</h1>
           <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
-            صادرة عن منصّة وريد وسارية المفعول.
+            صادرة عن منصّة سند وسارية المفعول.
           </p>
         </>
       )}
@@ -128,7 +128,7 @@ function Shell({ children }: { children: React.ReactNode }) {
       <div className="w-full max-w-md rounded-2xl border border-border bg-card p-8 text-center shadow-sm">
         {children}
         <p className="mt-7 border-t border-border pt-5 text-xs text-muted-foreground">
-          وريد — منصّة الخدمات الطبية
+          سند — منصّة الخدمات الطبية
         </p>
       </div>
     </main>

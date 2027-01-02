@@ -171,7 +171,7 @@ function LoginForm() {
         بياناتك الصحية محمية ومشفّرة
       </p>
       <p className="mt-2 text-center text-xs text-muted-foreground/70">
-        © 2026 وريد — جميع الحقوق محفوظة
+        © سند — جميع الحقوق محفوظة
       </p>
     </AuthShell>
   );
@@ -204,9 +204,9 @@ function AuthShell({ children }: { children: React.ReactNode }) {
       <div className="relative w-full max-w-[26rem]">
         <div className="mb-8 text-center">
           <div className="mx-auto mb-4 flex h-[3.25rem] w-[3.25rem] items-center justify-center rounded-2xl bg-primary text-2xl font-bold text-primary-foreground shadow-lg shadow-primary/25 ring-1 ring-inset ring-white/20">
-            و
+            س
           </div>
-          <h1 className="text-2xl font-bold tracking-tight text-foreground">وريد</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-foreground">سند</h1>
           <p className="mt-1 text-sm text-muted-foreground">منصة الرعاية الصحية</p>
         </div>
         {children}

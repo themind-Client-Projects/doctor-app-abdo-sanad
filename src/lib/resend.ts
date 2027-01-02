@@ -18,7 +18,7 @@ export async function sendEmail(
   // load that failed the whole production build of a copy with email switched off.
   if (!process.env.RESEND_API_KEY) throw new Error("Email is not configured");
   const { data, error } = await new Resend(process.env.RESEND_API_KEY).emails.send({
-    from: `وريد <${fromEmail}>`,
+    from: `سند <${fromEmail}>`,
     to,
     subject,
     html,
@@ -41,13 +41,13 @@ export async function sendOrderConfirmation(
     `تأكيد الطلب #${orderNumber}`,
     `
     <div dir="rtl" style="font-family: 'Segoe UI', Tahoma, sans-serif; max-width: 600px; margin: 0 auto;">
-      <h2 style="color: #0066CC;">وريد — تأكيد الطلب</h2>
+      <h2 style="color: #0066CC;">سند — تأكيد الطلب</h2>
       <p>تم إنشاء طلبك بنجاح.</p>
       <table style="width: 100%; border-collapse: collapse;">
         <tr><td style="padding: 8px; border: 1px solid #ddd;"><strong>رقم الطلب</strong></td><td style="padding: 8px; border: 1px solid #ddd;">${orderNumber}</td></tr>
         <tr><td style="padding: 8px; border: 1px solid #ddd;"><strong>نوع الخدمة</strong></td><td style="padding: 8px; border: 1px solid #ddd;">${serviceType}</td></tr>
       </table>
-      <p style="color: #666; margin-top: 20px;">فريق وريد</p>
+      <p style="color: #666; margin-top: 20px;">فريق سند</p>
     </div>
     `
   );
@@ -66,10 +66,10 @@ export async function sendResultReady(
     `نتيجة جاهزة — الطلب #${orderNumber}`,
     `
     <div dir="rtl" style="font-family: 'Segoe UI', Tahoma, sans-serif; max-width: 600px; margin: 0 auto;">
-      <h2 style="color: #0066CC;">وريد — نتيجة جاهزة</h2>
+      <h2 style="color: #0066CC;">سند — نتيجة جاهزة</h2>
       <p>نتيجة <strong>${resultType}</strong> الخاصة بطلبك #${orderNumber} جاهزة الآن.</p>
       <p>يمكنك الاطلاع عليها من خلال التطبيق.</p>
-      <p style="color: #666; margin-top: 20px;">فريق وريد</p>
+      <p style="color: #666; margin-top: 20px;">فريق سند</p>
     </div>
     `
   );
@@ -89,14 +89,14 @@ export async function sendAppointmentReminder(
     `تذكير بموعدك مع ${doctorName}`,
     `
     <div dir="rtl" style="font-family: 'Segoe UI', Tahoma, sans-serif; max-width: 600px; margin: 0 auto;">
-      <h2 style="color: #0066CC;">وريد — تذكير بالموعد</h2>
+      <h2 style="color: #0066CC;">سند — تذكير بالموعد</h2>
       <p>لديك موعد قادم:</p>
       <table style="width: 100%; border-collapse: collapse;">
         <tr><td style="padding: 8px; border: 1px solid #ddd;"><strong>الطبيب</strong></td><td style="padding: 8px; border: 1px solid #ddd;">${doctorName}</td></tr>
         <tr><td style="padding: 8px; border: 1px solid #ddd;"><strong>التاريخ</strong></td><td style="padding: 8px; border: 1px solid #ddd;">${date}</td></tr>
         <tr><td style="padding: 8px; border: 1px solid #ddd;"><strong>الوقت</strong></td><td style="padding: 8px; border: 1px solid #ddd;">${time}</td></tr>
       </table>
-      <p style="color: #666; margin-top: 20px;">فريق وريد</p>
+      <p style="color: #666; margin-top: 20px;">فريق سند</p>
     </div>
     `
   );

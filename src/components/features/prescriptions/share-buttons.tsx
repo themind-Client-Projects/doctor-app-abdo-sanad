@@ -11,7 +11,7 @@ import { apiFetch } from "@/hooks/use-mutation";
  * is Arabic, right to left; the browser renders it exactly as on screen, which
  * a generated PDF would not without bundling and shaping an Arabic font. The
  * page's title becomes the file's name, so the saved file is named for the
- * document rather than «وريد».
+ * document rather than «سند».
  */
 export function PdfButton({ fileName }: { fileName: string }) {
   return (

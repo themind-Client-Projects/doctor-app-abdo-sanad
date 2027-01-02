@@ -1,7 +1,7 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "Warid — provider app",
+    "title": "Sanad — provider app",
     "version": "1.1.0",
     "description": "Everything the app of a doctor, lab, pharmacy, radiology centre, nurse or driver calls. Each operation names its roles.\n\nRead `docs/api/README.md` first: tokens, money, dates and errors are explained there."
   },
@@ -21975,7 +21975,7 @@
                       "fieldServices": {
                         "NURSING": "ممرض منزلي",
                         "HOME_BLOOD_DRAW": "سحب دم منزلي",
-                        "TAXI": "نقل بسيارة وريد"
+                        "TAXI": "نقل بسيارة سند"
                       }
                     },
                     "noticeScreens": {

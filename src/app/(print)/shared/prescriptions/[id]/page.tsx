@@ -42,7 +42,7 @@ export default async function SharedPrescriptionPage({ params, searchParams }: P
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3 print:hidden">
         <div>
           <h1 className="text-lg font-bold text-foreground">{PRESCRIPTION_KIND_TITLES[data.kind]}</h1>
-          <p className="text-sm text-muted-foreground">أرسلها طبيبك عبر وريد — يمكنك حفظها أو طباعتها</p>
+          <p className="text-sm text-muted-foreground">أرسلها طبيبك عبر سند — يمكنك حفظها أو طباعتها</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <PdfButton fileName={`${PRESCRIPTION_KIND_TITLES[data.kind]}-${data.row.id.slice(-8).toUpperCase()}`} />

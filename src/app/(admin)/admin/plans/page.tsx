@@ -11,7 +11,7 @@ import { SERVICE_TYPE_LABELS } from "@/lib/labels";
 import { formatCurrency, formatNumber } from "@/lib/format";
 
 // ─────────────────────────────────────────────────────────────
-// عضويات وريد وسند
+// عضويات سند
 //
 // GLOBAL on purpose: a subscriber uses their membership inside سند and outside
 // it, so `HealthPlan` carries no channel. Only the storefront *content*
@@ -292,7 +292,7 @@ export default function PlansPage() {
   return (
     <div className="space-y-5">
       <PageHeader
-        title="عضويات وريد وسند"
+        title="عضويات سند"
         subtitle="تظهر في تطبيق سند وخارجه معاً — المشترك يستخدم عضويته في الاثنين"
         icon={Layers}
         action={{

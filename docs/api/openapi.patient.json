@@ -1,7 +1,7 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "Warid — patient app",
+    "title": "Sanad — patient app",
     "version": "1.1.0",
     "description": "Everything the patient app calls.\n\nRead `docs/api/README.md` first: tokens, money, dates and errors are explained there."
   },
@@ -8282,7 +8282,7 @@
                       "fieldServices": {
                         "NURSING": "ممرض منزلي",
                         "HOME_BLOOD_DRAW": "سحب دم منزلي",
-                        "TAXI": "نقل بسيارة وريد"
+                        "TAXI": "نقل بسيارة سند"
                       }
                     },
                     "noticeScreens": {

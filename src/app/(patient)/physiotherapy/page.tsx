@@ -5,7 +5,7 @@ import { pageMeta } from '@/lib/site';
 export const metadata = pageMeta({
   title: 'العلاج الطبيعي',
   description:
-    'مراكز العلاج الطبيعي وإعادة التأهيل في العراق: العنوان والأسعار والحجز عبر وريد.',
+    'مراكز العلاج الطبيعي وإعادة التأهيل في العراق: العنوان والأسعار والحجز عبر سند.',
   path: '/physiotherapy',
 });
 

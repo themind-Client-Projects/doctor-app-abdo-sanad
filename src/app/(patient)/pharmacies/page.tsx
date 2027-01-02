@@ -5,7 +5,7 @@ import { pageMeta } from '@/lib/site';
 export const metadata = pageMeta({
   title: 'الصيدليات',
   description:
-    'صيدليات في العراق: تصفّح المنتجات وأسعارها وعنوان كل صيدلية عبر وريد.',
+    'صيدليات في العراق: تصفّح المنتجات وأسعارها وعنوان كل صيدلية عبر سند.',
   path: '/pharmacies',
 });
 

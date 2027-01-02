@@ -3,9 +3,9 @@ import { PublicPage } from '@/components/public-page';
 import { pageMeta } from '@/lib/site';
 
 export const metadata = pageMeta({
-  title: 'سند — أسعار مخفّضة على الخدمات الطبية',
+  title: 'أسعار مخفّضة على الخدمات الطبية',
   description:
-    'برنامج سند من وريد: أطباء ومختبرات وصيدليات وتمريض وعلاج طبيعي بأسعار مخفّضة في العراق.',
+    'برنامج سند: أطباء ومختبرات وصيدليات وتمريض وعلاج طبيعي بأسعار مخفّضة في العراق.',
   path: '/sanad',
 });
 

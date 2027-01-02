@@ -156,11 +156,11 @@ export function DashboardSidebar({
       <div className="flex h-16 shrink-0 items-center justify-between border-b border-border px-4">
         <div className="flex min-w-0 items-center gap-2.5">
           <div className={`h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary text-lg font-bold text-primary-foreground ${isCollapsed ? "hidden" : "flex"}`}>
-            و
+            س
           </div>
           {!isCollapsed && (
             <span className="min-w-0 leading-tight">
-              <span className="block text-sm font-bold text-foreground">وريد</span>
+              <span className="block text-sm font-bold text-foreground">سند</span>
               {/* The clinic's own name (req L9). */}
               <span className="block truncate text-[11px] text-muted-foreground">{entityName}</span>
             </span>

@@ -485,7 +485,7 @@ export default function ServicesPage() {
           <Field
             label="نسبة الشريك %"
             htmlFor="partnerShare"
-            hint={`لا نسبة لهذه الخدمة في عقده بعد — تسري من الآن. الباقي لوريد: ${roundShare(100 - (share || 0))}%`}
+            hint={`لا نسبة لهذه الخدمة في عقده بعد — تسري من الآن. الباقي لسند: ${roundShare(100 - (share || 0))}%`}
           >
             <input
               id="partnerShare"

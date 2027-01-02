@@ -122,7 +122,7 @@ export function SurgeryBookingDrawer({ open, onOpenChange, channel = 'DIRECT' }:
                 </div>
                 <h3 className="text-xl font-extrabold text-gray-800 mb-2">تم تسجيل طلبك</h3>
                 <p className="text-sm text-gray-500 leading-relaxed">
-                  سيتواصل معك فريق وريد لتحديد المستشفى والموعد والتكلفة النهائية.
+                  سيتواصل معك فريق سند لتحديد المستشفى والموعد والتكلفة النهائية.
                 </p>
                 <p className="text-[10px] text-gray-400 mt-3 font-mono" dir="ltr">{reference}</p>
               </div>

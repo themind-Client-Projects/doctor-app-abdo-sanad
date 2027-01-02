@@ -5,7 +5,7 @@ import { logAction } from "./audit";
 import { InsufficientBalance, creditWallet, debitWallet } from "./patient-wallet";
 
 /**
- * عضويات وريد وسند — buying one, holding one, and spending from it.
+ * عضويات سند — buying one, holding one, and spending from it.
  *
  * There is no payment gateway. The admin credits a patient's wallet by hand
  * (`POST /api/patients/[id]/wallet`), and a membership is bought out of that

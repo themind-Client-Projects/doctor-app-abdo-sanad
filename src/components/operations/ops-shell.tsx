@@ -93,9 +93,9 @@ export function OpsShell({ children }: { children: React.ReactNode }) {
       >
         <div className="flex h-16 shrink-0 items-center justify-between gap-2 border-b border-border px-4">
           <Link href="/operations" className="flex items-center gap-2.5">
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary text-lg font-bold text-primary-foreground">و</span>
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary text-lg font-bold text-primary-foreground">س</span>
             <span className="leading-tight">
-              <span className="block text-sm font-bold text-foreground">وريد</span>
+              <span className="block text-sm font-bold text-foreground">سند</span>
               <span className="block text-[11px] text-muted-foreground">مركز العمليات</span>
             </span>
           </Link>

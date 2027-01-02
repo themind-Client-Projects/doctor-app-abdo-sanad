@@ -28,7 +28,7 @@ const LABELS: Record<string, string> = {
   services: "الخدمات",
   channels: "قنوات البيع",
   partnerShare: "نسبة الشريك",
-  waridShare: "نسبة وريد",
+  waridShare: "نسبة سند",
   complexShare: "نسبة المجمع",
   nurseShare: "نسبة الممرض",
   driverShare: "نسبة السائق",

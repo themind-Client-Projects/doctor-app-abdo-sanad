@@ -21,10 +21,10 @@ const doctorLine = (d: DoctorRead) =>
 export async function doctorMetadata(id: string, channel: Channel): Promise<Metadata> {
   const path = await original((c) => doctorRead(id, c), (c) => doctorProfilePath(c, id), channel);
   const d = orNotFound<DoctorRead>(await readPublic(doctorRead(id, channel)));
-  if (!d) return pageMeta({ title: "ملف الطبيب", description: "احجز موعدك عبر وريد.", path, index: false });
+  if (!d) return pageMeta({ title: "ملف الطبيب", description: "احجز موعدك عبر سند.", path, index: false });
   return pageMeta({
     title: [d.name, d.specialty, d.location].filter(Boolean).join(" — "),
-    description: `${[d.name, doctorLine(d)].filter(Boolean).join(": ")}. أوقات الدوام وسعر الكشفية وحجز الموعد عبر وريد.`,
+    description: `${[d.name, doctorLine(d)].filter(Boolean).join(": ")}. أوقات الدوام وسعر الكشفية وحجز الموعد عبر سند.`,
     path,
     index: await isRealPartner(d.partnerId),
   });

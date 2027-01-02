@@ -108,11 +108,11 @@ export default function ReportsPage() {
     const s = data.sanad;
     const sections: CsvSection[] = [
       {
-        title: `تقرير وريد — ${periodText}`,
+        title: `تقرير سند — ${periodText}`,
         head: ["البند", "القيمة"],
         rows: [
           ["الإيرادات (د.ع)", data.revenue],
-          ["صافي أرباح وريد (د.ع)", data.profit],
+          ["صافي أرباح سند (د.ع)", data.profit],
           ["مبيعات الباقات (د.ع)", data.packages.revenue],
           ["باقات مباعة", data.packages.sold],
           ["الطلبات", data.orders.total],
@@ -247,7 +247,7 @@ export default function ReportsPage() {
         <>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
             <StatTile label="الإيرادات" value={formatCurrency(data.revenue)} hint="الطلبات المُسوّاة في الفترة" icon={Wallet} />
-            <StatTile label="صافي أرباح وريد" value={formatCurrency(data.profit)} hint="حصة وريد منها" icon={Percent} />
+            <StatTile label="صافي أرباح سند" value={formatCurrency(data.profit)} hint="حصة سند منها" icon={Percent} />
             <StatTile
               label="مبيعات الباقات"
               value={formatCurrency(data.packages.revenue)}

@@ -6,7 +6,7 @@ import { useDashboardData } from "@/hooks/use-dashboard-data";
 import { apiFetch, useMutation } from "@/hooks/use-mutation";
 import { Field, fieldClass } from "@/components/data/form-dialog";
 
-/** رقم الدعم — where «مركز المساعدة» in the patient app leads. */
+/** رقم الدعم — where «شحن المحفظة» and «مركز المساعدة» in the patient app lead. */
 export function SupportNumberCard() {
   const { data, isLoading, error, refetch } = useDashboardData<{ whatsapp: string | null }>({
     url: "/api/settings/support",
@@ -39,8 +39,8 @@ export function SupportNumberCard() {
             htmlFor="support-whatsapp"
             hint={
               !isLoading && !data?.whatsapp
-                ? "لم يُحدَّد رقم بعد — رابط «مركز المساعدة» مخفي عن المرضى"
-                : "يظهر للمرضى في «مركز المساعدة» و«حول التطبيق»"
+                ? "لم يُحدَّد رقم بعد — زر شحن المحفظة و«مركز المساعدة» مخفيان عن المرضى"
+                : "يظهر للمرضى في «محفظتي» لشحن الرصيد، وفي «مركز المساعدة» و«حول التطبيق»"
             }
           >
             <input

@@ -8,7 +8,7 @@ import { toast } from 'sonner';
 import { Drawer, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from '@/components/ui/drawer';
 import { closeInstallCard, installNow, useInstallApp } from '@/hooks/use-install-app';
 import type { InstallWay } from '@/lib/install-app';
-import { APP_NAME, SITE_URL } from '@/lib/site';
+import { SITE_NAME, SITE_URL } from '@/lib/site';
 
 type Step = { icon: LucideIcon; text: ReactNode };
 
@@ -54,7 +54,7 @@ function InstallSteps({ way, open, onOpenChange }: { way: InstallWay; open: bool
       <DrawerContent dir="rtl">
         <div className="mx-auto w-full max-w-md overflow-y-auto px-5 pb-8">
           <DrawerHeader className="px-0">
-            <DrawerTitle className="text-lg font-extrabold">تثبيت تطبيق {APP_NAME}</DrawerTitle>
+            <DrawerTitle className="text-lg font-extrabold">تثبيت تطبيق {SITE_NAME}</DrawerTitle>
             <DrawerDescription>تظهر الأيقونة على شاشتك ويفتح التطبيق بملء الشاشة.</DrawerDescription>
           </DrawerHeader>
           <ol className="space-y-3">
@@ -126,12 +126,12 @@ export function InstallCard() {
     <>
       {offered && CARD_PAGES.includes(pathname) ? (
         <aside
-          aria-label={`تثبيت تطبيق ${APP_NAME}`}
+          aria-label={`تثبيت تطبيق ${SITE_NAME}`}
           className="fixed inset-x-4 bottom-[calc(6.5rem+env(safe-area-inset-bottom))] z-40 mx-auto flex max-w-sm items-center gap-3 rounded-2xl border border-gray-100 bg-white p-3 shadow-xl shadow-gray-400/20 animate-in fade-in slide-in-from-bottom-4 duration-300"
         >
           <AppIcon />
           <div className="min-w-0 flex-1">
-            <p className="whitespace-nowrap text-sm font-extrabold text-gray-900">تطبيق {APP_NAME}</p>
+            <p className="whitespace-nowrap text-sm font-extrabold text-gray-900">تطبيق {SITE_NAME}</p>
             <p className="whitespace-nowrap text-xs text-gray-500">على شاشة هاتفك</p>
           </div>
           <button type="button" onClick={() => void press()} className={INSTALL_BUTTON}>
@@ -162,7 +162,7 @@ export function InstallSection() {
     <section className="flex items-center gap-3 rounded-2xl border border-primary/15 bg-primary/5 p-4">
       <AppIcon />
       <div className="min-w-0 flex-1">
-        <h3 className="text-sm font-extrabold text-gray-900">حمّل تطبيق {APP_NAME}</h3>
+        <h3 className="text-sm font-extrabold text-gray-900">حمّل تطبيق {SITE_NAME}</h3>
         <p className="text-xs leading-relaxed text-gray-600">أيقونة على شاشتك، ويفتح بملء الشاشة.</p>
       </div>
       <button type="button" onClick={() => void press()} className={INSTALL_BUTTON}>

@@ -403,4 +403,28 @@ describe("self-service password change", () => {
       await prisma.user.delete({ where: { id: probe.id } });
     }
   });
+
+  it("the owner proves the current one too, may not keep it, and wrong guesses run out", async () => {
+    const probe = await prisma.user.create({
+      data: { role: "SUPER_ADMIN", name: "probe — owner password", phone: `probe-o-${Date.now()}`, passwordHash: await hashPassword("the-current-password") },
+    });
+    const bucket = { identifier: `email:change:${probe.id}` };
+    try {
+      const { POST } = await import("@/app/api/users/[id]/password/route");
+      const bearer = await token(probe.id);
+      const change = async (body: object) =>
+        (await POST(req(`/api/users/${probe.id}/password`, { method: "POST", bearer, body }), ctx(probe.id))).status;
+
+      expect(await change({ password: "a-brand-new-password" })).toBe(400);
+      expect(await change({ password: "the-current-password", currentPassword: "the-current-password" })).toBe(400);
+      await prisma.loginAttempt.createMany({ data: Array.from({ length: 8 }, () => bucket) });
+      expect(await change({ password: "a-brand-new-password", currentPassword: "the-current-password" })).toBe(429);
+      await prisma.loginAttempt.deleteMany({ where: bucket });
+      expect(await change({ password: "a-brand-new-password", currentPassword: "the-current-password" })).toBe(200);
+    } finally {
+      await prisma.loginAttempt.deleteMany({ where: bucket });
+      await prisma.activityLog.deleteMany({ where: { userId: probe.id } });
+      await prisma.user.delete({ where: { id: probe.id } });
+    }
+  });
 });

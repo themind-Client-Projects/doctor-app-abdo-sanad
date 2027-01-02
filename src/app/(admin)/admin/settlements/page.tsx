@@ -359,7 +359,7 @@ function PendingPanel() {
         title="تسجيل التحصيل النقدي"
         description={
           collecting
-            ? `يُسجَّل أن «${collecting.provider?.name ?? ""}» استلم ${formatCurrency(Number(collecting.totalAmount ?? 0))} نقداً من ${collecting.patientName}. يصبح المبلغ كاملاً ديناً عليه لوريد، ثم تُوزَّع حصص الطلب.`
+            ? `يُسجَّل أن «${collecting.provider?.name ?? ""}» استلم ${formatCurrency(Number(collecting.totalAmount ?? 0))} نقداً من ${collecting.patientName}. يصبح المبلغ كاملاً ديناً عليه لسند، ثم تُوزَّع حصص الطلب.`
             : undefined
         }
         submitLabel="نعم، استلم المبلغ"

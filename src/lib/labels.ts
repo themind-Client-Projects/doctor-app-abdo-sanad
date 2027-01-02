@@ -323,7 +323,7 @@ export const SETTLEMENT_PARTY_LABELS = {
   NURSE: "الممرض",
   DRIVER: "السائق",
   REFERRER: "المُحيل",
-  WARID: "وريد",
+  WARID: "سند",
 } as const;
 
 /** `CallLog.receiverType` — who was called about an order. */

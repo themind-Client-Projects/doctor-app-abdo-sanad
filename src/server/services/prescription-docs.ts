@@ -136,14 +136,14 @@ export const doctorDetailsSchema = z
 /**
  * #31 — «طلب توجيه خدمة إلى التطبيق»: the doctor asks for a service out in the
  * field, and the call centre routes it to the nearest field worker. These are
- * the owner's three examples: «ممرض منزلي، سحب دم، أو نقل بسيارة وريد».
+ * the owner's three examples: «ممرض منزلي، سحب دم، أو نقل بسيارة سند».
  */
 export const FIELD_SERVICE_REQUESTS = ["NURSING", "HOME_BLOOD_DRAW", "TAXI"] as const;
 export type FieldServiceRequest = (typeof FIELD_SERVICE_REQUESTS)[number];
 export const FIELD_SERVICE_REQUEST_LABELS: Record<FieldServiceRequest, string> = {
   NURSING: "ممرض منزلي",
   HOME_BLOOD_DRAW: "سحب دم منزلي",
-  TAXI: "نقل بسيارة وريد",
+  TAXI: "نقل بسيارة سند",
 };
 
 export const otherDetailsSchema = z

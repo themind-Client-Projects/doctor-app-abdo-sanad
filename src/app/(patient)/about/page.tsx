@@ -6,15 +6,15 @@ import { pageMeta } from '@/lib/site';
 import pkg from '../../../../package.json';
 
 /**
- * حول التطبيق — what وريد is, in the app's own terms, and how to reach the
+ * حول التطبيق — what سند is, in the app's own terms, and how to reach the
  * team. The profile listed this row as «قريباً». Every service named below is
  * a section of this app; nothing is promised that the app does not do.
  */
 
 export const metadata = pageMeta({
-  title: 'حول وريد',
+  title: 'حول سند',
   description:
-    'ما هو وريد وما الخدمات الصحية التي يقدّمها في العراق: الأطباء والاستشارات والمختبرات والصيدليات والرعاية المنزلية وبنك الدم.',
+    'ما هو سند وما الخدمات الصحية التي يقدّمها في العراق: الأطباء والاستشارات والمختبرات والصيدليات والرعاية المنزلية وبنك الدم.',
   path: '/about',
 });
 
@@ -35,7 +35,7 @@ export default function AboutPage() {
       <FlexibleHeader title="حول التطبيق" showBackButton icon={<Info className="h-6 w-6 text-amber-600" />} />
       <div className="space-y-4 px-5 pt-6">
         <div className="rounded-3xl border border-gray-100 bg-white p-6 text-center shadow-sm">
-          <p className="text-3xl font-black text-primary">وريد</p>
+          <p className="text-3xl font-black text-primary">سند</p>
           <p className="mt-2 text-sm text-gray-600">احجز مواعيدك الطبية بسهولة وسرعة</p>
           <p className="mt-3 text-xs text-gray-400" dir="ltr">
             v{pkg.version}
@@ -43,7 +43,7 @@ export default function AboutPage() {
         </div>
 
         <div className="rounded-3xl border border-gray-100 bg-white p-5 shadow-sm">
-          <h2 className="mb-3 font-bold text-gray-900">ماذا يقدّم وريد</h2>
+          <h2 className="mb-3 font-bold text-gray-900">ماذا يقدّم سند</h2>
           <ul className="space-y-1">
             {SECTIONS.map((s) => (
               <li key={s.href}>

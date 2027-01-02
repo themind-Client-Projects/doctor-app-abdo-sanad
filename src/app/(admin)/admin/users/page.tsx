@@ -5,6 +5,7 @@ import Link from "next/link";
 import { KeyRound, UserCog, Wallet } from "lucide-react";
 import { useDashboardData } from "@/hooks/use-dashboard-data";
 import { useAllRows } from "@/hooks/use-all-rows";
+import { useRole } from "@/hooks/use-role";
 import { useServerFilters } from "@/hooks/use-server-filters";
 import { apiFetch, useMutation } from "@/hooks/use-mutation";
 import { DataTable, type Column } from "@/components/data/data-table";
@@ -107,6 +108,7 @@ type Dialog =
   | null;
 
 export default function UsersPage() {
+  const { userId } = useRole();
   const filters = useServerFilters(EMPTY_FILTERS);
   const { data, isLoading, error, refetch, complete } = useAllRows<User>({
     url: "/api/users",
@@ -398,7 +400,15 @@ export default function UsersPage() {
             <RowButton onClick={() => openEdit(u)} disabled={busy}>
               تعديل
             </RowButton>
-            {hasPasswordLogin(u.role) ? (
+            {/* Your own asks for the current one, on your own page. */}
+            {u.id === userId ? (
+              <Link
+                href="/admin/account"
+                className="whitespace-nowrap rounded-lg border border-border px-2.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-accent"
+              >
+                كلمة المرور
+              </Link>
+            ) : hasPasswordLogin(u.role) ? (
               <RowButton
                 onClick={() => {
                   setPassword("");

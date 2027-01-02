@@ -2,11 +2,20 @@ import type { Metadata } from "next";
 
 /** The one address of the site. www and the vercel.app copy point back to it. */
 export const SITE_URL = "https://warid-sanad.com";
-export const SITE_NAME = "وريد";
-/** What the patient installs: the name under the icon on their home screen. */
-export const APP_NAME = "سند";
+export const SITE_NAME = "سند";
 
-const OG_IMAGE = { url: "/og.png", width: 1200, height: 630, alt: "وريد — خدماتك الصحية في مكان واحد" };
+/**
+ * The origin put on paper and in shared links, where nobody can be redirected:
+ * the site itself. Only a copy served elsewhere sets `APP_PUBLIC_URL`.
+ * (`||`: an empty line in a dotenv file is an empty string.)
+ */
+export function publicOrigin(requestOrigin?: string): string {
+  const configured = (process.env.APP_PUBLIC_URL || "").replace(/\/+$/, "");
+  if (configured) return configured;
+  return process.env.NODE_ENV === "production" ? SITE_URL : requestOrigin || "http://localhost:3000";
+}
+
+const OG_IMAGE = { url: "/og.png", width: 1200, height: 630, alt: "سند — خدماتك الصحية في مكان واحد" };
 
 /**
  * A public page's title, description, address and share card.

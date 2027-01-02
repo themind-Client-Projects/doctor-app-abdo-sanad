@@ -73,7 +73,14 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
       {/* Offset on the START side — the sidebar docks right in RTL.
           Only applied once it is actually docked. */}
       <div className="lg:ps-72 print:ps-0">
-        <StaffHeader home="/admin" title="لوحة المدير العام" onMenu={() => setNavOpen(true)} bell={<AdminInboxBell />} />
+        <StaffHeader
+          home="/admin"
+          title="لوحة المدير العام"
+          onMenu={() => setNavOpen(true)}
+          bell={<AdminInboxBell />}
+          settingsHref="/admin/account"
+          settingsLabel="حسابي وكلمة المرور"
+        />
         {/* Clear of the bottom bar on a phone. */}
         <main className="mx-auto max-w-[1600px] p-4 pb-[calc(6.5rem+env(safe-area-inset-bottom,0px))] sm:p-6 md:pb-6 print:p-0">
           {children}
@@ -120,10 +127,10 @@ function AdminSidebar({
         <div className="flex h-16 shrink-0 items-center justify-between border-b border-border px-4">
           <Link href="/admin" className="flex items-center gap-2.5">
             <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary text-lg font-bold text-primary-foreground">
-              و
+              س
             </span>
             <span className="leading-tight">
-              <span className="block text-sm font-bold text-foreground">وريد</span>
+              <span className="block text-sm font-bold text-foreground">سند</span>
               <span className="block text-[11px] text-muted-foreground">لوحة المدير العام</span>
             </span>
           </Link>

@@ -39,6 +39,9 @@ type WalletData = {
   totals: { credit: number; debit: number };
 };
 
+/** What the owner needs to find the account and fill it. */
+const TOPUP_MESSAGE = 'مرحباً، أريد شحن محفظتي في تطبيق سند.\nالاسم: \nرقم الهاتف المسجّل: \nالمبلغ (د.ع): ';
+
 export default function WalletPage() {
   const [limit, setLimit] = useState(50);
   const { data, isLoading, error, refetch } = useDashboardData<WalletData>({
@@ -134,10 +137,8 @@ export default function WalletPage() {
             </div>
           ) : topup ? (
             <div className="space-y-3">
-              <p className="rounded-xl bg-gray-50 px-4 py-3 text-sm leading-relaxed text-gray-600">
-                تُشحن محفظتك من إدارة وريد. راجع الإدارة لإضافة رصيد، ثم استخدمه للدفع داخل التطبيق.
-              </p>
-              <SupportButton />
+              <p className="text-center text-sm text-gray-600">لشحن رصيدك، تواصل معنا مباشرة</p>
+              <SupportButton label="شحن المحفظة عبر واتساب" message={TOPUP_MESSAGE} />
             </div>
           ) : null}
         </div>

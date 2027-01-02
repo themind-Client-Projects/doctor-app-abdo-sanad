@@ -1,10 +1,10 @@
 import type { MetadataRoute } from "next";
-import { APP_NAME } from "@/lib/site";
+import { SITE_NAME } from "@/lib/site";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: `${APP_NAME} — خدماتك الصحية في مكان واحد`,
-    short_name: APP_NAME,
+    name: `${SITE_NAME} — خدماتك الصحية في مكان واحد`,
+    short_name: SITE_NAME,
     description: "احجز مواعيدك الطبية بسهولة وسرعة",
     lang: "ar",
     dir: "rtl",

@@ -434,7 +434,7 @@ function Shell({ children }: { children: React.ReactNode }) {
         <p className="mt-6 text-center text-xs leading-relaxed text-gray-500">
           بالمتابعة، أنت توافق على{' '}
           <Link href="/terms" className="font-semibold text-primary underline">شروط الاستخدام</Link> و
-          <Link href="/privacy" className="font-semibold text-primary underline">سياسة الخصوصية</Link> الخاصة بوريد.
+          <Link href="/privacy" className="font-semibold text-primary underline">سياسة الخصوصية</Link> الخاصة بسند.
         </p>
       </div>
     </section>
@@ -446,10 +446,10 @@ function Brand() {
   return (
     <div className="flex items-center gap-2.5">
       <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-primary text-xl font-bold text-primary-foreground">
-        و
+        س
       </span>
       <span className="leading-tight">
-        <span className="block text-base font-extrabold text-gray-900">وريد</span>
+        <span className="block text-base font-extrabold text-gray-900">سند</span>
         <span className="block text-[11px] text-gray-500">رعايتك الصحية بين يديك</span>
       </span>
     </div>

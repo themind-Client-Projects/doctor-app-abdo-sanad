@@ -372,7 +372,7 @@ export function FiguresDialog({ complex, onClose }: { complex: Complex; onClose:
             ]}
           />
           <p className="text-xs text-muted-foreground">
-            أرباح المنتسبين هي كل ما كسبوه في وريد، من المجمع ومن خارجه.
+            أرباح المنتسبين هي كل ما كسبوه في سند، من المجمع ومن خارجه.
           </p>
           <Tiles
             rows={[

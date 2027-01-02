@@ -136,7 +136,7 @@ export async function quoteService(params: {
   // membership — "نسبة الخصم الأساسية"
   //
   // Gated on the provider taking part: "الخصومات والمزايا متاحة فقط لدى مقدمي
-  // الخدمات والمجمعات المشتركين في برنامج وريد وسند". `PartnerChannel` already
+  // الخدمات والمجمعات المشتركين في برنامج سند". `PartnerChannel` already
   // records exactly that — who is live in which storefront — so participation
   // is read from it rather than from a second flag that could disagree.
   //
@@ -293,7 +293,7 @@ async function bestCampaign(params: {
 }
 
 /**
- * Is this provider in the وريد وسند programme for this storefront?
+ * Is this provider in the سند programme for this storefront?
  *
  * `PartnerChannel` is that record already — a partner is live per channel, with
  * a status independent of their overall one. Reading it here means the discount

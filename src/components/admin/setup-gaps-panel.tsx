@@ -31,7 +31,7 @@ export function SetupGapsPanel({ gaps }: { gaps: SetupGap[] }) {
       <div className="divide-y divide-border">
         {gaps.some((g) => g.kind === "NO_SUPPORT_NUMBER") ? (
           <Link href="/admin/settings" className={ROW}>
-            <Words icon={MessageCircle} title="رقم واتساب الدعم غير محدّد" stops="«مركز المساعدة» مخفي عن المرضى" />
+            <Words icon={MessageCircle} title="رقم واتساب الدعم غير محدّد" stops="زر شحن المحفظة و«مركز المساعدة» مخفيان عن المرضى" />
             <ChevronLeft size={17} className="shrink-0 text-muted-foreground" aria-hidden="true" />
           </Link>
         ) : null}

@@ -25,7 +25,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { toast } from 'sonner';
 
 /**
- * عضويات وريد وسند — "عضوية واحدة .. كل الخدمات".
+ * عضويات سند — "عضوية واحدة .. كل الخدمات".
  *
  * THERE IS NO PAYMENT GATEWAY. A membership is bought out of the wallet, which
  * the admin credits by hand. That shapes this screen more than anything else:
@@ -196,7 +196,7 @@ export default function MembershipsPage() {
   return (
     <div className="min-h-screen bg-gray-50 pb-24 font-sans">
       <FlexibleHeader
-        title="عضويات وريد وسند"
+        title="عضويات سند"
         subtitle="عضوية واحدة .. كل الخدمات"
         icon={<Crown className="w-6 h-6" />}
         showBackButton
@@ -240,7 +240,7 @@ export default function MembershipsPage() {
           <Info className="mt-0.5 h-4 w-4 flex-shrink-0 text-blue-500" />
           <p className="text-[11px] leading-relaxed text-blue-900">
             الخصومات والمزايا متاحة فقط لدى مقدمي الخدمات والمجمعات المشتركين في برنامج
-            وريد وسند.
+            سند.
           </p>
         </div>
 
@@ -661,7 +661,7 @@ function HowItWorks() {
 
 const TERMS = [
   'الخصومات والمزايا متاحة فقط لدى مقدم الخدمة المشترك.',
-  'تطبق الخصومات على الخدمات المتاحة لدى مقدمي الخدمة المشتركين في برنامج وريد وسند.',
+  'تطبق الخصومات على الخدمات المتاحة لدى مقدمي الخدمة المشتركين في برنامج سند.',
   'الأسعار قابلة للتغيير من قبل مقدم الخدمة.',
   'العضويات شخصية وغير قابلة للمشاركة.',
   'لا تُجمع الخصومات: يُطبَّق أكبر خصم واحد فقط على كل حجز.',

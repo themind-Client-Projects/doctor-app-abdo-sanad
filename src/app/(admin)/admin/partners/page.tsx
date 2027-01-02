@@ -699,7 +699,7 @@ export default function PartnersPage() {
             <Field
               label="نسبة الشريك %"
               htmlFor="p-share"
-              hint={`من قيمة كل طلب يخدمه. الباقي لوريد: ${
+              hint={`من قيمة كل طلب يخدمه. الباقي لسند: ${
                 roundShare(100 - (Number(form.partnerShare) || 0))
               }%`}
             >

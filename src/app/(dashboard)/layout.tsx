@@ -19,9 +19,9 @@ const ENTITY_NAMES: Record<UserRole, string> = {
   NURSE: "خدمات تمريض",
   DRIVER: "خدمات توصيل",
   RADIOLOGY: "مركز أشعة",
-  SUPER_ADMIN: "إدارة وريد",
-  OPERATIONS: "عمليات وريد",
-  PATIENT: "وريد",
+  SUPER_ADMIN: "إدارة سند",
+  OPERATIONS: "عمليات سند",
+  PATIENT: "سند",
 };
 
 /**
@@ -50,7 +50,7 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
   // The page the drawer was opened on: moving to another closes it.
   const [openOn, setOpenOn] = useState<string | null>(null);
 
-  const entityName = partner?.name ?? (role ? ENTITY_NAMES[role] : "وريد");
+  const entityName = partner?.name ?? (role ? ENTITY_NAMES[role] : "سند");
 
   // No resolved role means the session is missing or expired. Middleware will
   // redirect, but the shell must not render staff chrome in the meantime.
@@ -59,7 +59,7 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
       <div className="min-h-screen bg-background flex items-center justify-center" dir="rtl">
         <div className="flex flex-col items-center gap-3">
           <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-primary text-primary-foreground font-bold text-2xl animate-pulse">
-            و
+            س
           </div>
           <p className="text-sm text-muted-foreground">جاري التحميل...</p>
         </div>

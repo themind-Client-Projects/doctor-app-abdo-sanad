@@ -21,7 +21,7 @@ import { formatDateTime, formatNumber } from "@/lib/format";
 import { sumShares } from "@/lib/shares";
 
 // ─────────────────────────────────────────────────────────────
-// محرك النسب (req L210-230) — "أهم جزء في وريد"
+// محرك النسب (req L210-230) — "أهم جزء في سند"
 //
 // The one rule that governs this whole screen: the five shares must total
 // exactly 100%. The server enforces it on save AND on update against the merged
@@ -35,7 +35,7 @@ const PARTY_LABELS: Record<string, string> = {
   NURSE: "الممرض",
   DRIVER: "السائق",
   REFERRER: "المُحيل",
-  WARID: "وريد",
+  WARID: "سند",
 };
 
 const PARTY_COLORS: Record<string, string> = {
@@ -559,7 +559,7 @@ export default function CommissionsPage() {
           />
           <ShareField
             id="c-warid"
-            label="وريد %"
+            label="سند %"
             value={form.waridShare}
             onChange={(v) => setForm((f) => ({ ...f, waridShare: v }))}
           />

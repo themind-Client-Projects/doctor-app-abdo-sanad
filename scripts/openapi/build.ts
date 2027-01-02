@@ -275,9 +275,9 @@ export async function buildDocuments() {
 
   const of = (app: AppName) => routes.filter((r) => OPERATIONS[r.key]?.apps.includes(app));
   const files = {
-    "openapi.patient.json": document("Warid — patient app", "Everything the patient app calls.", of("patient"), "patient"),
-    "openapi.provider.json": document("Warid — provider app", "Everything the app of a doctor, lab, pharmacy, radiology centre, nurse or driver calls. Each operation names its roles.", of("provider"), "provider"),
-    "openapi.json": document("Warid — every endpoint", "The whole API, with the employee's and the owner's dashboards.", routes, null),
+    "openapi.patient.json": document("Sanad — patient app", "Everything the patient app calls.", of("patient"), "patient"),
+    "openapi.provider.json": document("Sanad — provider app", "Everything the app of a doctor, lab, pharmacy, radiology centre, nurse or driver calls. Each operation names its roles.", of("provider"), "provider"),
+    "openapi.json": document("Sanad — every endpoint", "The whole API, with the employee's and the owner's dashboards.", routes, null),
   };
   const named = (app: AppName) => new Map(of(app).map((r) => [r.key, OPERATIONS[r.key].summary]));
   return { files, missing, screens: screensMarkdown({ patient: named("patient"), provider: named("provider") }) };

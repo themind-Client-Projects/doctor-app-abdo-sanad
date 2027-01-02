@@ -152,7 +152,7 @@ export default function RootLandingPage() {
       />
 
       <main className="px-4 mt-5 space-y-8">
-        <h1 className="sr-only">وريد — حجز الأطباء والخدمات الصحية في العراق</h1>
+        <h1 className="sr-only">سند — حجز الأطباء والخدمات الصحية في العراق</h1>
         {/* Search */}
         <HomeSearchBox placeholder="ابحث عن طبيب، تخصص، مختبر، صيدلية..." />
 

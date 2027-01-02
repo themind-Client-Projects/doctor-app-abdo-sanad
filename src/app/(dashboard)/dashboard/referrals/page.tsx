@@ -303,7 +303,7 @@ export default function ReferralsPage() {
           <p className="font-medium text-foreground">حسابك غير مرتبط بمجمّع طبي</p>
           <p className="mt-1.5 text-sm text-muted-foreground">
             الإحالة تتم بين أعضاء المجمّع الواحد — طبيب يحيل مريضاً إلى صيدلية أو مختبر المجمّع
-            نفسه. لانتساب حسابك إلى مجمّع، راجع إدارة وريد.
+            نفسه. لانتساب حسابك إلى مجمّع، راجع إدارة سند.
           </p>
         </div>
       </div>

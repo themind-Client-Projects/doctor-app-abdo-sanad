@@ -408,7 +408,7 @@ const SHARES = [
   ["nurseShare", "الممرض"],
   ["driverShare", "السائق"],
   ["referralShare", "المُحيل"],
-  ["waridShare", "وريد"],
+  ["waridShare", "سند"],
 ] as const;
 
 function Rules({ contract }: { contract: Contract | null }) {

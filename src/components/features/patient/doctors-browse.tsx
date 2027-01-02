@@ -68,7 +68,7 @@ export function DoctorsBrowse({ channel = 'DIRECT' }: { channel?: Channel }) {
   const { storefront } = useStorefront(activeChannel);
   // Real complexes, scoped to the same storefront the visitor is browsing.
   // #49 — «المراكز المشتركة»: the medical complexes registered and approved on
-  // وريد. The tab lists them all, not a strip of ten.
+  // the platform. The tab lists them all, not a strip of ten.
   const {
     data: complexAds,
     isLoading: complexesLoading,

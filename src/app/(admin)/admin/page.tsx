@@ -171,8 +171,8 @@ export default function AdminCommandCenter() {
           href="/admin/settlements"
         />
         <KpiCard
-          label="صافي أرباح وريد"
-          hint="حصة وريد من الطلبات المُسوّاة"
+          label="صافي أرباح سند"
+          hint="حصة سند من الطلبات المُسوّاة"
           value={formatCurrency(k?.platformProfit.value)}
           icon={<Percent size={18} />}
           tone="violet"
@@ -408,7 +408,7 @@ export default function AdminCommandCenter() {
                 value={data?.completion.rate != null ? `${formatNumber(data.completion.rate)}%` : "—"}
               />
               <Stat
-                label={`أرصدة المرضى لدى وريد${data ? ` (${formatNumber(data.patientWallets.count)} محفظة)` : ""}`}
+                label={`أرصدة المرضى لدى سند${data ? ` (${formatNumber(data.patientWallets.count)} محفظة)` : ""}`}
                 value={formatCurrency(data?.patientWallets.totalBalance)}
               />
             </dl>

@@ -15,7 +15,7 @@ export const roleRoutes: Record<string, readonly UserRole[]> = {
    * every other layer was already built to serve them —
    * `src/app/api/dashboard/summary/route.ts:293` has a dedicated
    * `case "SUPER_ADMIN"` returning platform-wide KPIs, the shell names the role
-   * «إدارة وريد» (`src/app/(dashboard)/layout.tsx:17`), `ROLES.STAFF` admits it,
+   * «إدارة سند» (`src/app/(dashboard)/layout.tsx:17`), `ROLES.STAFF` admits it,
    * and `partnerScope` deliberately returns `{}` for platform roles so their
    * queries span every partner. This line was the only one that disagreed.
    *
